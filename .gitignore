@@ -4,3 +4,7 @@ export_presets.cfg
 build/
 *.apk
 *.keystore
+tools/dl_engine/
+tools/engine_synth_backup.wav*
+tools/shot.png*
+tools/shot_car.gd*

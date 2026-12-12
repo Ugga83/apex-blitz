@@ -7,6 +7,7 @@ Hlavní scéna: `res://scenes/menu/main_menu.tscn`, závod: `scenes/sandbox/phys
 - **Fyzika je 2D** (`scripts/car/`, `scripts/track/`), 10 px = 1 m. Auto (`Car`) se pohybuje v rovině, trať je spline (`SplineTrack`); zeď tratě je analytická (`CarPhysics.resolve_wall`), bez fyzikálního enginu.
 - **Vykreslení je 3D** (`scripts/view3d/`): `WorldView3D` staví mesh trati, kaňon, město; `Scenery3D` jsou stavěče geometrie (obox, skály, kaktusy, textury). 2D grafika se skrývá.
 - **Pevné překážky**: `WorldView3D._add_obstacle()` registruje kruhy (sloupy portálů a startovní brány) do `Car.obstacle_pos/obstacle_radius`; kolizi řeší `CarPhysics.resolve_obstacles`, signál `Car.obstacle_hit`. Nový pevný objekt = přidat `_add_obstacle` u jeho stavby.
+- **Online tabulka časů**: `server/` = Cloudflare Worker (`worker.js`, D1 databáze `apex-blitz`, `schema.sql`) na `https://apex-blitz.vladimir-madar.workers.dev` (obsluhuje i web z `build/web`); API `GET/POST /api/times`. Klient: `RaceDb.fetch_online()` / `_push_online()` (lokální `race_db.json` zůstává jako záloha); nasazení `cd server && npx wrangler deploy`.
 - **Autoloady** (`scripts/autoload/`): `GameSettings` (nastavení, ukládá se do ConfigFile), `AudioManager`, `RaceDb`, `Haptics`, `InputBootstrap`, `UpdateChecker`.
 - **UI** (`scripts/ui/`): menu, garáž, nastavení, pauza, HUD, síň slávy; `UiKit` = pomocné stavěče.
 

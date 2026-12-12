@@ -31,6 +31,8 @@ func _ready() -> void:
 	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 54))
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	box.add_child(back)
+	RaceDb.online_updated.connect(func(_t: String) -> void: refresh())
+	RaceDb.fetch_online(TRACKS[_track]["id"])
 	refresh()
 
 
@@ -39,9 +41,10 @@ func refresh() -> void:
 	_title.text = "Trať: %s" % TRACKS[_track]["name"]
 	for c in _rows.get_children():
 		c.queue_free()
-	var top := RaceDb.top(id, 10)
-	var total := RaceDb.count(id)
-	_stats.text = "Dojetých jízd: %d" % total + ("   ·   Rekord: %s" % _fmt(top[0]["time"]) if not top.is_empty() else "")
+	var is_online := RaceDb.online.has(id)
+	var top: Array = RaceDb.online[id]["rows"] if is_online else RaceDb.top(id, 10)
+	var total: int = RaceDb.online[id]["total"] if is_online else RaceDb.count(id)
+	_stats.text = ("Online" if is_online else "Offline") + "   ·   Dojetých jízd: %d" % total + ("   ·   Rekord: %s" % _fmt(top[0]["time"]) if not top.is_empty() else "")
 	if top.is_empty():
 		var l := UiKit.label("Zatím tu nikdo není.\nDojeď trať a zapiš se mezi legendy!", 22, UiKit.DIM,
 			HORIZONTAL_ALIGNMENT_CENTER)

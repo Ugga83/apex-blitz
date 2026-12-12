@@ -7,6 +7,14 @@ const FILE := "user://race_db.json"
 const VERSION := 1
 ## Kolik nejlepších záznamů se drží na jednu trať.
 const KEEP_PER_TRACK := 50
+## Společná online tabulka (Cloudflare Worker + D1).
+const API_URL := "https://apex-blitz.vladimir-madar.workers.dev/api/times"
+
+## Vyvolá se po načtení společné tabulky trati.
+signal online_updated(track_id: String)
+
+## Poslední načtená společná tabulka: track_id -> {"rows": Array, "total": int}
+var online: Dictionary = {}
 
 ## Záznam: {"track": String, "name": String, "time": float, "date": String, "ts": int, "color": String}
 var _rows: Array = []
@@ -15,6 +23,36 @@ var _migrated: Dictionary = {}
 
 func _ready() -> void:
 	_load()
+
+
+## Načte společnou TOP 10 trati ze serveru; při chybě zůstane lokální tabulka.
+func fetch_online(track_id: String) -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			online[track_id] = {"rows": data["rows"], "total": int(data.get("total", 0))}
+			online_updated.emit(track_id))
+	if http.request("%s?track=%s&limit=10" % [API_URL, track_id]) != OK:
+		http.queue_free()
+
+
+func _push_online(row: Dictionary) -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+		http.queue_free()
+		fetch_online(row["track"]))
+	var body := JSON.stringify({"track": row["track"], "name": row["name"], "time": row["time"],
+		"color": row["color"], "date": row["date"]})
+	if http.request(API_URL, ["Content-Type: application/json"], HTTPClient.METHOD_POST, body) != OK:
+		http.queue_free()
 
 
 func _load() -> void:
@@ -84,6 +122,7 @@ func add(track_id: String, time: float, limit := 10) -> int:
 	_rows.append(row)
 	_trim(track_id)
 	_save()
+	_push_online(row)
 	return rank if rank < limit else -1
 
 

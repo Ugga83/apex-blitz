@@ -1,0 +1,10 @@
+{
+  "name": "apex-blitz",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-03",
+  "observability": { "enabled": true },
+  "assets": { "directory": "../build/web", "not_found_handling": "none" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "apex-blitz", "database_id": "48f3cc3b-4965-42d9-9c0d-64a7ec03bc81" }
+  ]
+}

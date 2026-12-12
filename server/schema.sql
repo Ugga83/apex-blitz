@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS times (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  track TEXT NOT NULL,
+  name TEXT NOT NULL,
+  time REAL NOT NULL,
+  color TEXT NOT NULL,
+  date TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_times_track_time ON times (track, time);

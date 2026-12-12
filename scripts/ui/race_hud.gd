@@ -4,6 +4,8 @@ extends Control
 ## otevřené trati, tachometr s nitro ukazatelem a výsledek v cíli s tlačítkem Znovu.
 
 signal restart_requested
+signal menu_requested
+signal pause_requested
 
 const FONT_COLOR := Color(0.96, 0.97, 1.0)
 const ACCENT := Color(0.35, 0.75, 1.0)
@@ -33,12 +35,16 @@ var last_rank := -1
 var _font: Font
 var _again: Button
 var _rec_btn: Button
+var _menu_btn: Button
+var _pause_btn: Button
 var _show_table := false
 var _map_pts := PackedVector2Array()
 var _map_size := Vector2.ONE
 var _map_min := Vector2.ZERO
 var _map_scale := 1.0
 var _speed_shown := 0.0
+var _prev_countdown := 0.0
+var _go_t := 0.0
 
 
 func _ready() -> void:
@@ -59,6 +65,23 @@ func _ready() -> void:
 	_rec_btn.size = Vector2(120, 38)
 	_rec_btn.pressed.connect(func() -> void: _show_table = not _show_table)
 	add_child(_rec_btn)
+	# Návrat do hlavního menu z výsledkové obrazovky.
+	_menu_btn = Button.new()
+	_menu_btn.text = "Menu"
+	_menu_btn.focus_mode = Control.FOCUS_NONE
+	_menu_btn.add_theme_font_size_override("font_size", 22)
+	_menu_btn.size = Vector2(220, 48)
+	_menu_btn.visible = false
+	_menu_btn.pressed.connect(func() -> void: menu_requested.emit())
+	add_child(_menu_btn)
+	# Pauza (vlevo od středu, mimo zóny ovládání: horní pruh displeje se ignoruje).
+	_pause_btn = Button.new()
+	_pause_btn.text = "II"
+	_pause_btn.focus_mode = Control.FOCUS_NONE
+	_pause_btn.add_theme_font_size_override("font_size", 22)
+	_pause_btn.size = Vector2(56, 52)
+	_pause_btn.pressed.connect(func() -> void: pause_requested.emit())
+	add_child(_pause_btn)
 
 
 func _process(dt: float) -> void:
@@ -68,7 +91,16 @@ func _process(dt: float) -> void:
 	_again.visible = finished
 	_again.position = size * 0.5 + Vector2(-110, 168)
 	_rec_btn.visible = not finished
-	_rec_btn.position = Vector2(size.x * 0.5 - 60, 14)
+	_pause_btn.visible = not finished
+	_pause_btn.position = Vector2(size.x * 0.5 - 170, 10)
+	_menu_btn.visible = finished
+	_menu_btn.position = size * 0.5 + Vector2(-110, 232)
+	# Pod tlačítky Restart (10–62) a Duch (66–104), aby se nepřekrývala.
+	_rec_btn.position = Vector2(size.x * 0.5 - 60, 112)
+	if _prev_countdown > 0.0 and countdown <= 0.0:
+		_go_t = 0.9
+	_prev_countdown = countdown
+	_go_t = maxf(_go_t - dt, 0.0)
 	queue_redraw()
 
 
@@ -103,6 +135,8 @@ func _draw() -> void:
 		_draw_table(Rect2(vp * 0.5 - Vector2(190, 160), Vector2(380, 340)), -1)
 	if countdown > 0.0:
 		_draw_countdown(vp)
+	elif _go_t > 0.0:
+		_draw_go(vp)
 	if finished:
 		_draw_result(vp)
 
@@ -137,11 +171,48 @@ func _draw_run_panel() -> void:
 	_text(Vector2(150, 180), best_txt, 18, GHOST_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
 
 
+## Startovní semafor (3 světla) + velká číslice v kruhu, který se během vteřiny smršťuje.
 func _draw_countdown(vp: Vector2) -> void:
 	var n := ceili(countdown)
 	var frac := n - countdown  # 0..1 v rámci jedné číslice
-	var sz := int(150.0 * (1.15 - 0.25 * frac))
-	_text(Vector2(0, vp.y * 0.42 + sz * 0.35), str(n), sz, Color(ORANGE, 1.0 - frac * 0.5),
+	var c := Vector2(vp.x * 0.5, vp.y * 0.4)
+	draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.22))
+	# Semafor: svítí tolik červených, kolik zbývá do startu už uplynulo (1, 2, 3).
+	var lit := 3 - n + 1
+	var bar := Rect2(c + Vector2(-110, -150), Vector2(220, 56))
+	draw_rect(bar, Color(0.02, 0.02, 0.05, 0.85))
+	draw_rect(bar, Color(0.6, 0.65, 0.9, 0.6), false, 2.0)
+	for i in 3:
+		var p := bar.position + Vector2(40.0 + i * 70.0, 28.0)
+		var on := i < lit
+		draw_circle(p, 20.0, Color(0.12, 0.04, 0.04))
+		if on:
+			draw_circle(p, 27.0, Color(1.0, 0.1, 0.05, 0.25))
+			draw_circle(p, 18.0, Color(1.0, 0.18, 0.1))
+	# Číslice a kroužek odpočtu.
+	var sz := int(130.0 * (1.12 - 0.2 * frac))
+	draw_arc(c + Vector2(0, 20), 100.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - frac), 64,
+		Color(ORANGE, 0.9), 7.0, true)
+	draw_arc(c + Vector2(0, 20), 100.0, 0.0, TAU, 64, Color(1, 1, 1, 0.12), 3.0, true)
+	_text(Vector2(c.x - vp.x * 0.5, c.y + 20.0 + sz * 0.35), str(n), sz,
+		Color(ORANGE, 1.0 - frac * 0.4), HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+	_text(Vector2(0, c.y + 150.0), "PŘIPRAV SE", 22, Color(0.8, 0.85, 1.0, 0.85),
+		HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+
+
+## Krátký zelený záblesk „JEĎ!“ po skončení odpočtu.
+func _draw_go(vp: Vector2) -> void:
+	var k := clampf(_go_t / 0.9, 0.0, 1.0)  # 1 -> 0
+	var c := Vector2(vp.x * 0.5, vp.y * 0.4)
+	var green := Color(0.25, 1.0, 0.45)
+	var bar := Rect2(c + Vector2(-110, -150), Vector2(220, 56))
+	draw_rect(bar, Color(0.02, 0.05, 0.03, 0.85 * k))
+	for i in 3:
+		var p := bar.position + Vector2(40.0 + i * 70.0, 28.0)
+		draw_circle(p, 27.0, Color(green, 0.25 * k))
+		draw_circle(p, 18.0, Color(green, k))
+	var sz := int(150.0 * (1.0 + (1.0 - k) * 0.35))
+	_text(Vector2(0, c.y + 20.0 + sz * 0.35), "JEĎ!", sz, Color(green, k),
 		HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
@@ -263,5 +334,6 @@ func _draw_table(r: Rect2, highlight: int) -> void:
 			draw_rect(Rect2(r.position.x, y - 20, r.size.x, 25), Color(ORANGE, 0.18))
 		_text(Vector2(r.position.x + 8, y), "%d." % (i + 1), 18, col)
 		_text(Vector2(r.position.x + 50, y), _fmt(records.entries[i]["time"]), 18, col)
-		_text(Vector2(r.position.x + 150, y), records.entries[i]["date"], 16,
-			Color(col, 0.75), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 158.0)
+		_text(Vector2(r.position.x + 128, y), str(records.entries[i].get("name", "")).left(11), 16, col)
+		_text(Vector2(r.position.x + 150, y), records.entries[i]["date"], 14,
+			Color(col, 0.7), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 158.0)

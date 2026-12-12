@@ -9,6 +9,7 @@ const ACTIONS := {
 	&"boost": [KEY_W, KEY_UP, KEY_SHIFT],      # rezerva pro KERS (Fáze 2)
 	&"restart": [KEY_R, KEY_BACKSPACE],
 	&"debug_toggle": [KEY_F1],
+	&"pause": [KEY_ESCAPE, KEY_P],
 }
 
 

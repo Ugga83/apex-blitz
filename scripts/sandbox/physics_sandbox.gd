@@ -11,7 +11,7 @@ extends Node2D
 
 const FINISH_EPS := 6.0  # px před koncem křivky: průjezd cílovou čárou
 const COUNTDOWN := 3.0
-const SETTINGS_FILE := "user://settings.cfg"
+const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const BOOST_ACCEL := 450.0  # px/s² navíc po dobu nitra
 const BOOST_TIME := 2.2  # s
 const DRIFT_BOOST_MIN := 0.7  # s driftu pro mini-turbo
@@ -30,6 +30,10 @@ var _nitro_time := 0.0
 var _countdown := 0.0
 var _ghost_on := true
 var _ghost_file := ""
+var _last_beep := 4
+var _pause: PauseMenu
+const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
+var _comic: ColorRect
 
 # Duch nejlepší jízdy této tratě a záznam právě běžící jízdy.
 var _best_time := INF
@@ -45,13 +49,38 @@ func _ready() -> void:
 	hud.car = car
 	hud.restart_requested.connect(func() -> void: _restart_pending = true)
 	race_hud.restart_requested.connect(func() -> void: _restart_pending = true)
+	race_hud.menu_requested.connect(_to_menu)
+	race_hud.pause_requested.connect(func() -> void: _pause.open())
+	_pause = PauseMenu.new()
+	add_child(_pause)
+	_pause.restart_requested.connect(func() -> void: _restart_pending = true)
+	_pause.menu_requested.connect(_to_menu)
+	get_tree().root.go_back_requested.connect(_on_go_back)
+	GameSettings.changed.connect(_on_settings_changed)
+	AudioManager.play_music("race")
+	AudioManager.attach_car(car)
+	_comic = ColorRect.new()
+	_comic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_comic.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var sm := ShaderMaterial.new()
+	_comic.material = sm
+	var cl := CanvasLayer.new()
+	cl.layer = 0  # pod HUD (layer 1), nad 3D scénou
+	cl.add_child(_comic)
+	add_child(cl)
+	_comic.visible = GameSettings.comic
+	_apply_comic_style()
 
 	car.rumble.connect(_on_rumble)
 	car.wall_hit.connect(_on_wall_hit)
+	car.obstacle_hit.connect(func(v: float) -> void:
+		Haptics.wall(v)
+		AudioManager.metal_hit(v)
+		camera.add_shake(clampf(v / 400.0, 0.3, 1.0)))
 	car.track_limits_exceeded.connect(func() -> void: print("Track limits!"))
 	car.drift_ended.connect(_on_drift_ended)
 
-	_load_settings()
+	_ghost_on = GameSettings.ghost_on
 	_ghost = GhostCar3D.new()
 	view.add_child(_ghost)
 	_ghost.setup(track)
@@ -70,19 +99,72 @@ func _ready() -> void:
 	_restart()
 
 
-func _load_settings() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_FILE) == OK:
-		_ghost_on = cfg.get_value("game", "ghost_on", true)
-
-
 func _on_ghost_toggled(on: bool) -> void:
 	_ghost_on = on
 	_ghost.hidden_by_user = not on
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_FILE)
-	cfg.set_value("game", "ghost_on", on)
-	cfg.save(SETTINGS_FILE)
+	GameSettings.ghost_on = on
+	GameSettings.apply()
+
+
+func _on_go_back() -> void:
+	_pause.toggle()
+
+
+## Nastavení změněné v pauze (duch) se projeví hned.
+func _on_settings_changed() -> void:
+	_ghost_on = GameSettings.ghost_on
+	_ghost.hidden_by_user = not _ghost_on
+	hud.set_ghost_state(_ghost_on)
+	_comic.visible = GameSettings.comic
+	_apply_comic_style()
+
+
+func _apply_comic_style() -> void:
+	var sm := _comic.material as ShaderMaterial
+	var st: Dictionary = GameSettings.COMIC_STYLES[GameSettings.comic_style]
+	var shader_path := "res://resources/%s_post.gdshader" % str(st.get("shader", "comic"))
+	if sm.shader == null or sm.shader.resource_path != shader_path:
+		sm.shader = load(shader_path)
+	var o := {"gmix": 0.0, "l_lo": 0.05, "l_hi": 0.95, "saturation": 1.0, "contrast": 1.0, "levels": 0.0,
+		"levels_mix": 1.0, "ht_amt": 0.0, "ht_cell": 5.0, "edge_strength": 0.0, "edge_width": 1.0,
+		"edge_color": Color.WHITE, "misreg": 0.0, "scan": 0.0, "grain": 0.03, "vignette": 0.25,
+		"tilt": 0.0, "tilt_focus": 0.55, "tilt_band": 0.15}
+	if st.get("shader", "comic") == "grade":
+		for k: String in o:
+			sm.set_shader_parameter(k, st.get(k, o[k]))
+		var ramp: Array = st.get("ramp", [Color.BLACK, Color.BLACK, Color.WHITE, Color.WHITE, Color.WHITE])
+		for i in 5:
+			sm.set_shader_parameter("c%d" % i, ramp[i])
+		sm.set_shader_parameter("px_scale", maxf(1.0, get_viewport().get_visible_rect().size.y / 720.0))
+		Comic3D.set_enabled(GameSettings.comic, float(st.get("outline_px", 3.0)))
+		return
+	var d := {"mode": 0, "cell": 6.0, "strength": 0.75, "start": 0.3, "desat": 0.0, "contrast": 1.0,
+		"accent_sat": 0.45, "levels": 0.0, "levels_mix": 0.9, "saturation": 1.0, "edge_strength": 0.0,
+		"edge_width": 1.3, "edge_color": Color(0.02, 0.02, 0.05), "tint": Color.WHITE, "tint_amt": 0.0,
+		"cap_bg": true, "dots": Color(0.04, 0.07, 0.21)}
+	for k: String in d:
+		sm.set_shader_parameter(k, st.get(k, d[k]))
+	sm.set_shader_parameter("angle", deg_to_rad(45.0))
+	var scale := maxf(1.0, get_viewport().get_visible_rect().size.y / 720.0)
+	sm.set_shader_parameter("px_scale", scale)
+	Comic3D.set_enabled(GameSettings.comic, float(st.get("outline_px", 3.0)))
+
+
+func _to_menu() -> void:
+	get_tree().paused = false
+	AudioManager.attach_car(null)
+	get_tree().change_scene_to_file(MENU_SCENE)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F6:
+		GameSettings.comic = true
+		GameSettings.comic_style = (GameSettings.comic_style + 1) % GameSettings.COMIC_STYLES.size()
+		GameSettings.apply()
+		print("Styl grafiky: ", GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"])
+	if event.is_action_pressed(&"pause"):
+		_pause.toggle()
+		get_viewport().set_input_as_handled()
 
 
 func _physics_process(dt: float) -> void:
@@ -96,6 +178,10 @@ func _physics_process(dt: float) -> void:
 	if _countdown > 0.0:
 		_countdown = maxf(_countdown - dt, 0.0)
 		race_hud.countdown = _countdown
+		var n := ceili(_countdown)
+		if n < _last_beep:
+			_last_beep = n
+			AudioManager.sfx("go" if n == 0 else "beep")
 		if _countdown == 0.0:
 			car.frozen = false
 			car.input.enabled = true
@@ -127,12 +213,15 @@ func _record_frame() -> void:
 func _finish() -> void:
 	_finished = true
 	car.frozen = true
+	AudioManager.engine_muted = true  # po cíli motor i smyk utichnou
 	var t := _elapsed
 	var new_record := t < _best_time
 	if new_record:
 		_best_time = t
 		_ghost.set_frames(_rec_pos, _rec_head, _rec_prog)
 		_save_ghost()
+	AudioManager.sfx("finish", 0.0 if new_record else -4.0)
+	AudioManager.sfx("cheer", -6.0 if new_record else -12.0)
 	race_hud.last_rank = _records.add(t)
 	race_hud.finish_time = t
 	race_hud.best_time = _best_time
@@ -169,6 +258,8 @@ func _update_boost(dt: float) -> void:
 		for o in track.boost_offsets:
 			var d := absf(fposmod(s.progress - o + total * 0.5, total) - total * 0.5)
 			if d < 100.0:
+				if _nitro_time < BOOST_TIME * 0.5:
+					AudioManager.sfx("boost", -4.0)
 				_nitro_time = BOOST_TIME
 	if _nitro_time > 0.0:
 		_nitro_time = maxf(_nitro_time - dt, 0.0)
@@ -178,8 +269,10 @@ func _update_boost(dt: float) -> void:
 func _restart() -> void:
 	var t0 := Time.get_ticks_usec()
 	car.frozen = true
+	AudioManager.engine_muted = false
 	car.input.enabled = false
 	_countdown = COUNTDOWN
+	_last_beep = 4
 	race_hud.countdown = COUNTDOWN
 	car.reset_to(track.get_start_transform())
 	_elapsed = 0.0
@@ -220,15 +313,19 @@ func _debug_teleport() -> void:
 func _on_drift_ended(duration: float) -> void:
 	if duration < DRIFT_BOOST_MIN or _finished or _countdown > 0.0:
 		return
+	if _nitro_time <= 0.0:
+		AudioManager.sfx("boost", -8.0, 1.25)
 	_nitro_time = maxf(_nitro_time, clampf(duration * 0.7, 0.6, BOOST_TIME))
 	Haptics.wall(120.0)  # krátké „kopnutí“
 
 
 func _on_rumble(intensity: float) -> void:
 	Haptics.curb(intensity)
+	AudioManager.curb(intensity)
 	camera.add_shake(0.08 * intensity)
 
 
 func _on_wall_hit(impact_speed: float) -> void:
 	Haptics.wall(impact_speed)
+	AudioManager.wall_hit(impact_speed)
 	camera.add_shake(clampf(impact_speed / 500.0, 0.2, 1.0))

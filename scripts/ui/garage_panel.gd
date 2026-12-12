@@ -1,0 +1,202 @@
+class_name GaragePanel
+extends PanelContainer
+## Garáž: jméno pilota a lakování formule (karoserie, doplňky, přilba / koncové desky).
+## Každá část má paletu barev a posuvníky odstín / sytost / jas pro vlastní odstín.
+## Změna se hned promítne do 3D náhledu a uloží do GameSettings.
+
+signal back_pressed
+signal colors_changed(primary: Color, secondary: Color, helmet: Color)
+
+const PALETTE: Array[Color] = [
+	Color("e10600"), Color("ff7a00"), Color("ffd400"), Color("37d65a"),
+	Color("00c2b8"), Color("2f8cff"), Color("5b3cff"), Color("c040ff"),
+	Color("ff4fa3"), Color("f2f2f2"), Color("8a8f9a"), Color("15161a"),
+]
+const PRESETS := [
+	{"name": "Modrá", "p": "1e4fc4", "s": "eef1f6", "a": "ff6a13"},
+	{"name": "Červená", "p": "e10600", "s": "f2f2f2", "a": "15161a"},
+	{"name": "Zelená", "p": "0b7a4b", "s": "e8f5ee", "a": "ffd400"},
+	{"name": "Černá", "p": "15161a", "s": "8a8f9a", "a": "e10600"},
+	{"name": "Fialová", "p": "5b3cff", "s": "f2f2f2", "a": "00c2b8"},
+]
+const PARTS := [
+	{"key": "primary", "name": "Karoserie"},
+	{"key": "secondary", "name": "Bílé prvky"},
+	{"key": "helmet", "name": "Oranžové akcenty"},
+]
+
+var _part := 0
+var _swatches: Array[Button] = []
+var _part_btns: Array[Button] = []
+var _sliders: Array[HSlider] = []
+var _updating := false
+var _name_edit: LineEdit
+
+
+func _ready() -> void:
+	add_theme_stylebox_override("panel", UiKit.panel_style())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	add_child(box)
+	box.add_child(UiKit.label("GARÁŽ", 34, UiKit.ACCENT))
+
+	box.add_child(UiKit.label("Jméno pilota", 20, UiKit.DIM))
+	_name_edit = LineEdit.new()
+	_name_edit.text = GameSettings.pilot_name
+	_name_edit.max_length = 14
+	_name_edit.placeholder_text = "Pilot"
+	_name_edit.custom_minimum_size = Vector2(0, 46)
+	_name_edit.add_theme_font_size_override("font_size", 24)
+	_name_edit.text_changed.connect(_on_name)
+	box.add_child(_name_edit)
+
+	# Výběr části auta.
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	for i in PARTS.size():
+		var b := UiKit.button(PARTS[i]["name"], 20, Vector2(0, 46))
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(_select_part.bind(i))
+		tabs.add_child(b)
+		_part_btns.append(b)
+	box.add_child(tabs)
+
+	# Hotová lakování.
+	box.add_child(UiKit.label("Hotová lakování", 18, UiKit.DIM))
+	var pre := HBoxContainer.new()
+	pre.add_theme_constant_override("separation", 6)
+	for pr in PRESETS:
+		var pb := UiKit.button(pr["name"], 16, Vector2(0, 40))
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.pressed.connect(_apply_preset.bind(pr))
+		pre.add_child(pb)
+	box.add_child(pre)
+
+	# Paleta.
+	var grid := GridContainer.new()
+	grid.columns = 6
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	for c in PALETTE:
+		var sw := Button.new()
+		sw.focus_mode = Control.FOCUS_NONE
+		sw.custom_minimum_size = Vector2(54, 44)
+		sw.add_theme_stylebox_override("normal", _swatch_box(c, false))
+		sw.add_theme_stylebox_override("hover", _swatch_box(c, true))
+		sw.add_theme_stylebox_override("pressed", _swatch_box(c, true))
+		sw.pressed.connect(_pick.bind(c))
+		sw.pressed.connect(AudioManager.click)
+		grid.add_child(sw)
+		_swatches.append(sw)
+	box.add_child(grid)
+
+	# Vlastní odstín: H / S / V.
+	for n in ["Odstín", "Sytost", "Jas"]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var l := UiKit.label(n, 18, UiKit.DIM)
+		l.custom_minimum_size = Vector2(70, 0)
+		row.add_child(l)
+		var s := HSlider.new()
+		s.min_value = 0.0
+		s.max_value = 1.0
+		s.step = 0.005
+		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s.custom_minimum_size = Vector2(0, 30)
+		s.focus_mode = Control.FOCUS_NONE
+		s.value_changed.connect(_on_slider)
+		row.add_child(s)
+		box.add_child(row)
+		_sliders.append(s)
+
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 10)
+	var reset := UiKit.button("Výchozí lakování", 20, Vector2(0, 50))
+	reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset.pressed.connect(_reset)
+	btns.add_child(reset)
+	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 50))
+	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	back.pressed.connect(func() -> void: back_pressed.emit())
+	btns.add_child(back)
+	box.add_child(btns)
+	_select_part(0)
+
+
+func _swatch_box(c: Color, hot: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = c
+	sb.set_corner_radius_all(8)
+	sb.set_border_width_all(3 if hot else 1)
+	sb.border_color = Color.WHITE if hot else Color(1, 1, 1, 0.25)
+	return sb
+
+
+func _get_color(i: int) -> Color:
+	match i:
+		0: return GameSettings.color_primary
+		1: return GameSettings.color_secondary
+		_: return GameSettings.color_helmet
+
+
+func _set_color(i: int, c: Color) -> void:
+	match i:
+		0: GameSettings.color_primary = c
+		1: GameSettings.color_secondary = c
+		_: GameSettings.color_helmet = c
+
+
+func _select_part(i: int) -> void:
+	_part = i
+	for k in _part_btns.size():
+		_part_btns[k].set_pressed_no_signal(k == i)
+	_sync_sliders()
+
+
+func _sync_sliders() -> void:
+	var c := _get_color(_part)
+	_updating = true
+	_sliders[0].value = c.h
+	_sliders[1].value = c.s
+	_sliders[2].value = c.v
+	_updating = false
+
+
+func _pick(c: Color) -> void:
+	_set_color(_part, c)
+	_sync_sliders()
+	_commit()
+
+
+func _on_slider(_v: float) -> void:
+	if _updating:
+		return
+	_set_color(_part, Color.from_hsv(_sliders[0].value, _sliders[1].value, _sliders[2].value))
+	_commit()
+
+
+func _on_name(t: String) -> void:
+	var n := t.strip_edges()
+	GameSettings.pilot_name = n if not n.is_empty() else "Pilot"
+	GameSettings.save()
+
+
+func _apply_preset(pr: Dictionary) -> void:
+	GameSettings.color_primary = Color(pr["p"])
+	GameSettings.color_secondary = Color(pr["s"])
+	GameSettings.color_helmet = Color(pr["a"])
+	_sync_sliders()
+	_commit()
+
+
+func _reset() -> void:
+	GameSettings.reset_colors()
+	_sync_sliders()
+	_commit()
+
+
+func _commit() -> void:
+	GameSettings.save()
+	colors_changed.emit(GameSettings.color_primary, GameSettings.color_secondary,
+		GameSettings.color_helmet)

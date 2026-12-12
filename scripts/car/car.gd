@@ -12,6 +12,11 @@ signal surface_changed(previous: SurfaceParams, current: SurfaceParams)
 ## Periodicky při jízdě po obrubníku; intensity 0..1 podle rychlosti.
 signal rumble(intensity: float)
 signal wall_hit(impact_speed: float)
+signal obstacle_hit(impact_speed: float)
+
+## Pevné překážky (sloupy bran) v pixelech světa: středy a poloměry.
+var obstacle_pos := PackedVector2Array()
+var obstacle_radius := PackedFloat32Array()
 signal drift_started
 signal drift_ended(duration: float)
 ## Celé auto mimo trať (za obrubníkem) – podklad pro track limits a „čistou“ zatáčku (DRS).
@@ -72,6 +77,9 @@ func _physics_process(_delta: float) -> void:
 		var impact := CarPhysics.resolve_wall(state, _sample, tuning)
 		if impact >= tuning.wall_hit_min_speed:
 			wall_hit.emit(impact)
+		var hit := CarPhysics.resolve_obstacles(state, obstacle_pos, obstacle_radius, tuning)
+		if hit >= tuning.wall_hit_min_speed:
+			obstacle_hit.emit(hit)
 	var surface := _current_surface()
 
 	# --- Události pro zbytek hry -------------------------------------------

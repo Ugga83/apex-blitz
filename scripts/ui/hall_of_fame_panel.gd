@@ -1,0 +1,84 @@
+class_name HallOfFamePanel
+extends PanelContainer
+## Hall of Fame: TOP 10 nejlepších časů trati z lokální databáze (RaceDb) se jménem
+## pilota, barvou jeho formule a datem. Podium (1.–3.) je zvýrazněné.
+
+signal back_pressed
+
+const TRACKS := [{"id": "canyon_run", "name": "Canyon Run"}]
+const MEDALS := [Color("ffd24a"), Color("c9d2dc"), Color("d98b4a")]
+
+var _track := 0
+var _rows: VBoxContainer
+var _stats: Label
+var _title: Label
+
+
+func _ready() -> void:
+	add_theme_stylebox_override("panel", UiKit.panel_style())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	add_child(box)
+	box.add_child(UiKit.label("HALL OF FAME", 34, UiKit.ORANGE))
+	_title = UiKit.label("", 22, UiKit.ACCENT)
+	box.add_child(_title)
+	_stats = UiKit.label("", 17, UiKit.DIM)
+	box.add_child(_stats)
+	_rows = VBoxContainer.new()
+	_rows.add_theme_constant_override("separation", 4)
+	_rows.custom_minimum_size = Vector2(0, 330)
+	box.add_child(_rows)
+	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 54))
+	back.pressed.connect(func() -> void: back_pressed.emit())
+	box.add_child(back)
+	refresh()
+
+
+func refresh() -> void:
+	var id: String = TRACKS[_track]["id"]
+	_title.text = "Trať: %s" % TRACKS[_track]["name"]
+	for c in _rows.get_children():
+		c.queue_free()
+	var top := RaceDb.top(id, 10)
+	var total := RaceDb.count(id)
+	_stats.text = "Dojetých jízd: %d" % total + ("   ·   Rekord: %s" % _fmt(top[0]["time"]) if not top.is_empty() else "")
+	if top.is_empty():
+		var l := UiKit.label("Zatím tu nikdo není.\nDojeď trať a zapiš se mezi legendy!", 22, UiKit.DIM,
+			HORIZONTAL_ALIGNMENT_CENTER)
+		l.custom_minimum_size = Vector2(0, 120)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_rows.add_child(l)
+		return
+	for i in top.size():
+		_rows.add_child(_row(i, top[i]))
+
+
+func _row(i: int, e: Dictionary) -> Control:
+	var col: Color = MEDALS[i] if i < 3 else UiKit.TEXT
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.custom_minimum_size = Vector2(0, 30)
+	var rank := UiKit.label("%d." % (i + 1), 22, col, HORIZONTAL_ALIGNMENT_RIGHT)
+	rank.custom_minimum_size = Vector2(36, 0)
+	row.add_child(rank)
+	var sw := ColorRect.new()
+	sw.color = Color.html("#" + str(e.get("color", "e10600")))
+	sw.custom_minimum_size = Vector2(16, 16)
+	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(sw)
+	var name_l := UiKit.label(str(e["name"]), 22, col)
+	name_l.custom_minimum_size = Vector2(190, 0)
+	name_l.clip_text = true
+	row.add_child(name_l)
+	var t := UiKit.label(_fmt(e["time"]), 22, col)
+	t.custom_minimum_size = Vector2(110, 0)
+	row.add_child(t)
+	var d := UiKit.label(str(e["date"]), 17, Color(col, 0.75), HORIZONTAL_ALIGNMENT_RIGHT)
+	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(d)
+	return row
+
+
+static func _fmt(t: float) -> String:
+	return "%d:%05.2f" % [int(t / 60.0), fmod(t, 60.0)]

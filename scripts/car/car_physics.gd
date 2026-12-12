@@ -81,6 +81,9 @@ static func step(s: CarState, input: CarInputFrame, surface: SurfaceParams, t: C
 	# Plynulý přechod pomalá -> rychlá trakce podle rychlosti.
 	var blend := smoothstep(t.slip_speed * 0.7, t.slip_speed * 1.1, speed)
 	var rate := lerpf(t.traction_slow, t.traction_fast, blend) * surface.grip_mult * s.grip_factor
+	# Srovnání: po uvolnění zatáčky (nebo mimo drift) se směr rychle vrací ke karoserii.
+	if not s.is_drifting:
+		rate *= lerpf(2.2, 1.0, clampf(absf(s.steer) / 0.5, 0.0, 1.0))
 	var k := 1.0 - exp(-rate * dt)
 	if speed > 0.001:
 		var d := new_dir.dot(s.velocity / speed)
@@ -101,6 +104,32 @@ static func step(s: CarState, input: CarInputFrame, surface: SurfaceParams, t: C
 	s.lateral_speed = s.velocity.dot(s.right())
 	s.slip_angle = atan2(s.lateral_speed, absf(s.forward_speed)) if s.speed > 30.0 else 0.0
 	s.is_sliding = s.is_drifting or absf(s.lateral_speed) > t.slide_threshold
+
+
+## Kruhové překážky (sloupy): vytlačí auto ven a odrazí rychlost. Vrací sílu nárazu.
+static func resolve_obstacles(s: CarState, pos: PackedVector2Array, rad: PackedFloat32Array,
+		t: CarTuning) -> float:
+	var worst := 0.0
+	for i in pos.size():
+		var d := s.position - pos[i]
+		var min_d := rad[i] + t.car_radius
+		var dist := d.length()
+		if dist >= min_d:
+			continue
+		var n := d / dist if dist > 0.001 else Vector2.RIGHT
+		s.position = pos[i] + n * min_d
+		var vn := s.velocity.dot(n)
+		if vn >= 0.0:
+			continue
+		var tangential := s.velocity - n * vn
+		s.velocity = tangential * t.wall_tangent_keep - n * vn * t.wall_restitution
+		s.yaw_rate *= 0.3
+		s.grip_factor = minf(s.grip_factor, 0.7)
+		if s.velocity.length() > 50.0:
+			s.heading = lerp_angle(s.heading, s.velocity.angle(), t.wall_align)
+		s.speed = s.velocity.length()
+		worst = maxf(worst, -vn)
+	return worst
 
 
 ## Analytická kolize se zdí podél trati (bez fyzikálního enginu).

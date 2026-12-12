@@ -18,6 +18,7 @@ const NEON_PURPLE := Color(1.2, 0.3, 1.5)
 const NEON_BOOST := Color(0.3, 1.7, 1.3)
 const SAND := Color(0.78, 0.5, 0.28)
 
+const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 @export var track: SplineTrack
 @export var car: Car
 @export var hide_2d := true
@@ -44,8 +45,9 @@ func _ready() -> void:
 	_build_track()
 	car_model = CarModel3D.new()
 	add_child(car_model)
-	var v := car.visual
-	car_model.setup(car, v.primary, v.secondary, v.helmet)
+	# Lakování z garáže (GameSettings); výchozí hodnoty odpovídají původnímu vzhledu.
+	car_model.setup(car, GameSettings.color_primary, GameSettings.color_secondary,
+		GameSettings.color_helmet)
 	car_model.snap()
 
 
@@ -368,6 +370,7 @@ func _build_canyon_and_city() -> void:
 	var rock_mat := StandardMaterial3D.new()
 	rock_mat.vertex_color_use_as_albedo = true
 	rock_mat.roughness = 1.0
+	Comic3D.toon(rock_mat, false)
 	var ri := MeshInstance3D.new()
 	ri.mesh = rocks.commit()
 	ri.material_override = rock_mat
@@ -399,6 +402,15 @@ func _build_canyon_and_city() -> void:
 # --- Detaily trati ----------------------------------------------------------
 
 ## Bod trati: offset po trati (px), boční odsun (px), podélný posun (px), výška (m).
+## Zaregistruje kruhovou překážku (sloup) u ujeté vzdálenosti `o` a příčné polohy `lat` (px).
+func _add_obstacle(o: float, lat: float, radius_px: float) -> void:
+	if car == null:
+		return
+	var xf := track.curve.sample_baked_with_rotation(fposmod(o, _total))
+	car.obstacle_pos.append(xf.origin + xf.y.normalized() * lat + track.global_position)
+	car.obstacle_radius.append(radius_px)
+
+
 func _at(offset: float, lat: float, y: float) -> Vector3:
 	var o := clampf(offset, 0.0, _total) if track.open_track else fposmod(offset, _total)
 	var xf := track.curve.sample_baked_with_rotation(o)
@@ -431,6 +443,7 @@ func _start_line(st: SurfaceTool, o: float) -> void:
 	var h := 7.0
 	for s: float in [-1.0, 1.0]:
 		var p := _at(o, s * post_lat, 0.0)
+		_add_obstacle(o, s * post_lat, 9.0)
 		Scenery3D.obox(st, p, t0, n0, 1.6, h, 1.6, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
 	var left := _at(o, -post_lat, h)
 	var right := _at(o, post_lat, h)
@@ -553,6 +566,7 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var reach := (track.half_width + track.runoff_width * 0.5) * PX_TO_M
 		var h := 9.5
 		for sd: float in [-1.0, 1.0]:
+			_add_obstacle(o, sd * reach / PX_TO_M, 7.0)
 			Scenery3D.obox(st, c + n * reach * sd, t, n, 1.2, h, 1.2, 0.8,
 				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
 		Scenery3D.obox(st, c + Vector3.UP * h, t, n, 1.4, 1.1, reach * 2.0 + 1.2, 1.0,

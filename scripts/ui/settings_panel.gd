@@ -1,0 +1,80 @@
+class_name SettingsPanel
+extends PanelContainer
+## Panel nastavení: hlasitosti, vibrace a duch. Změny se ihned promítají a ukládají
+## (GameSettings). Použité v hlavním menu i v pauze během jízdy.
+
+signal back_pressed
+
+
+func _ready() -> void:
+	add_theme_stylebox_override("panel", UiKit.panel_style())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	add_child(box)
+	box.add_child(UiKit.label("NASTAVENÍ", 34, UiKit.ACCENT))
+
+	box.add_child(_slider("Celková hlasitost", GameSettings.master,
+		func(v: float) -> void: GameSettings.master = v))
+	box.add_child(_slider("Hudba", GameSettings.music,
+		func(v: float) -> void: GameSettings.music = v))
+	box.add_child(_slider("Zvuky formule", GameSettings.sfx,
+		func(v: float) -> void: GameSettings.sfx = v, "wall_hit"))
+	box.add_child(_check("Vibrace (mobil)", GameSettings.haptics,
+		func(on: bool) -> void: GameSettings.haptics = on))
+	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
+		func(on: bool) -> void: GameSettings.ghost_on = on))
+
+	box.add_child(_check("Komiksový styl (XIII)", GameSettings.comic,
+		func(on: bool) -> void: GameSettings.comic = on))
+
+	var style_btn := UiKit.button("Styl: %s" % GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"], 20, Vector2(0, 44))
+	style_btn.pressed.connect(func() -> void:
+		GameSettings.comic_style = (GameSettings.comic_style + 1) % GameSettings.COMIC_STYLES.size()
+		style_btn.text = "Styl: %s" % GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"]
+		GameSettings.apply())
+	box.add_child(style_btn)
+
+	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 56))
+	back.pressed.connect(func() -> void: back_pressed.emit())
+	box.add_child(back)
+
+
+func _slider(title: String, value: float, on_change: Callable, sample := "") -> Control:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var head := HBoxContainer.new()
+	var name_l := UiKit.label(title, 22)
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var pct := UiKit.label("%d %%" % roundi(value * 100.0), 22, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_RIGHT)
+	head.add_child(name_l)
+	head.add_child(pct)
+	row.add_child(head)
+	var s := HSlider.new()
+	s.min_value = 0.0
+	s.max_value = 1.0
+	s.step = 0.05
+	s.value = value
+	s.custom_minimum_size = Vector2(0, 34)
+	s.focus_mode = Control.FOCUS_NONE
+	s.value_changed.connect(func(v: float) -> void:
+		pct.text = "%d %%" % roundi(v * 100.0)
+		on_change.call(v)
+		GameSettings.apply())
+	if sample != "":
+		s.drag_ended.connect(func(_c: bool) -> void: AudioManager.sfx(sample, -10.0))
+	row.add_child(s)
+	return row
+
+
+func _check(title: String, on: bool, on_change: Callable) -> CheckButton:
+	var c := CheckButton.new()
+	c.text = title
+	c.button_pressed = on
+	c.focus_mode = Control.FOCUS_NONE
+	c.add_theme_font_size_override("font_size", 22)
+	c.custom_minimum_size = Vector2(0, 46)
+	c.toggled.connect(func(v: bool) -> void:
+		AudioManager.click()
+		on_change.call(v)
+		GameSettings.apply())
+	return c

@@ -1,0 +1,51 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/sandbox/physics_sandbox.gd" id="1_sandbox"]
+[ext_resource type="Script" path="res://scripts/track/spline_track.gd" id="2_track"]
+[ext_resource type="PackedScene" path="res://scenes/car/car.tscn" id="3_car"]
+[ext_resource type="Script" path="res://scripts/camera/race_camera.gd" id="4_camera"]
+[ext_resource type="Script" path="res://scripts/ui/debug_hud.gd" id="5_hud"]
+[ext_resource type="Script" path="res://scripts/view3d/world_view_3d.gd" id="6_world"]
+[ext_resource type="Script" path="res://scripts/ui/race_hud.gd" id="7_race"]
+
+[node name="PhysicsSandbox" type="Node2D"]
+script = ExtResource("1_sandbox")
+
+[node name="Track" type="Node2D" parent="."]
+script = ExtResource("2_track")
+layout_id = "canyon_run"
+layout_length = 22000.0
+track_id = "canyon_run"
+
+[node name="Car" parent="." node_paths=PackedStringArray("track") instance=ExtResource("3_car")]
+track = NodePath("../Track")
+
+[node name="WorldView3D" type="Node3D" parent="." node_paths=PackedStringArray("track", "car")]
+script = ExtResource("6_world")
+track = NodePath("../Track")
+car = NodePath("../Car")
+
+[node name="RaceCamera" type="Camera3D" parent="."]
+script = ExtResource("4_camera")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="DebugHud" type="Control" parent="HUD"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("5_hud")
+
+[node name="RaceHud" type="Control" parent="HUD"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("7_race")

@@ -1,0 +1,19 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/car/car.gd" id="1_car"]
+[ext_resource type="Resource" path="res://resources/cars/f3_default.tres" id="2_tuning"]
+[ext_resource type="Script" path="res://scripts/car/car_input.gd" id="3_input"]
+[ext_resource type="Script" path="res://scripts/car/car_visual.gd" id="4_visual"]
+
+[node name="Car" type="Node2D"]
+script = ExtResource("1_car")
+tuning = ExtResource("2_tuning")
+
+[node name="CarInput" type="Node" parent="."]
+script = ExtResource("3_input")
+
+[node name="CarVisual" type="Node2D" parent="."]
+script = ExtResource("4_visual")
+primary = Color(1, 0.55, 0.1, 1)
+secondary = Color(0.74, 0.77, 0.82, 1)
+helmet = Color(0.2, 0.5, 1, 1)

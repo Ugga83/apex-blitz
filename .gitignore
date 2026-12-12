@@ -1,0 +1,6 @@
+.godot/
+export_presets.cfg
+/android/
+build/
+*.apk
+*.keystore

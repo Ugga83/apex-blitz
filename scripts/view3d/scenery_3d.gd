@@ -1,0 +1,179 @@
+class_name Scenery3D
+extends RefCounted
+## Pomocné stavěče 3D geometrie bez assetů: kvádry/komolé jehlany (skály, věžáky,
+## pilíře, tribuny) a města/kaňonu v pozadí. Všechno jde do SurfaceTool
+## s barvami vrcholů, takže celá scenerie jsou jen pár meshů.
+
+const ROCK_DARK := Color(0.36, 0.15, 0.09)
+const ROCK_MID := Color(0.72, 0.34, 0.16)
+const ROCK_LIGHT := Color(0.95, 0.62, 0.32)
+const CONCRETE := Color(0.62, 0.6, 0.58)
+const CONCRETE_DARK := Color(0.38, 0.37, 0.38)
+
+
+## Trojúhelník s plochou normálou; vinutí se opraví podle `normal`.
+static func tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3,
+		ca: Color, cb: Color, cc: Color, ua := Vector2.ZERO, ub := Vector2.ZERO,
+		uc := Vector2.ZERO) -> void:
+	if (b - a).cross(c - a).dot(normal) > 0.0:
+		var t := b
+		b = c
+		c = t
+		var tc := cb
+		cb = cc
+		cc = tc
+		var tu := ub
+		ub = uc
+		uc = tu
+	st.set_color(ca)
+	st.set_normal(normal)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_color(cb)
+	st.set_normal(normal)
+	st.set_uv(ub)
+	st.add_vertex(b)
+	st.set_color(cc)
+	st.set_normal(normal)
+	st.set_uv(uc)
+	st.add_vertex(c)
+
+
+## Čtyřúhelník: a-b je „spodní“ hrana, c-d protilehlá (a-b-d-c po obvodu).
+## uv_size = rozměr v UV (u, v); (0,0) = bez UV.
+static func quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		normal: Vector3, col_bottom: Color, col_top: Color, uv_size := Vector2.ZERO) -> void:
+	var ua := Vector2(0.0, uv_size.y)
+	var ub := Vector2(uv_size.x, uv_size.y)
+	var uc := Vector2(0.0, 0.0)
+	var ud := Vector2(uv_size.x, 0.0)
+	tri(st, a, b, c, normal, col_bottom, col_bottom, col_top, ua, ub, uc)
+	tri(st, b, d, c, normal, col_bottom, col_top, col_top, ub, ud, uc)
+
+
+## Orientovaný kvádr / komolý jehlan. `base` = střed spodní podstavy, t = směr
+## „délky“ (jednotkový), n = směr „šířky“ (jednotkový, kolmý), výška míří nahoru.
+## `top` = poměr horní podstavy k dolní (1 = kvádr). `tex_m` = metrů na dlaždici
+## textury (u, v); (0,0) = bez UV. Spodní strana se nekreslí.
+static func obox(st: SurfaceTool, base: Vector3, t: Vector3, n: Vector3, sx: float,
+		sy: float, sz: float, top: float, col_b: Color, col_t: Color,
+		tex_m := Vector2.ZERO) -> void:
+	var hx := sx * 0.5
+	var hz := sz * 0.5
+	var b: Array[Vector3] = [
+		base + t * hx + n * hz, base + t * hx - n * hz,
+		base - t * hx - n * hz, base - t * hx + n * hz]
+	var top_c := base + Vector3.UP * sy
+	var tp: Array[Vector3] = [
+		top_c + (t * hx + n * hz) * top, top_c + (t * hx - n * hz) * top,
+		top_c + (-t * hx - n * hz) * top, top_c + (-t * hx + n * hz) * top]
+	var mid := base + Vector3.UP * sy * 0.5
+	for i in 4:
+		var j := (i + 1) % 4
+		var nr := (b[j] - b[i]).cross(tp[i] - b[i]).normalized()
+		if nr.dot((b[i] + b[j]) * 0.5 - mid) < 0.0:
+			nr = -nr
+		var uv := Vector2.ZERO
+		if tex_m.x > 0.0:
+			uv = Vector2(b[i].distance_to(b[j]) / tex_m.x, sy / tex_m.y)
+		quad(st, b[i], b[j], tp[i], tp[j], nr, col_b, col_t, uv)
+	var nt := Vector3.UP
+	var c2 := col_t
+	tri(st, tp[0], tp[1], tp[2], nt, c2, c2, c2)
+	tri(st, tp[0], tp[2], tp[3], nt, c2, c2, c2)
+
+
+## Skalní věž/mesa: několik naskládaných komolých jehlanů s přechodem barvy.
+static func rock(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
+		width: float, height: float) -> void:
+	var layers := rng.randi_range(3, 6)
+	var y := 0.0
+	var w := width
+	var d := width * rng.randf_range(0.6, 1.2)
+	var yaw := rng.randf() * TAU
+	for i in layers:
+		var h := height / layers * rng.randf_range(0.7, 1.3) * (1.4 if i == 0 else 1.0)
+		var t := Vector3(cos(yaw), 0.0, sin(yaw))
+		var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+		var f0 := float(i) / layers
+		var f1 := float(i + 1) / layers
+		var band := 0.82 if i % 2 == 0 else 1.1  # vrstvy skal = pruhy
+		var cb := ROCK_DARK.lerp(ROCK_MID, f0 + 0.15) * band
+		var ct := ROCK_MID.lerp(ROCK_LIGHT, f1) * band
+		var off := Vector3(rng.randf_range(-0.1, 0.1) * w, 0.0, rng.randf_range(-0.1, 0.1) * d)
+		obox(st, base + Vector3.UP * y + off, t, n, w, h, d, rng.randf_range(0.6, 0.95), cb, ct)
+		y += h
+		w *= rng.randf_range(0.7, 0.9)
+		d *= rng.randf_range(0.7, 0.9)
+		yaw += rng.randf_range(-0.3, 0.3)
+
+
+## Textura oken: tmavá plocha s náhodně svítícími okny (albedo i emise).
+static func make_window_texture(seed_value: int) -> ImageTexture:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var img := Image.create_empty(16, 32, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.07, 0.08, 0.12))
+	var lit: Array[Color] = [Color(1.0, 0.82, 0.45), Color(0.45, 0.9, 1.0),
+			Color(1.0, 0.5, 0.85), Color(1.0, 0.95, 0.8)]
+	for y in range(1, 32, 2):
+		for x in range(1, 16, 2):
+			if rng.randf() < 0.45:
+				img.set_pixel(x, y, lit[rng.randi() % lit.size()])
+	img.set_pixel(0, 0, Color(0.05, 0.05, 0.08))
+	return ImageTexture.create_from_image(img)
+
+
+## Textura šachovnice (cílové vlajky).
+static func make_checker_texture() -> ImageTexture:
+	var img := Image.create_empty(8, 4, false, Image.FORMAT_RGBA8)
+	for y in 4:
+		for x in 8:
+			img.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color(0.05, 0.05, 0.05))
+	return ImageTexture.create_from_image(img)
+
+
+## Kaktus: svislý kmen se dvěma rameny.
+static func cactus(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator) -> void:
+	var g := Color(0.16, 0.38, 0.17)
+	var h := rng.randf_range(2.0, 4.5)
+	var t := Vector3.RIGHT
+	var n := Vector3.BACK
+	obox(st, base, t, n, 0.5, h, 0.5, 0.85, g * 0.7, g)
+	for sd: float in [-1.0, 1.0]:
+		var y := h * rng.randf_range(0.35, 0.6)
+		obox(st, base + Vector3(sd * 0.5, y, 0), t, n, 0.6, 0.25, 0.25, 1.0, g, g)
+		obox(st, base + Vector3(sd * 0.75, y, 0), t, n, 0.25, h * 0.3, 0.25, 0.85, g * 0.8, g)
+
+
+## Textura písku s jemným šumem (dlaždicová).
+static func make_sand_texture() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.035
+	noise.fractal_octaves = 4
+	var img := noise.get_seamless_image(128, 128)
+	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
+	var a := Color(0.66, 0.4, 0.22)
+	var b := Color(0.5, 0.28, 0.17)
+	for y in 128:
+		for x in 128:
+			out.set_pixel(x, y, a.lerp(b, img.get_pixel(x, y).r))
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)
+
+
+## Měkká záře (slunce, svítidla) – radiální přechod.
+static func make_halo_texture() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.colors = PackedColorArray([Color(1.0, 0.95, 0.8, 1.0), Color(1.0, 0.6, 0.25, 0.35),
+		Color(1.0, 0.45, 0.15, 0.0)])
+	g.offsets = PackedFloat32Array([0.0, 0.25, 1.0])
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 256
+	t.height = 256
+	return t

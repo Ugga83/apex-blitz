@@ -1,0 +1,298 @@
+class_name CarModel3D
+extends Node3D
+## 3D model monopostu poskládaný z primitiv (žádné assety). Sleduje stav
+## 2D simulace: 2D (x, y) px -> 3D (x/10, 0, y/10) m, auto míří na +X.
+
+const PX_TO_M := 0.1
+const TYRE := Color(0.06, 0.06, 0.06)
+
+var car: Car
+var _front_pivots: Array[Node3D] = []
+var _spins: Array[Node3D] = []
+var _spin_radius: Array[float] = []
+var _max_steer := 0.0
+var _track: SplineTrack
+var _flames: Array[CPUParticles3D] = []
+var _smokes: Array[CPUParticles3D] = []
+## 0..1 – síla boostu (zvětší plameny z výfuků); nastavuje sandbox.
+var boost := 0.0
+var _rim_color := Color(0.75, 0.78, 0.82)
+var _roll := 0.0
+var _pitch_dyn := 0.0
+var _prev_fs := 0.0
+
+
+func setup(p_car: Car, primary: Color, secondary: Color, helmet: Color) -> void:
+	car = p_car
+	_track = p_car.track as SplineTrack
+	_max_steer = deg_to_rad(car.tuning.max_steer_angle_deg) if car.tuning else 0.5
+	var body := SurfaceTool.new()
+	body.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var glow := SurfaceTool.new()
+	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var orange := primary
+	var orange_lo := primary.darkened(0.45)
+	var silver := secondary
+	var dark := Color(0.04, 0.04, 0.05)
+	var glass := Color(0.05, 0.09, 0.16)
+	var blue := helmet
+	var blue_glow := Color(0.3, 0.65, 1.8)
+	var X := Vector3.RIGHT
+	var Z := Vector3.BACK
+	# Karoserie: spodní vana, klínovitý nos, kapota, kabina, zadní boky.
+	_b(body, Vector3(0, 0.2, 0), 4.5, 0.38, 1.9, 0.9, orange_lo, orange)
+	_b(body, Vector3(1.55, 0.3, 0), 1.5, 0.28, 1.7, 0.6, orange_lo, orange)
+	_b(body, Vector3(1.0, 0.55, 0), 1.6, 0.12, 1.5, 0.7, orange, orange.lightened(0.12))
+	_b(body, Vector3(-0.25, 0.55, 0), 1.7, 0.42, 1.5, 0.62, glass, glass.lightened(0.15))
+	_b(body, Vector3(-0.3, 0.97, 0), 1.0, 0.06, 0.9, 1.0, silver, silver)
+	_b(body, Vector3(-1.45, 0.5, 0), 1.4, 0.22, 1.75, 0.8, orange, orange.lightened(0.1))
+	# Stříbrné prvky: prahy, splitter, pruhy, zrcátka.
+	for sd: float in [-1.0, 1.0]:
+		_b(body, Vector3(0, 0.12, 0.98 * sd), 3.0, 0.12, 0.1, 1.0, silver, silver)
+		_b(body, Vector3(0.45, 0.62, 0.88 * sd), 0.15, 0.1, 0.2, 1.0, orange, orange)
+		_b(body, Vector3(1.0, 0.675, 0.12 * sd), 1.4, 0.02, 0.14, 1.0, silver, silver)
+		# Zadní křídlo: stojky a modré koncové desky.
+		_b(body, Vector3(-2.1, 0.7, 0.6 * sd), 0.15, 0.45, 0.08, 1.0, dark, dark)
+		_b(body, Vector3(-2.2, 0.95, 0.97 * sd), 0.7, 0.3, 0.05, 1.0, blue, blue)
+	_b(body, Vector3(2.3, 0.1, 0), 0.5, 0.05, 1.9, 1.0, silver, silver)
+	_b(body, Vector3(-2.25, 0.1, 0), 0.5, 0.3, 1.5, 0.8, dark, dark)
+	_b(body, Vector3(-2.2, 1.1, 0), 0.6, 0.06, 1.9, 1.0, silver, silver)
+	# Svítící prvky: modré linky, světlomety, zadní světlo, podsvícení.
+	for sd: float in [-1.0, 1.0]:
+		_b(glow, Vector3(0, 0.36, 0.955 * sd), 2.2, 0.04, 0.03, 1.0, blue_glow, blue_glow)
+		_b(glow, Vector3(2.2, 0.42, 0.55 * sd), 0.1, 0.07, 0.45, 1.0, Color(1.4, 1.5, 1.8), Color(1.4, 1.5, 1.8))
+	_b(glow, Vector3(-2.27, 0.5, 0), 0.06, 0.06, 1.5, 1.0, Color(1.9, 0.1, 0.1), Color(1.9, 0.1, 0.1))
+	_b(glow, Vector3(0.3, 0.07, 0), 3.0, 0.03, 1.3, 1.0, blue_glow, blue_glow)
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.vertex_color_use_as_albedo = true
+	body_mat.metallic = 0.45
+	body_mat.metallic_specular = 0.8
+	body_mat.roughness = 0.32
+	var mi := MeshInstance3D.new()
+	mi.mesh = body.commit()
+	mi.material_override = body_mat
+	add_child(mi)
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_mat.vertex_color_use_as_albedo = true
+	var gi := MeshInstance3D.new()
+	gi.mesh = glow.commit()
+	gi.material_override = glow_mat
+	add_child(gi)
+	_rim_color = silver
+	_build_effects()
+	# Kola: zadní širší, přední se natáčejí.
+	for side: float in [-1.0, 1.0]:
+		_wheel(Vector3(-1.45, 0.36, 0.95 * side), 0.36, 0.36, false)
+		_wheel(Vector3(1.4, 0.34, 0.93 * side), 0.34, 0.32, true)
+
+
+## Kvádr/jehlan karoserie v lokálních osách auta (+X vpřed).
+static func _b(st: SurfaceTool, base: Vector3, sx: float, sy: float, sz: float,
+		top: float, col_b: Color, col_t: Color) -> void:
+	Scenery3D.obox(st, base, Vector3.RIGHT, Vector3.BACK, sx, sy, sz, top, col_b, col_t)
+
+
+## Přesune model na stav simulace (volat z _physics_process => interpolace).
+func sync_to_car(dt: float) -> void:
+	var s := car.state
+	var y := 0.0
+	var pitch := 0.0
+	if _track != null:
+		var o := car.get_track_sample().progress
+		y = _track.get_height(o)
+		# Sklon vozovky z výškového rozdílu 6 m před/za autem.
+		var dh := _track.get_height(o + 30.0) - _track.get_height(o - 30.0)
+		pitch = atan2(dh, 6.0)
+	position = Vector3(s.position.x * PX_TO_M, y, s.position.y * PX_TO_M)
+	# Pohyb karoserie: náklon do vnějšku zatáčky, klonění při brzdění, dřep při akceleraci.
+	if dt > 0.0:
+		var k := 1.0 - exp(-9.0 * dt)
+		var ratio := car.get_speed_ratio()
+		_roll = lerpf(_roll, clampf(-s.yaw_rate * 0.035 * ratio, -0.1, 0.1), k)
+		var acc := (s.forward_speed - _prev_fs) / dt
+		_pitch_dyn = lerpf(_pitch_dyn, clampf(acc * 0.0001, -0.07, 0.05), k)
+	_prev_fs = s.forward_speed
+	basis = Basis(Vector3.UP, -s.heading) * Basis(Vector3(0, 0, 1), pitch + _pitch_dyn) \
+		* Basis(Vector3(1, 0, 0), _roll)
+	var steer := -s.steer * _max_steer
+	for p in _front_pivots:
+		p.rotation.y = steer
+	var spin := s.forward_speed * PX_TO_M * dt
+	for i in _spins.size():
+		_spins[i].rotation.z -= spin / _spin_radius[i]
+	# Plameny z výfuků rostou s plynem/boostem, kouř z kol při smyku.
+	var fl := clampf(0.35 + s.speed / 900.0 + boost * 0.9, 0.0, 1.6)
+	for f in _flames:
+		f.emitting = not car.frozen
+		f.scale_amount_min = 0.6 * fl
+		f.scale_amount_max = 1.2 * fl
+		f.initial_velocity_min = 4.0 + 6.0 * fl
+		f.initial_velocity_max = 7.0 + 8.0 * fl
+	for sm in _smokes:
+		sm.emitting = s.is_sliding and s.speed > 120.0 and not car.frozen
+
+
+func snap() -> void:
+	_roll = 0.0
+	_pitch_dyn = 0.0
+	_prev_fs = 0.0
+	sync_to_car(0.0)
+	reset_physics_interpolation()
+
+
+func _physics_process(dt: float) -> void:
+	if car != null:
+		sync_to_car(dt)
+
+
+func _wheel(pos: Vector3, radius: float, width: float, steered: bool) -> void:
+	var pivot := Node3D.new()
+	pivot.position = pos
+	add_child(pivot)
+	if steered:
+		_front_pivots.append(pivot)
+	var spin := Node3D.new()
+	pivot.add_child(spin)
+	var tyre := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = width
+	cyl.radial_segments = 16
+	tyre.mesh = cyl
+	tyre.material_override = _mat(TYRE)
+	tyre.rotation_degrees.x = 90.0  # osa válce -> podél Z
+	spin.add_child(tyre)
+	# Ráfek a tři dvojité paprsky (vidět točení kola).
+	var rim := MeshInstance3D.new()
+	var rc := CylinderMesh.new()
+	rc.top_radius = radius * 0.68
+	rc.bottom_radius = radius * 0.68
+	rc.height = width + 0.03
+	rc.radial_segments = 16
+	rim.mesh = rc
+	rim.material_override = _metal(_rim_color)
+	rim.rotation_degrees.x = 90.0
+	spin.add_child(rim)
+	for k in 3:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(radius * 1.25, 0.05, width + 0.06)
+		sp.mesh = bm
+		sp.material_override = _mat(Color(0.08, 0.08, 0.1))
+		sp.rotation.z = k * PI / 3.0
+		spin.add_child(sp)
+	_spins.append(spin)
+	_spin_radius.append(radius)
+
+
+func _box(size: Vector3, pos: Vector3, mat: Material) -> void:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	m.mesh = bm
+	m.material_override = mat
+	m.position = pos
+	add_child(m)
+
+
+static func _metal(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.metallic = 0.9
+	m.roughness = 0.25
+	return m
+
+
+static func _mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.6
+	return m
+
+
+## Výfukové plameny (2×) a kouř z pneumatik (zadní kola); částice zůstávají ve světě.
+func _build_effects() -> void:
+	for z: float in [-0.28, 0.28]:
+		var f := _particles(Vector3(-2.3, 0.4, z * 1.6), Vector3(-1, 0.05, 0), 0.28, 14, 18.0)
+		var flame_mat := StandardMaterial3D.new()
+		flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flame_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		flame_mat.vertex_color_use_as_albedo = true
+		flame_mat.albedo_texture = _soft_dot()
+		flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		var q := QuadMesh.new()
+		q.size = Vector2(0.3, 0.3)
+		q.material = flame_mat
+		f.mesh = q
+		var g := Gradient.new()
+		g.colors = PackedColorArray([Color(1.0, 0.85, 0.5, 0.9), Color(1.0, 0.4, 0.06, 0.7),
+			Color(0.5, 0.1, 0.05, 0.0)])
+		g.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+		f.color_ramp = g
+		f.scale_amount_curve = _shrink_curve()
+		_flames.append(f)
+	for z: float in [-1.3, 1.3]:
+		var sm := _particles(Vector3(-1.6, 0.25, z), Vector3(-0.4, 1.0, 0), 0.9, 22, 40.0)
+		sm.gravity = Vector3(0, 1.0, 0)
+		var smoke_mat := StandardMaterial3D.new()
+		smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		smoke_mat.vertex_color_use_as_albedo = true
+		smoke_mat.albedo_texture = _soft_dot()
+		smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var q2 := QuadMesh.new()
+		q2.size = Vector2(1.0, 1.0)
+		q2.material = smoke_mat
+		sm.mesh = q2
+		var g2 := Gradient.new()
+		g2.colors = PackedColorArray([Color(0.9, 0.85, 0.8, 0.55), Color(0.7, 0.68, 0.66, 0.0)])
+		sm.color_ramp = g2
+		sm.scale_amount_min = 1.2
+		sm.scale_amount_max = 2.6
+		sm.initial_velocity_min = 0.5
+		sm.initial_velocity_max = 1.6
+		sm.emitting = false
+		_smokes.append(sm)
+
+
+func _particles(pos: Vector3, dir: Vector3, life: float, amount: int, spread: float) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = pos
+	p.amount = amount
+	p.lifetime = life
+	p.local_coords = false  # částice zůstanou ve světě => stopa za autem
+	p.direction = dir
+	p.spread = spread
+	p.gravity = Vector3.ZERO
+	p.draw_order = CPUParticles3D.DRAW_ORDER_LIFETIME
+	add_child(p)
+	return p
+
+
+static func _shrink_curve() -> Curve:
+	var c := Curve.new()
+	c.add_point(Vector2(0.0, 0.6))
+	c.add_point(Vector2(0.25, 1.0))
+	c.add_point(Vector2(1.0, 0.1))
+	return c
+
+
+static var _dot_tex: GradientTexture2D
+
+static func _soft_dot() -> GradientTexture2D:
+	if _dot_tex == null:
+		var g := Gradient.new()
+		g.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0)])
+		g.offsets = PackedFloat32Array([0.0, 1.0])
+		_dot_tex = GradientTexture2D.new()
+		_dot_tex.gradient = g
+		_dot_tex.fill = GradientTexture2D.FILL_RADIAL
+		_dot_tex.fill_from = Vector2(0.5, 0.5)
+		_dot_tex.fill_to = Vector2(1.0, 0.5)
+		_dot_tex.width = 64
+		_dot_tex.height = 64
+	return _dot_tex

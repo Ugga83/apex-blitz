@@ -16,7 +16,7 @@ var heading := PackedFloat32Array()
 var progress := PackedFloat32Array()
 
 
-func setup(p_track: SplineTrack, color := Color(0.45, 0.9, 1.0, 0.4)) -> void:
+func setup(p_track: SplineTrack, color := Color(0.45, 0.9, 1.0, 0.16)) -> void:
 	track = p_track
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

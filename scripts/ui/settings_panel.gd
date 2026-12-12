@@ -23,15 +23,6 @@ func _ready() -> void:
 		func(on: bool) -> void: GameSettings.haptics = on))
 	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
-	var q_btn := UiKit.button("", 20, Vector2(0, 44))
-	var q_text := func() -> String: return "Kvalita grafiky: %s" % GameSettings.QUALITY_NAMES[GameSettings.quality]
-	q_btn.text = q_text.call()
-	q_btn.pressed.connect(func() -> void:
-		AudioManager.click()
-		GameSettings.quality = (GameSettings.quality + 1) % 3
-		GameSettings.apply()
-		q_btn.text = q_text.call())
-	box.add_child(q_btn)
 
 	var acc_label := UiKit.label("", 18, UiKit.DIM)
 	box.add_child(acc_label)

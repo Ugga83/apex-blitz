@@ -1,7 +1,7 @@
 class_name RaceHud
 extends Control
-## Závodní HUD kreslený kódem: časomíra jízdy, duch (nejlepší čas tratě), minimapa
-## otevřené trati, tachometr s nitro ukazatelem a výsledek v cíli s tlačítkem Znovu.
+## Závodní HUD kreslený kódem: časomíra jízdy, duch (nejlepší čas tratě),
+## rychlost s nitro ukazatelem a barevné efekty zrychlení/brzdění/mimo trať a výsledek v cíli s tlačítkem Znovu.
 
 signal restart_requested
 signal menu_requested
@@ -42,11 +42,11 @@ var _rec_btn: Button
 var _menu_btn: Button
 var _pause_btn: Button
 var _show_table := false
-var _map_pts := PackedVector2Array()
-var _map_size := Vector2.ONE
-var _map_min := Vector2.ZERO
-var _map_scale := 1.0
 var _speed_shown := 0.0
+var _prev_speed := 0.0
+## Vyhlazené zrychlení (px/s²): + zrychluje, − zpomaluje.
+var _accel := 0.0
+var _t := 0.0
 var _prev_countdown := 0.0
 var _go_t := 0.0
 
@@ -91,6 +91,10 @@ func _ready() -> void:
 func _process(dt: float) -> void:
 	if car != null:
 		_speed_shown = lerpf(_speed_shown, car.get_speed_kmh(), 1.0 - exp(-14.0 * dt))
+		if dt > 0.0:
+			_accel = lerpf(_accel, (car.state.speed - _prev_speed) / dt, 1.0 - exp(-8.0 * dt))
+		_prev_speed = car.state.speed
+		_t += dt
 	# Tlačítko Znovu je v cílovém výsledku (okamžitě po průjezdu cílem).
 	_again.visible = finished
 	_again.position = size * 0.5 + Vector2(-110, 168)
@@ -108,33 +112,15 @@ func _process(dt: float) -> void:
 	queue_redraw()
 
 
-## Minimapa = půdorys otevřené trati (od startu po cíl, bez uzavření smyčky).
-func build_minimap() -> void:
-	_map_pts.clear()
-	if track == null:
-		return
-	var total := track.get_length()
-	var lo := Vector2(INF, INF)
-	var hi := Vector2(-INF, -INF)
-	var steps := int(ceil(total / 120.0))
-	for i in range(steps + 1):
-		var p := track.curve.sample_baked(minf(i * 120.0, total))
-		_map_pts.append(p)
-		lo = lo.min(p)
-		hi = hi.max(p)
-	_map_min = lo
-	_map_size = hi - lo
-
-
 func _draw() -> void:
 	if car == null:
 		return
 	var vp := size
 	_draw_speed_lines(vp)
+	_draw_state_fx(vp)
 	_draw_timer()
 	_draw_run_panel()
-	_draw_track_panel(vp)
-	_draw_tacho(vp)
+	_draw_speed_panel(vp)
 	if _show_table and not finished:
 		_draw_table(Rect2(vp * 0.5 - Vector2(190, 160), Vector2(380, 340)), -1)
 	if countdown > 0.0:
@@ -224,66 +210,78 @@ func _draw_go(vp: Vector2) -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
-func _draw_track_panel(vp: Vector2) -> void:
-	var w := 270.0
-	var plate := Rect2(vp.x - w - 14, 14, w, 196)
-	draw_rect(plate, PANEL)
-	draw_rect(Rect2(plate.position.x + plate.size.x - 4, plate.position.y, 4, plate.size.y), PURPLE)
-	_text(plate.position + Vector2(14, 28), track_name, 18, FONT_COLOR)
-	# Minimapa: drátový model otevřené trati (start = bílá tečka, cíl = fialová).
-	var area := Rect2(plate.position + Vector2(14, 44), Vector2(w - 28, plate.size.y - 56))
-	if _map_pts.size() < 3:
+## Stav jízdy: 1 = zrychluje, -1 = zpomaluje/brzdí/mimo trať, 0 = udržuje.
+func _trend() -> int:
+	if car.is_off_track or car.state.is_braking:
+		return -1
+	if _accel > 70.0:
+		return 1
+	if _accel < -70.0:
+		return -1
+	return 0
+
+
+## Rychlost vpravo nahoře (mimo dosah palce) s barvou a šipkou podle zrychlování + nitro pruh.
+func _draw_speed_panel(vp: Vector2) -> void:
+	var p := Rect2(vp.x - 254, 14, 240, 130)
+	var tr := _trend()
+	var col := FONT_COLOR
+	if tr > 0:
+		col = Color(0.4, 1.0, 0.55)
+	elif tr < 0:
+		col = Color(1.0, 0.38, 0.3)
+	draw_rect(p, PANEL)
+	draw_rect(Rect2(p.end.x - 4, p.position.y, 4, p.size.y), col)
+	_text(p.position + Vector2(14, 68), str(roundi(_speed_shown)), 64, col)
+	_text(p.position + Vector2(16, 92), "km/h", 18, Color(0.7, 0.75, 0.9))
+	# Šipka trendu.
+	var c := p.position + Vector2(196, 50)
+	var pulse := 0.75 + 0.25 * sin(_t * 10.0)
+	if tr > 0:
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -22), c + Vector2(22, 8), c + Vector2(-22, 8)]), Color(col, pulse))
+	elif tr < 0:
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, 22), c + Vector2(22, -8), c + Vector2(-22, -8)]), Color(col, pulse))
+	else:
+		draw_rect(Rect2(c + Vector2(-18, -4), Vector2(36, 8)), Color(0.7, 0.75, 0.9, 0.6))
+	# Nitro: vodorovný pruh.
+	var nx := p.position.x + 14.0
+	var ny := p.position.y + 104.0
+	var nw := p.size.x - 28.0
+	var k := clampf(nitro, 0.0, 1.0)
+	var ncol := PURPLE.lerp(Color(0.4, 1.0, 1.0), k)
+	draw_rect(Rect2(nx, ny, nw, 14), Color(0.02, 0.02, 0.05, 0.7))
+	draw_rect(Rect2(nx + 2, ny + 2, (nw - 4) * k, 10), ncol)
+	draw_rect(Rect2(nx, ny, nw, 14), Color(0.6, 0.65, 0.9, 0.7), false, 1.5)
+	_text(Vector2(nx + 4, ny - 4), "NITRO", 13, ncol)
+
+
+## Barevný lem obrazovky: zelený = zrychluje, červený = brzdí, oranžový blikající = mimo trať,
+## fialový = nitro. Plus nápis MIMO TRAŤ.
+func _draw_state_fx(vp: Vector2) -> void:
+	if finished or countdown > 0.0:
 		return
-	_map_scale = minf(area.size.x / maxf(_map_size.x, 1.0), area.size.y / maxf(_map_size.y, 1.0))
-	var origin := area.position + (area.size - _map_size * _map_scale) * 0.5
-	var poly := PackedVector2Array()
-	for p in _map_pts:
-		poly.append(origin + (p - _map_min) * _map_scale)
-	draw_polyline(poly, Color(ACCENT, 0.35), 5.0, true)
-	draw_polyline(poly, ACCENT, 1.6, true)
-	draw_circle(poly[0], 4.0, Color.WHITE)
-	draw_circle(poly[poly.size() - 1], 4.5, PURPLE)
-	var me := Vector2(car.state.position.x, car.state.position.y)
-	draw_circle(origin + (me - _map_min) * _map_scale, 4.5, ORANGE)
+	if car.is_off_track:
+		var a := 0.38 + 0.14 * sin(_t * 14.0)
+		_edge_glow(vp, Color(1.0, 0.3, 0.1, a), 150.0)
+		_text(Vector2(0, vp.y * 0.3), "MIMO TRAŤ", 40, Color(1.0, 0.4, 0.2, 0.7 + 0.3 * sin(_t * 14.0)),
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x)
+		return
+	if car.state.is_braking and car.state.speed > 60.0:
+		_edge_glow(vp, Color(1.0, 0.1, 0.1, 0.34), 120.0)
+	elif car.last_input.boost and nitro > 0.0:
+		_edge_glow(vp, Color(0.7, 0.35, 1.0, 0.36), 130.0)
+	elif _accel > 70.0:
+		_edge_glow(vp, Color(0.3, 1.0, 0.5, 0.26 * clampf(_accel / 500.0, 0.3, 1.0)), 100.0)
 
 
-func _draw_tacho(vp: Vector2) -> void:
-	var r := 92.0
-	var c := Vector2(vp.x - r - 30, vp.y - r - 24)
-	var a0 := deg_to_rad(135.0)
-	var sweep := deg_to_rad(270.0)
-	draw_circle(c, r + 8.0, Color(0.02, 0.02, 0.05, 0.7))
-	draw_arc(c, r, a0, a0 + sweep, 64, Color(0.2, 0.22, 0.3), 9.0, true)
-	var ratio := clampf(_speed_shown / MAX_GAUGE_KMH, 0.0, 1.0)
-	var col := ACCENT.lerp(ORANGE, smoothstep(0.55, 1.0, ratio))
-	if ratio > 0.001:
-		draw_arc(c, r, a0, a0 + sweep * ratio, 64, Color(col, 0.35), 15.0, true)
-		draw_arc(c, r, a0, a0 + sweep * ratio, 64, col, 8.0, true)
-	for i in 10:
-		var f := i / 9.0
-		var ang := a0 + sweep * f
-		var d := Vector2.from_angle(ang)
-		draw_line(c + d * (r - 18.0), c + d * (r - 8.0), Color(0.85, 0.88, 1.0, 0.8), 2.0)
-		if i == 3 or i == 6:
-			var lbl := str(int(MAX_GAUGE_KMH * f / 50.0) * 50)
-			_text(c + d * (r - 34.0) + Vector2(-12, 5), lbl, 12, Color(0.8, 0.84, 0.95),
-				HORIZONTAL_ALIGNMENT_CENTER, 24.0)
-	var na := a0 + sweep * ratio
-	draw_line(c, c + Vector2.from_angle(na) * (r - 22.0), ORANGE, 3.0, true)
-	draw_circle(c, 7.0, ORANGE)
-	_text(c + Vector2(-60, 46), str(roundi(_speed_shown)), 44, FONT_COLOR,
-		HORIZONTAL_ALIGNMENT_CENTER, 120.0)
-	_text(c + Vector2(-60, 68), "km/h", 16, Color(0.7, 0.75, 0.9), HORIZONTAL_ALIGNMENT_CENTER, 120.0)
-	# Nitro: svislý pruh vlevo od tachometru.
-	var nx := c.x - r - 38.0
-	var nh := 140.0
-	var ny := c.y + r - nh
-	draw_rect(Rect2(nx, ny, 16, nh), Color(0.02, 0.02, 0.05, 0.7))
-	var fill := nh * clampf(nitro, 0.0, 1.0)
-	var ncol := PURPLE.lerp(Color(0.4, 1.0, 1.0), clampf(nitro, 0.0, 1.0))
-	draw_rect(Rect2(nx + 2, ny + nh - fill, 12, fill), ncol)
-	draw_rect(Rect2(nx, ny, 16, nh), Color(0.6, 0.65, 0.9, 0.7), false, 1.5)
-	_text(Vector2(nx - 20, ny - 8), "NITRO", 14, ncol, HORIZONTAL_ALIGNMENT_CENTER, 56.0)
+func _edge_glow(vp: Vector2, c: Color, d: float) -> void:
+	var c0 := Color(c, 0.0)
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(d, 0), Vector2(d, vp.y), Vector2(0, vp.y)]),
+		PackedColorArray([c, c0, c0, c]))
+	draw_polygon(PackedVector2Array([Vector2(vp.x, 0), Vector2(vp.x - d, 0), Vector2(vp.x - d, vp.y), Vector2(vp.x, vp.y)]),
+		PackedColorArray([c, c0, c0, c]))
+	draw_polygon(PackedVector2Array([Vector2(0, vp.y), Vector2(0, vp.y - d), Vector2(vp.x, vp.y - d), Vector2(vp.x, vp.y)]),
+		PackedColorArray([c, c0, c0, c]))
 
 
 ## Rychlostní čáry v okrajích obrazu – náhrada motion blur (kmitají s časem).

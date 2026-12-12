@@ -95,7 +95,7 @@ func _ready() -> void:
 	_ghost.hidden_by_user = not _ghost_on
 	_rival = GhostCar3D.new()
 	view.add_child(_rival)
-	_rival.setup(track, Color(1.0, 0.82, 0.29, 0.4))
+	_rival.setup(track, Color(1.0, 0.82, 0.29, 0.16))
 	_rival.hidden_by_user = not _ghost_on
 	_load_rival("yesterday")
 	hud.set_ghost_state(_ghost_on)
@@ -105,7 +105,6 @@ func _ready() -> void:
 	race_hud.car = car
 	race_hud.track = track
 	race_hud.track_length_m = track.get_length() * 0.1
-	race_hud.build_minimap()
 
 	_restart()
 

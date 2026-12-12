@@ -5,7 +5,8 @@ extends Node2D
 ##
 ## Jízda je jedno kolo OTEVŘENÉ trati start → cíl. Čas běží od GO (po odpočtu 3-2-1),
 ## průjezd cílem ho zastaví a nabídne tlačítko Znovu. Duch = nejlepší jízda dané
-## tratě, ukládá se zvlášť do user://ghost_<track_id>.dat.
+## tratě, ukládá se zvlášť do user://ghost_<track_id>.dat. Zlatý duch = soupeř ze serveru:
+## nejrychlejší jízda včerejšího dne (a když žádná není, rekordní jízda tratě).
 ##
 ## Navíc: boost šipky na trati, které naplní nitro a krátce přidají tah.
 
@@ -41,6 +42,7 @@ var _rec_pos := PackedVector2Array()
 var _rec_head := PackedFloat32Array()
 var _rec_prog := PackedFloat32Array()
 var _ghost: GhostCar3D
+var _rival: GhostCar3D
 var _records: Records
 
 
@@ -68,7 +70,6 @@ func _ready() -> void:
 	cl.layer = 0  # pod HUD (layer 1), nad 3D scénou
 	cl.add_child(_comic)
 	add_child(cl)
-	_comic.visible = GameSettings.comic
 	_apply_comic_style()
 
 	car.rumble.connect(_on_rumble)
@@ -87,6 +88,11 @@ func _ready() -> void:
 	_ghost_file = "user://ghost_%s.dat" % track.track_id
 	_load_ghost()
 	_ghost.hidden_by_user = not _ghost_on
+	_rival = GhostCar3D.new()
+	view.add_child(_rival)
+	_rival.setup(track, Color(1.0, 0.82, 0.29, 0.4))
+	_rival.hidden_by_user = not _ghost_on
+	_load_rival("yesterday")
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
 	_records = Records.new(track.track_id)
@@ -99,9 +105,25 @@ func _ready() -> void:
 	_restart()
 
 
+## Stáhne soupeřova ducha ze serveru; bez internetu nebo bez záznamu zůstane jen vlastní duch.
+func _load_rival(kind: String) -> void:
+	RaceDb.fetch_ghost(track.track_id, kind, func(g: Dictionary) -> void:
+		if not is_inside_tree():
+			return
+		if g.is_empty():
+			if kind == "yesterday":
+				_load_rival("record")
+			return
+		_rival.set_frames(g["pos"], g["head"], g["prog"], g["stride"])
+		race_hud.rival_name = g["name"]
+		race_hud.rival_time = g["time"]
+		_rival.show_frame(maxi(_rec_pos.size() - 1, 0)))
+
+
 func _on_ghost_toggled(on: bool) -> void:
 	_ghost_on = on
 	_ghost.hidden_by_user = not on
+	_rival.hidden_by_user = not on
 	GameSettings.ghost_on = on
 	GameSettings.apply()
 
@@ -114,40 +136,28 @@ func _on_go_back() -> void:
 func _on_settings_changed() -> void:
 	_ghost_on = GameSettings.ghost_on
 	_ghost.hidden_by_user = not _ghost_on
+	_rival.hidden_by_user = not _ghost_on
 	hud.set_ghost_state(_ghost_on)
-	_comic.visible = GameSettings.comic
 	_apply_comic_style()
 
 
 func _apply_comic_style() -> void:
 	var sm := _comic.material as ShaderMaterial
-	var st: Dictionary = GameSettings.COMIC_STYLES[GameSettings.comic_style]
-	var shader_path := "res://resources/%s_post.gdshader" % str(st.get("shader", "comic"))
+	var st: Dictionary = GameSettings.FILM_STYLE
+	var shader_path := "res://resources/grade_post.gdshader"
 	if sm.shader == null or sm.shader.resource_path != shader_path:
 		sm.shader = load(shader_path)
 	var o := {"gmix": 0.0, "l_lo": 0.05, "l_hi": 0.95, "saturation": 1.0, "contrast": 1.0, "levels": 0.0,
 		"levels_mix": 1.0, "ht_amt": 0.0, "ht_cell": 5.0, "edge_strength": 0.0, "edge_width": 1.0,
 		"edge_color": Color.WHITE, "misreg": 0.0, "scan": 0.0, "grain": 0.03, "vignette": 0.25,
 		"tilt": 0.0, "tilt_focus": 0.55, "tilt_band": 0.15}
-	if st.get("shader", "comic") == "grade":
-		for k: String in o:
-			sm.set_shader_parameter(k, st.get(k, o[k]))
-		var ramp: Array = st.get("ramp", [Color.BLACK, Color.BLACK, Color.WHITE, Color.WHITE, Color.WHITE])
-		for i in 5:
-			sm.set_shader_parameter("c%d" % i, ramp[i])
-		sm.set_shader_parameter("px_scale", maxf(1.0, get_viewport().get_visible_rect().size.y / 720.0))
-		Comic3D.set_enabled(GameSettings.comic, float(st.get("outline_px", 3.0)))
-		return
-	var d := {"mode": 0, "cell": 6.0, "strength": 0.75, "start": 0.3, "desat": 0.0, "contrast": 1.0,
-		"accent_sat": 0.45, "levels": 0.0, "levels_mix": 0.9, "saturation": 1.0, "edge_strength": 0.0,
-		"edge_width": 1.3, "edge_color": Color(0.02, 0.02, 0.05), "tint": Color.WHITE, "tint_amt": 0.0,
-		"cap_bg": true, "dots": Color(0.04, 0.07, 0.21)}
-	for k: String in d:
-		sm.set_shader_parameter(k, st.get(k, d[k]))
-	sm.set_shader_parameter("angle", deg_to_rad(45.0))
-	var scale := maxf(1.0, get_viewport().get_visible_rect().size.y / 720.0)
-	sm.set_shader_parameter("px_scale", scale)
-	Comic3D.set_enabled(GameSettings.comic, float(st.get("outline_px", 3.0)))
+	for k: String in o:
+		sm.set_shader_parameter(k, st.get(k, o[k]))
+	var ramp: Array = st["ramp"]
+	for i in 5:
+		sm.set_shader_parameter("c%d" % i, ramp[i])
+	sm.set_shader_parameter("px_scale", maxf(1.0, get_viewport().get_visible_rect().size.y / 720.0))
+	Comic3D.set_enabled(true, float(st.get("outline_px", 0.0)))
 
 
 func _to_menu() -> void:
@@ -157,11 +167,6 @@ func _to_menu() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F6:
-		GameSettings.comic = true
-		GameSettings.comic_style = (GameSettings.comic_style + 1) % GameSettings.COMIC_STYLES.size()
-		GameSettings.apply()
-		print("Styl grafiky: ", GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"])
 	if event.is_action_pressed(&"pause"):
 		_pause.toggle()
 		get_viewport().set_input_as_handled()
@@ -207,6 +212,7 @@ func _record_frame() -> void:
 	_rec_head.append(car.state.heading)
 	_rec_prog.append(car.get_track_sample().progress)
 	_ghost.show_frame(_rec_pos.size() - 1)
+	_rival.show_frame(_rec_pos.size() - 1)
 
 
 ## Cílová čára: čas se zastaví, a pokud je rekord tratě, uloží se jízda jako duch.
@@ -222,7 +228,7 @@ func _finish() -> void:
 		_save_ghost()
 	AudioManager.sfx("finish", 0.0 if new_record else -4.0)
 	AudioManager.sfx("cheer", -6.0 if new_record else -12.0)
-	race_hud.last_rank = _records.add(t)
+	race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
 	race_hud.finish_time = t
 	race_hud.best_time = _best_time
 	race_hud.new_record = new_record
@@ -282,6 +288,7 @@ func _restart() -> void:
 	_rec_head = PackedFloat32Array()
 	_rec_prog = PackedFloat32Array()
 	_ghost.show_frame(0)  # duch čeká na startu (pokud existuje)
+	_rival.show_frame(0)
 	race_hud.finished = false
 	race_hud.new_record = false
 	race_hud.last_rank = -1

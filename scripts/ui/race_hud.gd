@@ -13,6 +13,7 @@ const PURPLE := Color(0.8, 0.4, 1.0)
 const ORANGE := Color(1.0, 0.55, 0.12)
 const PANEL := Color(0.03, 0.03, 0.06, 0.62)
 const GHOST_COLOR := Color(0.45, 0.9, 1.0)
+const RIVAL_COLOR := Color(1.0, 0.82, 0.29)
 const MAX_GAUGE_KMH := 450.0
 
 var car: Car
@@ -27,6 +28,9 @@ var distance_m := 0.0
 var track_length_m := 0.0
 var finish_time := 0.0
 var best_time := INF
+## Zlatý duch soupeře (včerejší vítěz / rekordman): jméno a čas, prázdné jméno = žádný.
+var rival_name := ""
+var rival_time := 0.0
 var new_record := false
 ## Tabulka TOP 10 této tratě a pořadí právě dojeté jízdy v ní (-1 = nevešla se).
 var records: Records
@@ -161,14 +165,18 @@ static func _fmt(t: float) -> String:
 
 ## Panel trati: délka a nejlepší čas (duch) této tratě.
 func _draw_run_panel() -> void:
-	draw_rect(Rect2(14, 122, 250, 96), PANEL)
-	draw_rect(Rect2(14, 122, 4, 96), PURPLE)
+	var h := 126.0 if rival_name != "" else 96.0
+	draw_rect(Rect2(14, 122, 250, h), PANEL)
+	draw_rect(Rect2(14, 122, 4, h), PURPLE)
 	_text(Vector2(30, 150), "DÉLKA TRATĚ", 16, Color(0.7, 0.75, 0.9))
 	_text(Vector2(150, 150), "%.2f km" % (track_length_m / 1000.0), 18, FONT_COLOR,
 		HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
 	var best_txt := "--:--.--" if best_time == INF else _fmt(best_time)
 	_text(Vector2(30, 180), "DUCH", 16, GHOST_COLOR)
 	_text(Vector2(150, 180), best_txt, 18, GHOST_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+	if rival_name != "":
+		_text(Vector2(30, 210), rival_name.to_upper().left(9), 16, RIVAL_COLOR)
+		_text(Vector2(150, 210), _fmt(rival_time), 18, RIVAL_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
 
 
 ## Startovní semafor (3 světla) + velká číslice v kruhu, který se během vteřiny smršťuje.

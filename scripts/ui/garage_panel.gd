@@ -200,5 +200,6 @@ func _reset() -> void:
 
 func _commit() -> void:
 	GameSettings.save()
+	Account.queue_push()
 	colors_changed.emit(GameSettings.color_primary, GameSettings.color_secondary,
 		GameSettings.color_helmet)

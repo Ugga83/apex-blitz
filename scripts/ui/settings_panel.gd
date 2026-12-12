@@ -24,16 +24,6 @@ func _ready() -> void:
 	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
 
-	box.add_child(_check("Komiksový styl (XIII)", GameSettings.comic,
-		func(on: bool) -> void: GameSettings.comic = on))
-
-	var style_btn := UiKit.button("Styl: %s" % GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"], 20, Vector2(0, 44))
-	style_btn.pressed.connect(func() -> void:
-		GameSettings.comic_style = (GameSettings.comic_style + 1) % GameSettings.COMIC_STYLES.size()
-		style_btn.text = "Styl: %s" % GameSettings.COMIC_STYLES[GameSettings.comic_style]["name"]
-		GameSettings.apply())
-	box.add_child(style_btn)
-
 	var acc_label := UiKit.label("", 18, UiKit.DIM)
 	box.add_child(acc_label)
 	var acc_btn := UiKit.button("", 20, Vector2(0, 44))

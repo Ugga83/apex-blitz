@@ -5,6 +5,7 @@ extends Control
 const RACE_SCENE := "res://scenes/sandbox/physics_sandbox.tscn"
 
 var _preview: CarPreview
+var _podium: PodiumView
 var _pages: Dictionary = {}
 var _current := "main"
 var _t := 0.0
@@ -21,6 +22,14 @@ func _ready() -> void:
 	_preview.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_preview.offset_left = 520
 	add_child(_preview)
+
+	_podium = PodiumView.new()
+	_podium.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_podium.offset_left = -404
+	_podium.offset_right = -24
+	_podium.offset_top = 24
+	_podium.offset_bottom = 274
+	add_child(_podium)
 
 	_pages["main"] = _build_main()
 	var settings := SettingsPanel.new()
@@ -78,6 +87,9 @@ func _build_main() -> Control:
 
 func _show(page: String) -> void:
 	_current = page
+	_podium.visible = page == "main"
+	if page == "main":
+		_podium.refresh()
 	for k: String in _pages:
 		(_pages[k] as Control).visible = k == page
 	# Zarovnání do výšky okna (panely se roztáhnou na obsah, střed svisle).

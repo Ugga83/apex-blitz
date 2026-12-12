@@ -1,7 +1,8 @@
 extends Node
-## Účet hráče přes Google: přihlášení jde přes server (Cloudflare Worker), hra otevře
-## prohlížeč a čeká (poll), až se přihlášení dokončí. Účet se při prvním přihlášení vytvoří.
-## Token relace se ukládá do user://account.cfg.
+## Účet hráče přes Google. Na Androidu se hráč přihlásí přímo účtem v telefonu (plugin ApexSignIn =
+## Credential Manager, bez prohlížeče): hra dostane Google ID token a server (Cloudflare Worker) ho
+## vymění za relaci. Bez pluginu (PC, telefon bez Google služeb) hra otevře prohlížeč a čeká (poll),
+## až se přihlášení dokončí. Účet se při prvním přihlášení vytvoří. Token relace je v user://account.cfg.
 
 signal changed
 
@@ -18,6 +19,7 @@ var busy := false  ## čeká se na dokončení přihlášení v prohlížeči
 var _state := ""
 var _elapsed := 0.0
 var _timer: Timer
+var _push_timer: Timer
 
 
 func _ready() -> void:
@@ -30,6 +32,11 @@ func _ready() -> void:
 	_timer.wait_time = POLL_SECONDS
 	_timer.timeout.connect(_poll)
 	add_child(_timer)
+	_push_timer = Timer.new()
+	_push_timer.one_shot = true
+	_push_timer.wait_time = 1.0
+	_push_timer.timeout.connect(_push_now)
+	add_child(_push_timer)
 	if logged_in():
 		_refresh_me()
 
@@ -43,6 +50,73 @@ func auth_headers() -> PackedStringArray:
 
 
 func login() -> void:
+	if busy:
+		return
+	if Engine.has_singleton("ApexSignIn"):
+		_login_native()
+	else:
+		_login_browser()
+
+
+## Přihlášení účtem v telefonu: ID webového klienta si hra vyžádá od serveru, plugin ukáže systémový výběr účtu.
+func _login_native() -> void:
+	busy = true
+	changed.emit()
+	var plugin: Object = Engine.get_singleton("ApexSignIn")
+	if not plugin.is_connected("sign_in_result", _on_native_result):
+		plugin.connect("sign_in_result", _on_native_result)
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and data is Dictionary and data.has("client_id"):
+			plugin.call("sign_in", str(data["client_id"]))
+		else:
+			_native_failed("config"))
+	if http.request(BASE + "/api/auth/config") != OK:
+		http.queue_free()
+		_native_failed("config")
+
+
+func _on_native_result(id_token: String, error: String) -> void:
+	if not busy:
+		return
+	if error == "cancelled":
+		cancel()
+		return
+	if id_token == "":
+		_native_failed(error)
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 10.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and data is Dictionary \
+				and data.has("token") and data.get("user") is Dictionary:
+			busy = false
+			_apply_user(str(data["token"]), data["user"])
+			GameSettings.save()
+			RaceDb.fetch_online("canyon_run")
+		else:
+			_native_failed("server %d" % code))
+	var h := PackedStringArray(["Content-Type: application/json"])
+	if http.request(BASE + "/api/auth/google", h, HTTPClient.METHOD_POST, JSON.stringify({"id_token": id_token})) != OK:
+		http.queue_free()
+		_native_failed("request")
+
+
+## Nativní přihlášení selhalo (např. telefon bez Google služeb): zkusí se prohlížeč.
+func _native_failed(reason: String) -> void:
+	push_warning("Account: nativní přihlášení selhalo (%s), otevírám prohlížeč" % reason)
+	busy = false
+	_login_browser()
+
+
+func _login_browser() -> void:
 	if busy:
 		return
 	var bytes := Crypto.new().generate_random_bytes(16)
@@ -76,13 +150,30 @@ func logout() -> void:
 func rename(new_name: String) -> void:
 	user_name = new_name
 	_save()
+	queue_push()
+
+
+## Odešle jméno a lakování formule na server (s krátkým zpožděním, ať se neposílá každý tah posuvníku).
+func queue_push() -> void:
 	if logged_in():
-		var http := HTTPRequest.new()
-		add_child(http)
-		http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void: http.queue_free())
-		var h := auth_headers()
-		h.append("Content-Type: application/json")
-		http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST, JSON.stringify({"name": new_name}))
+		_push_timer.start()
+
+
+func _push_now() -> void:
+	if not logged_in():
+		return
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void: http.queue_free())
+	var h := auth_headers()
+	h.append("Content-Type: application/json")
+	var prof := {
+		"p": GameSettings.color_primary.to_html(false),
+		"s": GameSettings.color_secondary.to_html(false),
+		"h": GameSettings.color_helmet.to_html(false),
+	}
+	http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST,
+		JSON.stringify({"name": GameSettings.pilot_name, "profile": JSON.stringify(prof)}))
 
 
 func _poll() -> void:
@@ -102,8 +193,6 @@ func _poll() -> void:
 			busy = false
 			_timer.stop()
 			_apply_user(str(data["token"]), data["user"])
-			# První přihlášení: jméno pilota převezme jméno z účtu.
-			GameSettings.pilot_name = user_name
 			GameSettings.save()
 			RaceDb.fetch_online("canyon_run"))
 	if http.request("%s/api/auth/poll?state=%s" % [BASE, _state]) != OK:
@@ -133,7 +222,29 @@ func _apply_user(tok: String, u: Dictionary) -> void:
 	user_name = str(u.get("name", "Pilot"))
 	email = str(u.get("email", ""))
 	_save()
+	_sync_profile(u.get("profile"))
 	changed.emit()
+
+
+## Jméno a lakování formule se přenáší s účtem: má-li server uložený profil, přepíše místní
+## nastavení; jinak (první přihlášení) se na server nahraje místní lakování a vlastní přezdívka.
+func _sync_profile(profile: Variant) -> void:
+	var pr: Variant = JSON.parse_string(str(profile)) if profile != null else null
+	if pr is Dictionary and pr.has("p") and pr.has("s") and pr.has("h"):
+		GameSettings.pilot_name = user_name
+		GameSettings.color_primary = Color.html(str(pr["p"]))
+		GameSettings.color_secondary = Color.html(str(pr["s"]))
+		GameSettings.color_helmet = Color.html(str(pr["h"]))
+		GameSettings.save()
+		GameSettings.changed.emit()
+	else:
+		if GameSettings.pilot_name == "Pilot":
+			GameSettings.pilot_name = user_name
+			GameSettings.save()
+		else:
+			user_name = GameSettings.pilot_name
+			_save()
+		queue_push()
 
 
 func _save() -> void:

@@ -21,25 +21,8 @@ var music := 0.6
 var sfx := 0.9
 var haptics := true
 var ghost_on := true
-## Komiksový vzhled (XIII): tuš, raster, tónování barev.
-var comic := true
-## Předvolba komiksového stylu (index do COMIC_STYLES).
-var comic_style := 11
-## Každý styl může přepsat parametry comic_post.gdshader; co chybí, se vrátí na výchozí (viz physics_sandbox).
-const COMIC_STYLES := [
-	{"name": "Starý bulvár (sépie + obrysy)", "outline_px": 2.5, "levels": 7.0, "levels_mix": 0.5, "saturation": 0.6, "desat": 0.4, "accent_sat": 0.9, "strength": 0.0, "edge_strength": 0.7, "edge_width": 1.0, "edge_color": Color(0.1, 0.06, 0.03), "tint": Color(1.0, 0.9, 0.72), "tint_amt": 0.85, "contrast": 1.12},
-	{"name": "Starý bulvár + raster", "outline_px": 2.5, "levels": 7.0, "levels_mix": 0.5, "saturation": 0.6, "desat": 0.4, "accent_sat": 0.9, "mode": 0, "cell": 6.0, "strength": 0.3, "start": 0.45, "cap_bg": true, "dots": Color(0.15, 0.1, 0.05), "edge_strength": 0.7, "edge_width": 1.0, "edge_color": Color(0.1, 0.06, 0.03), "tint": Color(1.0, 0.9, 0.72), "tint_amt": 0.85, "contrast": 1.12},
-	{"name": "Neon noc (synthwave)", "outline_px": 2.0, "levels": 5.0, "levels_mix": 0.6, "saturation": 1.6, "strength": 0.0, "edge_strength": 0.9, "edge_width": 1.2, "edge_color": Color(0.2, 1.0, 0.9), "tint": Color(0.8, 0.65, 1.25), "tint_amt": 0.65, "contrast": 1.3},
-	{"name": "Arkáda (ploché barvy)", "outline_px": 3.0, "levels": 4.0, "levels_mix": 1.0, "saturation": 1.5, "strength": 0.0, "edge_strength": 1.0, "edge_width": 1.1, "edge_color": Color(0.02, 0.02, 0.06), "contrast": 1.15},
-	{"name": "Akvarel (pastel)", "outline_px": 1.2, "levels": 10.0, "levels_mix": 0.35, "saturation": 0.75, "strength": 0.0, "edge_strength": 0.45, "edge_width": 1.0, "edge_color": Color(0.25, 0.2, 0.3), "tint": Color(1.0, 0.96, 0.88), "tint_amt": 0.5, "contrast": 0.88},
-	{"name": "Noir (jen červená) + šrafy", "outline_px": 3.0, "levels": 6.0, "levels_mix": 0.6, "saturation": 1.0, "desat": 1.0, "accent_sat": 0.55, "mode": 1, "cell": 7.0, "strength": 0.55, "start": 0.4, "cap_bg": true, "dots": Color(0.02, 0.02, 0.03), "edge_strength": 0.9, "edge_width": 1.1, "edge_color": Color(0.0, 0.0, 0.0), "contrast": 1.25},
-	{"name": "Plakát 60. let", "shader": "grade", "outline_px": 0.0, "gmix": 0.9, "ramp": [Color("14213d"), Color("1f7a8c"), Color("f26b3a"), Color("f6d8a8"), Color("fff6e0")], "levels": 6.0, "contrast": 1.1, "grain": 0.05, "vignette": 0.3},
-	{"name": "Risograf (růžová + modrá)", "shader": "grade", "outline_px": 0.0, "gmix": 0.95, "ramp": [Color("171a78"), Color("2d52e0"), Color("ff4f9a"), Color("ffb8cf"), Color("fff3e4")], "levels": 5.0, "ht_amt": 0.45, "ht_cell": 5.0, "misreg": 1.6, "grain": 0.07, "vignette": 0.2},
-	{"name": "Synthwave západ", "shader": "grade", "outline_px": 0.0, "gmix": 0.9, "ramp": [Color("0b0221"), Color("4a1a8c"), Color("e0309c"), Color("ff8a3d"), Color("ffe9a8")], "levels": 8.0, "levels_mix": 0.5, "contrast": 1.15, "edge_strength": 0.55, "edge_color": Color("36f5ff"), "scan": 0.07, "vignette": 0.4},
-	{"name": "Blueprint (technický výkres)", "shader": "grade", "outline_px": 0.0, "gmix": 1.0, "ramp": [Color("041a3d"), Color("0a3a8a"), Color("1d6fd1"), Color("7cc4ff"), Color("eaf6ff")], "contrast": 0.9, "edge_strength": 1.0, "edge_color": Color("f2fbff"), "edge_width": 1.1, "grain": 0.03, "vignette": 0.35},
-	{"name": "Miniatura (tilt-shift)", "shader": "grade", "outline_px": 2.0, "saturation": 1.55, "contrast": 1.1, "tilt": 3.2, "tilt_focus": 0.58, "tilt_band": 0.12, "grain": 0.02, "vignette": 0.25},
-	{"name": "Film teal & orange", "shader": "grade", "outline_px": 0.0, "gmix": 0.4, "ramp": [Color("05283a"), Color("1b6f7d"), Color("a49c8a"), Color("f2a65a"), Color("fff0d2")], "saturation": 1.2, "contrast": 1.12, "grain": 0.05, "vignette": 0.45}
-]
+## Vzhled grafiky: filmové barevné ladění (resources/grade_post.gdshader), jediný styl.
+const FILM_STYLE := {"shader": "grade", "outline_px": 0.0, "gmix": 0.4, "ramp": [Color("05283a"), Color("1b6f7d"), Color("a49c8a"), Color("f2a65a"), Color("fff0d2")], "saturation": 1.2, "contrast": 1.12, "grain": 0.05, "vignette": 0.45}
 var pilot_name := "Pilot"
 ## Lakování formule: karoserie, doplňky (křídla, prahy) a přilba / koncové desky.
 var color_primary := DEFAULT_PRIMARY
@@ -78,8 +61,6 @@ func load_settings() -> void:
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
 	haptics = bool(cfg.get_value("game", "haptics", haptics))
 	ghost_on = bool(cfg.get_value("game", "ghost_on", ghost_on))
-	comic = bool(cfg.get_value("game", "comic", comic))
-	comic_style = clampi(int(cfg.get_value("game", "comic_style", comic_style)), 0, COMIC_STYLES.size() - 1)
 	pilot_name = str(cfg.get_value("player", "name", pilot_name)).strip_edges().left(14)
 	if pilot_name.is_empty():
 		pilot_name = "Pilot"
@@ -102,8 +83,6 @@ func save() -> void:
 	cfg.set_value("audio", "sfx", sfx)
 	cfg.set_value("game", "haptics", haptics)
 	cfg.set_value("game", "ghost_on", ghost_on)
-	cfg.set_value("game", "comic", comic)
-	cfg.set_value("game", "comic_style", comic_style)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)
 	cfg.set_value("car", "primary", color_primary)

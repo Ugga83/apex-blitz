@@ -9,12 +9,17 @@ const VERSION := 1
 const KEEP_PER_TRACK := 50
 ## Společná online tabulka (Cloudflare Worker + D1).
 const API_URL := "https://apex-blitz.vladimir-madar.workers.dev/api/times"
+const API_BASE := "https://apex-blitz.vladimir-madar.workers.dev/api"
 
 ## Vyvolá se po načtení společné tabulky trati.
 signal online_updated(track_id: String)
+## Vyvolá se po načtení stupňů vítězů předchozího dne.
+signal podium_updated(track_id: String)
 
 ## Poslední načtená společná tabulka: track_id -> {"rows": Array, "total": int}
 var online: Dictionary = {}
+## Stupně vítězů předchozího dne: track_id -> {"day": String, "rows": Array (max 3), "players": int}
+var podium: Dictionary = {}
 
 ## Záznam: {"track": String, "name": String, "time": float, "date": String, "ts": int, "color": String}
 var _rows: Array = []
@@ -42,15 +47,63 @@ func fetch_online(track_id: String) -> void:
 		http.queue_free()
 
 
-func _push_online(row: Dictionary) -> void:
+## Stupně vítězů: tři nejlepší piloti předchozího závodního dne (počítá se podle času v Praze).
+func fetch_podium(track_id: String) -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			podium[track_id] = {"day": str(data.get("day", "")), "rows": data["rows"], "players": int(data.get("players", 0))}
+			podium_updated.emit(track_id))
+	if http.request("%s/podium?track=%s" % [API_BASE, track_id]) != OK:
+		http.queue_free()
+
+
+## Stáhne ducha soupeře: kind "yesterday" = nejrychlejší duch včerejška, "record" = nejrychlejší duch vůbec.
+## `done` dostane {"name","time","color","pos","head","prog","stride"} nebo prázdný slovník (není duch / offline).
+func fetch_ghost(track_id: String, kind: String, done: Callable) -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 15.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			done.call({})
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if not (data is Dictionary) or not (data.get("ghost") is String):
+			done.call({})
+			return
+		var g := GhostCar3D.decode(data["ghost"])
+		if g.is_empty():
+			done.call({})
+			return
+		g["name"] = str(data.get("name", "Pilot"))
+		g["time"] = float(data.get("time", 0.0))
+		g["color"] = str(data.get("color", "ffd24a"))
+		done.call(g))
+	if http.request("%s/ghost?track=%s&kind=%s" % [API_BASE, track_id, kind]) != OK:
+		http.queue_free()
+		done.call({})
+
+
+func _push_online(row: Dictionary, ghost := "") -> void:
 	var http := HTTPRequest.new()
 	http.timeout = 8.0
 	add_child(http)
 	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
 		http.queue_free()
 		fetch_online(row["track"]))
-	var body := JSON.stringify({"track": row["track"], "name": row["name"], "time": row["time"],
-		"color": row["color"], "date": row["date"]})
+	var payload := {"track": row["track"], "name": row["name"], "time": row["time"],
+		"color": row["color"], "date": row["date"]}
+	if ghost != "":
+		payload["ghost"] = ghost
+	var body := JSON.stringify(payload)
 	var headers := Account.auth_headers()
 	headers.append("Content-Type: application/json")
 	if http.request(API_URL, headers, HTTPClient.METHOD_POST, body) != OK:
@@ -108,7 +161,9 @@ func top(track_id: String, limit := 10) -> Array:
 
 
 ## Uloží jízdu. Vrací pořadí v tabulce trati (0 = první), -1 pokud je mimo `limit`.
-func add(track_id: String, time: float, limit := 10) -> int:
+## `ghost` = záznam jízdy {"pos","head","prog"}; na server se pošle jen když je jízda rychlejší než
+## vše, co hráč na trati dojel za posledních 24 h (server drží jen nejlepší čas dne, ať se neposílá zbytečně).
+func add(track_id: String, time: float, limit := 10, ghost := {}) -> int:
 	_migrate_legacy(track_id)
 	var d := Time.get_date_dict_from_system()
 	var row := {
@@ -118,13 +173,21 @@ func add(track_id: String, time: float, limit := 10) -> int:
 		"color": GameSettings.color_primary.to_html(false),
 	}
 	var rank := 0
+	var best_recent := INF
 	for r: Dictionary in _rows:
-		if r["track"] == track_id and r["time"] <= time:
+		if r["track"] != track_id:
+			continue
+		if r["time"] <= time:
 			rank += 1
+		if int(r["ts"]) > int(row["ts"]) - 86400:
+			best_recent = minf(best_recent, float(r["time"]))
 	_rows.append(row)
 	_trim(track_id)
 	_save()
-	_push_online(row)
+	var g := ""
+	if not ghost.is_empty() and time < best_recent:
+		g = GhostCar3D.encode(ghost["pos"], ghost["head"], ghost["prog"])
+	_push_online(row, g)
 	return rank if rank < limit else -1
 
 

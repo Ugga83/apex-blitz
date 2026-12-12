@@ -15,8 +15,8 @@ func _init(track_id: String) -> void:
 	entries = RaceDb.top(track_id, MAX_ENTRIES)
 
 
-## Uloží čas do databáze. Vrací pořadí (0 = první místo) nebo -1, pokud se nevešel do TOP 10.
-func add(time: float) -> int:
-	var rank := RaceDb.add(_track_id, time, MAX_ENTRIES)
+## Uloží čas do databáze (volitelně s ghostem jízdy). Vrací pořadí (0 = první místo) nebo -1, pokud se nevešel do TOP 10.
+func add(time: float, ghost := {}) -> int:
+	var rank := RaceDb.add(_track_id, time, MAX_ENTRIES, ghost)
 	entries = RaceDb.top(_track_id, MAX_ENTRIES)
 	return rank

@@ -27,6 +27,7 @@ Hlavní scéna: `res://scenes/menu/main_menu.tscn`, závod: `scenes/sandbox/phys
 - Nové `.wav` se naimportují až po otevření projektu v editoru Godotu.
 
 ## Pravidla práce
+- **Export APK: `gradle_build/use_gradle_build=false`** (export_presets.cfg) – s gradle buildem se nativní knihovna ukládá nekomprimovaná a APK má 77 MB místo ~27 MB. Export: `Godot_v4.7.2-stable_win64_console.exe --headless --path . --export-release Android build/apex-blitz.apk`.
 - Odsazení tabulátory, soubory mají CRLF (git varuje u LF) – při úpravách skriptem zachovat konce řádků.
 - Godot není v PATH (zip je v Downloads); úpravy zatím nešlo spustit – po změnách ověřit v editoru.
 - **Tento soubor aktualizuj po každé změně architektury, zvuků, grafiky nebo pravidel.**

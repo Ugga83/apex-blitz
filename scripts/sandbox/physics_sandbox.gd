@@ -47,6 +47,11 @@ var _records: Records
 
 
 func _ready() -> void:
+	if OS.has_feature("mobile"):
+		# Mobilní GPU nezvládnou plné rozlišení 3D + post-process => plynulejší snímky, tedy i ovládání.
+		get_viewport().scaling_3d_scale = 0.7
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		Engine.max_fps = 60
 	camera.target = car
 	hud.car = car
 	hud.restart_requested.connect(func() -> void: _restart_pending = true)

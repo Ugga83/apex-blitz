@@ -28,6 +28,15 @@ var _migrated: Dictionary = {}
 
 func _ready() -> void:
 	_load()
+	# Jízdy, které se kvůli výpadku sítě nedostaly na server (typicky mobil), se pošlou dodatečně.
+	get_tree().create_timer(3.0).timeout.connect(_flush_unsent)
+
+
+## Odešle na server všechny jízdy, které ještě nepotvrdil (bez ducha, ten by už nebyl rekordní).
+func _flush_unsent() -> void:
+	for r: Dictionary in _rows:
+		if not r.get("sent", true):
+			_push_online(r)
 
 
 ## Načte společnou TOP 10 trati ze serveru; při chybě zůstane lokální tabulka.
@@ -93,11 +102,21 @@ func fetch_ghost(track_id: String, kind: String, done: Callable) -> void:
 
 
 func _push_online(row: Dictionary, ghost := "") -> void:
+	if row.get("pushing", false):
+		return
+	row["pushing"] = true
 	var http := HTTPRequest.new()
-	http.timeout = 8.0
+	http.timeout = 20.0
 	add_child(http)
-	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
 		http.queue_free()
+		row["pushing"] = false
+		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
+			row["sent"] = true
+			_save()
+		elif result == HTTPRequest.RESULT_SUCCESS and code >= 400 and code < 500 and code != 401:
+			row["sent"] = true  # server jízdu odmítl natrvalo, nemá smysl opakovat
+			_save()
 		fetch_online(row["track"]))
 	var payload := {"track": row["track"], "name": row["name"], "time": row["time"],
 		"color": row["color"], "date": row["date"]}
@@ -107,6 +126,7 @@ func _push_online(row: Dictionary, ghost := "") -> void:
 	var headers := Account.auth_headers()
 	headers.append("Content-Type: application/json")
 	if http.request(API_URL, headers, HTTPClient.METHOD_POST, body) != OK:
+		row["pushing"] = false
 		http.queue_free()
 
 
@@ -127,6 +147,7 @@ func _load() -> void:
 				"track": str(r["track"]), "name": str(r.get("name", "Pilot")),
 				"time": float(r["time"]), "date": str(r.get("date", "")),
 				"ts": int(r.get("ts", 0)), "color": str(r.get("color", "e10600")),
+				"sent": bool(r.get("sent", true)),
 			})
 
 
@@ -135,7 +156,10 @@ func _save() -> void:
 	if f == null:
 		push_warning("RaceDb: nelze zapsat %s" % FILE)
 		return
-	f.store_string(JSON.stringify({"version": VERSION, "migrated": _migrated, "rows": _rows}))
+	f.store_string(JSON.stringify({"version": VERSION, "migrated": _migrated, "rows": _rows.map(func(r: Dictionary) -> Dictionary:
+		var c := r.duplicate()
+		c.erase("pushing")
+		return c)}))
 
 
 ## Převede starou tabulku trati (records_<id>.cfg), pokud se to ještě nestalo.
@@ -171,6 +195,7 @@ func add(track_id: String, time: float, limit := 10, ghost := {}) -> int:
 		"date": "%d. %d. %d" % [d["day"], d["month"], d["year"]],
 		"ts": int(Time.get_unix_time_from_system()),
 		"color": GameSettings.color_primary.to_html(false),
+		"sent": false,
 	}
 	var rank := 0
 	var best_recent := INF

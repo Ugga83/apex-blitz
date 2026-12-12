@@ -14,6 +14,8 @@ const ACTIONS := {
 
 
 func _enter_tree() -> void:
+	# Každý dotyk se doručí hned, ne sloučený na konec snímku (menší zpoždění na mobilu).
+	Input.use_accumulated_input = false
 	for action: StringName in ACTIONS:
 		if InputMap.has_action(action):
 			continue

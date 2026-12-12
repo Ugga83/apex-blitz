@@ -21,6 +21,9 @@ var music := 0.6
 var sfx := 0.9
 var haptics := true
 var ghost_on := true
+## Kvalita grafiky: 0 nízká, 1 střední, 2 vysoká (škála 3D, glow, korekce barev). Mobil začíná na střední.
+var quality := 1 if OS.has_feature("mobile") else 2
+const QUALITY_NAMES := ["Nízká", "Střední", "Vysoká"]
 ## Vzhled grafiky: filmové barevné ladění (resources/grade_post.gdshader), jediný styl.
 const FILM_STYLE := {"shader": "grade", "outline_px": 0.0, "gmix": 0.4, "ramp": [Color("05283a"), Color("1b6f7d"), Color("a49c8a"), Color("f2a65a"), Color("fff0d2")], "saturation": 1.2, "contrast": 1.12, "grain": 0.05, "vignette": 0.45}
 var pilot_name := "Pilot"
@@ -61,6 +64,7 @@ func load_settings() -> void:
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
 	haptics = bool(cfg.get_value("game", "haptics", haptics))
 	ghost_on = bool(cfg.get_value("game", "ghost_on", ghost_on))
+	quality = clampi(int(cfg.get_value("game", "quality", quality)), 0, 2)
 	pilot_name = str(cfg.get_value("player", "name", pilot_name)).strip_edges().left(14)
 	if pilot_name.is_empty():
 		pilot_name = "Pilot"
@@ -83,6 +87,7 @@ func save() -> void:
 	cfg.set_value("audio", "sfx", sfx)
 	cfg.set_value("game", "haptics", haptics)
 	cfg.set_value("game", "ghost_on", ghost_on)
+	cfg.set_value("game", "quality", quality)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)
 	cfg.set_value("car", "primary", color_primary)

@@ -49,9 +49,9 @@ var _records: Records
 func _ready() -> void:
 	if OS.has_feature("mobile"):
 		# Mobilní GPU nezvládnou plné rozlišení 3D + post-process => plynulejší snímky, tedy i ovládání.
-		get_viewport().scaling_3d_scale = 0.7
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 		Engine.max_fps = 60
+	_apply_quality()
 	camera.target = car
 	hud.car = car
 	hud.restart_requested.connect(func() -> void: _restart_pending = true)
@@ -143,7 +143,14 @@ func _on_settings_changed() -> void:
 	_ghost.hidden_by_user = not _ghost_on
 	_rival.hidden_by_user = not _ghost_on
 	hud.set_ghost_state(_ghost_on)
+	_apply_quality()
 	_apply_comic_style()
+
+
+## Škála 3D rozlišení podle kvality (jen mobil; na PC vždy plné rozlišení).
+func _apply_quality() -> void:
+	if OS.has_feature("mobile"):
+		get_viewport().scaling_3d_scale = [0.6, 0.75, 0.9][GameSettings.quality]
 
 
 func _apply_comic_style() -> void:
@@ -152,10 +159,8 @@ func _apply_comic_style() -> void:
 	var shader_path := "res://resources/grade_post.gdshader"
 	if sm.shader == null or sm.shader.resource_path != shader_path:
 		sm.shader = load(shader_path)
-	var o := {"gmix": 0.0, "l_lo": 0.05, "l_hi": 0.95, "saturation": 1.0, "contrast": 1.0, "levels": 0.0,
-		"levels_mix": 1.0, "ht_amt": 0.0, "ht_cell": 5.0, "edge_strength": 0.0, "edge_width": 1.0,
-		"edge_color": Color.WHITE, "misreg": 0.0, "scan": 0.0, "grain": 0.03, "vignette": 0.25,
-		"tilt": 0.0, "tilt_focus": 0.55, "tilt_band": 0.15}
+	var o := {"gmix": 0.0, "l_lo": 0.05, "l_hi": 0.95, "saturation": 1.0, "contrast": 1.0,
+		"grain": 0.03, "vignette": 0.25}
 	for k: String in o:
 		sm.set_shader_parameter(k, st.get(k, o[k]))
 	var ramp: Array = st["ramp"]

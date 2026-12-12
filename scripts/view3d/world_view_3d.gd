@@ -24,6 +24,7 @@ const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 @export var hide_2d := true
 
 var car_model: CarModel3D
+var _env: Environment
 
 var _pts := PackedVector2Array()
 var _nrm := PackedVector2Array()
@@ -42,6 +43,8 @@ func _ready() -> void:
 		track.visible = false
 		car.visible = false
 	_build_environment()
+	apply_quality()
+	GameSettings.changed.connect(apply_quality)
 	_build_track()
 	car_model = CarModel3D.new()
 	add_child(car_model)
@@ -53,6 +56,16 @@ func _ready() -> void:
 
 func snap() -> void:
 	car_model.snap()
+
+
+## Glow (několik rozmazávacích průchodů) a korekce barev jsou jen na vysoké kvalitě;
+## filmový post-process shader dělá kontrast a sytost sám.
+func apply_quality() -> void:
+	if _env == null:
+		return
+	var hi := GameSettings.quality >= 2
+	_env.glow_enabled = hi
+	_env.adjustment_enabled = hi
 
 
 # --- Prostředí: západ slunce ------------------------------------------------
@@ -90,6 +103,7 @@ func _build_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.12
 	env.adjustment_saturation = 1.18
+	_env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

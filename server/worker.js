@@ -4,7 +4,7 @@ const KEEP = 100;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -12,10 +12,96 @@ const json = (data, status = 200) =>
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS },
   });
 
+const cleanName = (n) => String(n || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 14);
+const randHex = (bytes) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const html = (msg) => new Response(
+  `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Apex Blitz</title>` +
+  `<body style="font-family:sans-serif;background:#10141c;color:#fff;text-align:center;padding:15vh 1rem"><h1 style="color:#ff8a1f">Apex Blitz</h1><p style="font-size:1.3rem">${msg}</p>`,
+  { headers: { "Content-Type": "text/html; charset=utf-8" } });
+
+async function userFrom(req, env) {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("Authorization") || "");
+  if (!m) return null;
+  return await env.DB.prepare(
+    "SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"
+  ).bind(m[1]).first();
+}
+
+async function handleAuth(req, env, url) {
+  const redirect = `${url.origin}/auth/callback`;
+  if (url.pathname === "/auth/login") {
+    const state = url.searchParams.get("state") || "";
+    if (!/^[0-9a-f]{32}$/.test(state)) return html("Neplatný požadavek.");
+    await env.DB.prepare("DELETE FROM login_codes WHERE created_ts < ?").bind(Math.floor(Date.now() / 1000) - 900).run();
+    await env.DB.prepare("INSERT OR REPLACE INTO login_codes (state, token, created_ts) VALUES (?, NULL, ?)")
+      .bind(state, Math.floor(Date.now() / 1000)).run();
+    const g = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    g.search = new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: "code",
+      scope: "openid email profile", state, prompt: "select_account",
+    });
+    return Response.redirect(g.toString(), 302);
+  }
+  if (url.pathname === "/auth/callback") {
+    const state = url.searchParams.get("state") || "";
+    const code = url.searchParams.get("code");
+    const row = await env.DB.prepare("SELECT state FROM login_codes WHERE state = ? AND token IS NULL").bind(state).first();
+    if (!row || !code) return html("Přihlášení se nezdařilo nebo vypršelo. Zkuste to znovu ve hře.");
+    const tr = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: redirect, grant_type: "authorization_code",
+      }),
+    });
+    const tok = await tr.json();
+    if (!tr.ok || !tok.id_token) return html("Google přihlášení odmítl.");
+    const ir = await fetch("https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(tok.id_token));
+    const info = await ir.json();
+    if (!ir.ok || info.aud !== env.GOOGLE_CLIENT_ID || !info.sub) return html("Neplatný přihlašovací token.");
+    const now = Math.floor(Date.now() / 1000);
+    const name = cleanName(info.given_name || info.name || String(info.email).split("@")[0]) || "Pilot";
+    await env.DB.prepare("INSERT INTO users (id, email, name, created_ts) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET email = excluded.email")
+      .bind(info.sub, info.email || "", name, now).run();
+    const token = randHex(32);
+    await env.DB.prepare("INSERT INTO sessions (token, user_id, created_ts) VALUES (?,?,?)").bind(token, info.sub, now).run();
+    await env.DB.prepare("UPDATE login_codes SET token = ? WHERE state = ?").bind(token, state).run();
+    return html("Hotovo, jste přihlášeni. Můžete se vrátit do hry.");
+  }
+  return new Response("Not found", { status: 404 });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (url.pathname !== "/api/times") return env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 });
+    if (url.pathname.startsWith("/auth/")) return handleAuth(req, env, url);
+    if (url.pathname === "/api/auth/poll" && req.method === "GET") {
+      const state = url.searchParams.get("state") || "";
+      const r = await env.DB.prepare("SELECT token FROM login_codes WHERE state = ?").bind(state).first();
+      if (!r || !r.token) return json({ pending: true });
+      await env.DB.prepare("DELETE FROM login_codes WHERE state = ?").bind(state).run();
+      const u = await userFrom(new Request(url, { headers: { Authorization: "Bearer " + r.token } }), env);
+      return json({ token: r.token, user: u });
+    }
+    if (url.pathname === "/api/me") {
+      if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+      const u = await userFrom(req, env);
+      if (!u) return json({ error: "auth" }, 401);
+      if (req.method === "POST") {
+        let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
+        const name = cleanName(b.name);
+        if (name) await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, u.id).run();
+        return json({ user: { ...u, name: name || u.name } });
+      }
+      return json({ user: u });
+    }
+    if (url.pathname === "/api/logout" && req.method === "POST") {
+      const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("Authorization") || "");
+      if (m) await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(m[1]).run();
+      return json({ ok: true });
+    }
+    if (url.pathname !== "/api/times") return new Response("Apex Blitz API", { status: 404 });
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
 
     if (req.method === "GET") {
@@ -34,13 +120,14 @@ export default {
       try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
       const track = String(b.track || "");
       const time = Number(b.time);
-      const name = String(b.name || "Pilot").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 14) || "Pilot";
+      const user = await userFrom(req, env);
+      const name = (user ? user.name : cleanName(b.name)) || "Pilot";
       const color = /^[0-9a-fA-F]{6}$/.test(String(b.color || "")) ? String(b.color).toLowerCase() : "e10600";
       const date = String(b.date || "").slice(0, 16);
       if (!TRACKS.has(track) || !Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
       const ts = Math.floor(Date.now() / 1000);
-      await env.DB.prepare("INSERT INTO times (track, name, time, color, date, ts) VALUES (?,?,?,?,?,?)")
-        .bind(track, name, time, color, date, ts).run();
+      await env.DB.prepare("INSERT INTO times (track, name, time, color, date, ts, user_id) VALUES (?,?,?,?,?,?,?)")
+        .bind(track, name, time, color, date, ts, user ? user.id : null).run();
       await env.DB.prepare(
         "DELETE FROM times WHERE track = ? AND id NOT IN (SELECT id FROM times WHERE track = ? ORDER BY time ASC LIMIT ?)"
       ).bind(track, track, KEEP).run();

@@ -51,7 +51,9 @@ func _push_online(row: Dictionary) -> void:
 		fetch_online(row["track"]))
 	var body := JSON.stringify({"track": row["track"], "name": row["name"], "time": row["time"],
 		"color": row["color"], "date": row["date"]})
-	if http.request(API_URL, ["Content-Type: application/json"], HTTPClient.METHOD_POST, body) != OK:
+	var headers := Account.auth_headers()
+	headers.append("Content-Type: application/json")
+	if http.request(API_URL, headers, HTTPClient.METHOD_POST, body) != OK:
 		http.queue_free()
 
 

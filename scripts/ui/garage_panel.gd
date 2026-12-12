@@ -180,6 +180,8 @@ func _on_name(t: String) -> void:
 	var n := t.strip_edges()
 	GameSettings.pilot_name = n if not n.is_empty() else "Pilot"
 	GameSettings.save()
+	if Account.logged_in():
+		Account.rename(GameSettings.pilot_name)
 
 
 func _apply_preset(pr: Dictionary) -> void:

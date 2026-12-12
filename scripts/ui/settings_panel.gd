@@ -34,6 +34,31 @@ func _ready() -> void:
 		GameSettings.apply())
 	box.add_child(style_btn)
 
+	var acc_label := UiKit.label("", 18, UiKit.DIM)
+	box.add_child(acc_label)
+	var acc_btn := UiKit.button("", 20, Vector2(0, 44))
+	box.add_child(acc_btn)
+	var refresh_acc := func() -> void:
+		if Account.busy:
+			acc_label.text = "Čekám na přihlášení v prohlížeči…"
+			acc_btn.text = "Zrušit"
+		elif Account.logged_in():
+			acc_label.text = "Účet: %s  (%s)" % [Account.user_name, Account.email]
+			acc_btn.text = "Odhlásit"
+		else:
+			acc_label.text = "Nepřihlášen. Časy se zapíšou jako anonymní."
+			acc_btn.text = "Přihlásit přes Google / vytvořit účet"
+	refresh_acc.call()
+	Account.changed.connect(refresh_acc)
+	acc_btn.pressed.connect(func() -> void:
+		if Account.busy:
+			Account.cancel()
+		elif Account.logged_in():
+			Account.logout()
+		else:
+			Account.login())
+	tree_exiting.connect(func() -> void: Account.changed.disconnect(refresh_acc))
+
 	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 56))
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	box.add_child(back)

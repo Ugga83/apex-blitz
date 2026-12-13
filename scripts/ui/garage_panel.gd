@@ -23,6 +23,7 @@ const PARTS := [
 	{"key": "primary", "name": "Karoserie"},
 	{"key": "secondary", "name": "Doplňky"},
 	{"key": "helmet", "name": "Akcenty"},
+	{"key": "style", "name": "Styl"},
 ]
 
 var _part := 0
@@ -30,6 +31,11 @@ var _swatches: Array[Button] = []
 var _part_btns: Array[Button] = []
 var _sliders: Array[HSlider] = []
 var _updating := false
+var _color_page: VBoxContainer
+var _style_page: VBoxContainer
+var _finish_btns: Array[Button] = []
+var _flame_btns: Array[Button] = []
+var _style_hint: Label
 var _name_edit: LineEdit
 var _name_err: Label
 
@@ -69,8 +75,17 @@ func _ready() -> void:
 		_part_btns.append(b)
 	box.add_child(tabs)
 
+	_color_page = VBoxContainer.new()
+	_color_page.add_theme_constant_override("separation", 12)
+	box.add_child(_color_page)
+	_style_page = VBoxContainer.new()
+	_style_page.add_theme_constant_override("separation", 8)
+	_style_page.visible = false
+	box.add_child(_style_page)
+	_build_style_page()
+
 	# Hotová lakování.
-	box.add_child(UiKit.label("Hotová lakování", 18, UiKit.DIM))
+	_color_page.add_child(UiKit.label("Hotová lakování", 18, UiKit.DIM))
 	var pre := HBoxContainer.new()
 	pre.add_theme_constant_override("separation", 6)
 	for pr in PRESETS:
@@ -78,7 +93,7 @@ func _ready() -> void:
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.pressed.connect(_apply_preset.bind(pr))
 		pre.add_child(pb)
-	box.add_child(pre)
+	_color_page.add_child(pre)
 
 	# Paleta.
 	var grid := GridContainer.new()
@@ -96,7 +111,7 @@ func _ready() -> void:
 		sw.pressed.connect(AudioManager.click)
 		grid.add_child(sw)
 		_swatches.append(sw)
-	box.add_child(grid)
+	_color_page.add_child(grid)
 
 	# Vlastní odstín: H / S / V.
 	for n in ["Odstín", "Sytost", "Jas"]:
@@ -114,7 +129,7 @@ func _ready() -> void:
 		s.focus_mode = Control.FOCUS_NONE
 		s.value_changed.connect(_on_slider)
 		row.add_child(s)
-		box.add_child(row)
+		_color_page.add_child(row)
 		_sliders.append(s)
 
 	var btns := HBoxContainer.new()
@@ -158,7 +173,82 @@ func _select_part(i: int) -> void:
 	_part = i
 	for k in _part_btns.size():
 		_part_btns[k].set_pressed_no_signal(k == i)
-	_sync_sliders()
+	var style := i >= 3
+	_color_page.visible = not style
+	_style_page.visible = style
+	if style:
+		_refresh_style()
+	else:
+		_sync_sliders()
+
+
+## Záložka Styl: povrch laku a barva plamene; zamčené položky ukazují potřebnou úroveň.
+func _build_style_page() -> void:
+	_style_page.add_child(UiKit.label("Povrch laku", 18, UiKit.DIM))
+	var fg := _style_grid()
+	for i in Progress.FINISHES.size():
+		var b := _style_button()
+		b.pressed.connect(_pick_finish.bind(i))
+		fg.add_child(b)
+		_finish_btns.append(b)
+	_style_page.add_child(fg)
+	_style_page.add_child(UiKit.label("Plamen výfuku", 18, UiKit.DIM))
+	var pg := _style_grid(4)
+	for i in Progress.FLAMES.size():
+		var b := _style_button()
+		b.pressed.connect(_pick_flame.bind(i))
+		pg.add_child(b)
+		_flame_btns.append(b)
+	_style_page.add_child(pg)
+	_style_hint = UiKit.label("", 16, UiKit.DIM)
+	_style_page.add_child(_style_hint)
+	Progress.changed.connect(_refresh_style)
+	tree_exiting.connect(func() -> void: Progress.changed.disconnect(_refresh_style))
+
+
+func _style_grid(cols := 3) -> GridContainer:
+	var g := GridContainer.new()
+	g.columns = cols
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 8)
+	return g
+
+
+func _style_button() -> Button:
+	var b := UiKit.button("", 15, Vector2(0, 46))
+	b.toggle_mode = true
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return b
+
+
+func _refresh_style() -> void:
+	if _style_hint == null:
+		return
+	for i in _finish_btns.size():
+		_set_style_btn(_finish_btns[i], Progress.FINISHES[i], Progress.finish_unlocked(i), i == GameSettings.finish)
+	for i in _flame_btns.size():
+		_set_style_btn(_flame_btns[i], Progress.FLAMES[i], Progress.flame_unlocked(i), i == GameSettings.flame)
+	_style_hint.text = "Úroveň %d  ·  odemykáš jízdami, medailemi a výzvami" % Progress.level()
+
+
+func _set_style_btn(b: Button, item: Dictionary, unlocked: bool, selected: bool) -> void:
+	b.text = String(item["name"]) if unlocked else "%s\n%s" % [item["name"], Progress.lock_text(item)]
+	b.disabled = not unlocked
+	b.set_pressed_no_signal(selected and unlocked)
+
+
+func _pick_finish(i: int) -> void:
+	if Progress.finish_unlocked(i):
+		GameSettings.finish = i
+		_refresh_style()
+		_commit()
+
+
+func _pick_flame(i: int) -> void:
+	if Progress.flame_unlocked(i):
+		GameSettings.flame = i
+		_refresh_style()
+		_commit()
 
 
 func _sync_sliders() -> void:

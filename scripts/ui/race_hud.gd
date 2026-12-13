@@ -28,6 +28,15 @@ var distance_m := 0.0
 var track_length_m := 0.0
 var finish_time := 0.0
 var best_time := INF
+## Denní výzva: název modifikátoru ("" = běžná jízda). Cíl další medaile (0 = žádný) a jeho čas.
+var mod_name := ""
+var target_medal := 0
+var target_time := 0.0
+## Odměna za dojetou jízdu (viz Progress.award_race): XP, medaile, úroveň.
+var reward: Dictionary = {}
+## Penalizace „Čistá jízda“: zobrazí se u časomíry.
+var penalty_t := 0.0
+var penalty_sum := 0.0
 ## Zlatý duch soupeře (včerejší vítěz / rekordman): jméno a čas, prázdné jméno = žádný.
 var rival_name := ""
 var rival_time := 0.0
@@ -119,6 +128,7 @@ func _process(dt: float) -> void:
 	_prev_countdown = countdown
 	_go_t = maxf(_go_t - dt, 0.0)
 	sector_t = maxf(sector_t - dt, 0.0)
+	penalty_t = maxf(penalty_t - dt, 0.0)
 	_flash_t = maxf(_flash_t - dt / 1.1, 0.0)
 	queue_redraw()
 
@@ -133,7 +143,7 @@ func _draw() -> void:
 	_draw_run_panel()
 	_draw_speed_panel(vp)
 	if _show_table and not finished:
-		_draw_table(Rect2(vp * 0.5 - Vector2(190, 160), Vector2(380, 340)), -1)
+		_draw_table(_table_rect(vp * 0.5, vp), -1)
 	if _flash_t > 0.0 and not finished:
 		_draw_flash(vp)
 	if sector_t > 0.0 and not finished:
@@ -144,6 +154,12 @@ func _draw() -> void:
 		_draw_go(vp)
 	if finished:
 		_draw_result(vp)
+
+
+## Penalizace za náraz (modifikátor „Čistá jízda“).
+func add_penalty(s: float) -> void:
+	penalty_sum = s + (penalty_sum if penalty_t > 0.0 else 0.0)
+	penalty_t = 1.6
 
 
 ## Text se zářivým obrysem barvy `glow` (neonový nádech) pod čistým textem.
@@ -211,6 +227,10 @@ func _draw_timer() -> void:
 	_glow_text(Vector2(30, 66), _fmt(elapsed), 56, Color(0.92, 0.98, 1.0), UiKit.NEON_CYAN,
 		HORIZONTAL_ALIGNMENT_LEFT, -1.0, UiKit.number_font())
 	_text(Vector2(34, 92), "ČAS JÍZDY", 19, UiKit.NEON_CYAN)
+	if penalty_t > 0.0:
+		var a := clampf(penalty_t / 0.5, 0.0, 1.0)
+		_glow_text(Vector2(176, 92), "+%.1f s" % penalty_sum, 26, Color(1.0, 0.35, 0.3, a), Color(1.0, 0.2, 0.2, a),
+			HORIZONTAL_ALIGNMENT_LEFT, -1.0, UiKit.number_font())
 
 
 static func _fmt(t: float) -> String:
@@ -219,7 +239,8 @@ static func _fmt(t: float) -> String:
 
 ## Panel trati: délka a nejlepší čas (duch) této tratě, každý řádek s ikonou.
 func _draw_run_panel() -> void:
-	var h := 118.0 if rival_name != "" else 86.0
+	var extra := mod_name != "" or target_medal > 0
+	var h := 86.0 + (32.0 if rival_name != "" else 0.0) + (32.0 if extra else 0.0)
 	var r := Rect2(14, 112, 276, h)
 	draw_style_box(_sb_cyan, r)
 	var dim := Color(0.7, 0.78, 0.95)
@@ -242,6 +263,28 @@ func _draw_run_panel() -> void:
 		_text(Vector2(r.position.x + 50.0, y3), rival_name.to_upper().left(9), 17, RIVAL_COLOR)
 		_text(Vector2(r.position.x + 120.0, y3), _fmt(rival_time), 20, RIVAL_COLOR,
 			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
+	if extra:
+		var y4 := y2 + (32.0 if rival_name != "" else 0.0) + 32.0
+		if mod_name != "":
+			_icon_medal(Vector2(r.position.x + 28.0, y4 - 7.0), 7.0, ORANGE)
+			_text(Vector2(r.position.x + 50.0, y4), "VÝZVA", 17, dim)
+			_text(Vector2(r.position.x + 110.0, y4), mod_name.to_upper(), 20, ORANGE,
+				HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 126.0)
+		else:
+			var mc: Color = Progress.MEDAL_COLORS[target_medal]
+			_icon_medal(Vector2(r.position.x + 28.0, y4 - 7.0), 7.0, mc)
+			_text(Vector2(r.position.x + 50.0, y4), String(Progress.MEDAL_NAMES[target_medal]).to_upper(), 17, dim)
+			_text(Vector2(r.position.x + 120.0, y4), _fmt(target_time), 20, mc,
+				HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
+
+
+## Ikona medaile: kotouč se stuhou.
+func _icon_medal(c: Vector2, r: float, col: Color) -> void:
+	draw_line(c + Vector2(-r * 0.5, -r * 1.9), c + Vector2(-r * 0.15, -r * 0.4), Color(col, 0.7), maxf(r * 0.28, 2.0), true)
+	draw_line(c + Vector2(r * 0.5, -r * 1.9), c + Vector2(r * 0.15, -r * 0.4), Color(col, 0.7), maxf(r * 0.28, 2.0), true)
+	draw_circle(c + Vector2(0, r * 0.2), r, col)
+	draw_arc(c + Vector2(0, r * 0.2), r, 0.0, TAU, 20, Color(0, 0, 0, 0.55), maxf(r * 0.16, 1.5), true)
+	draw_arc(c + Vector2(0, r * 0.2), r * 0.55, 0.0, TAU, 16, Color(1, 1, 1, 0.45), maxf(r * 0.12, 1.0), true)
 
 
 ## Ikona „cesta“: dva body spojené křivkou.
@@ -414,20 +457,65 @@ func _draw_speed_lines(vp: Vector2) -> void:
 func _draw_result(vp: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
 	var c := vp * 0.5
-	var box := Rect2(c - Vector2(220, 250), Vector2(440, 400))
+	var box := Rect2(c - Vector2(220, 300), Vector2(440, 450))
 	draw_rect(box, Color(0.03, 0.03, 0.08, 0.92))
 	draw_rect(box, ACCENT, false, 2.0)
-	_text(c + Vector2(-200, -212), "CÍL!  %s" % _fmt(finish_time), 38, FONT_COLOR,
+	_text(c + Vector2(-200, -262), "CÍL!  %s" % _fmt(finish_time), 38, FONT_COLOR,
 		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
-	if new_record:
-		_text(c + Vector2(-200, -180), "NOVÝ REKORD TRATĚ!", 20, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	if reward.get("world_record", false):
+		_text(c + Vector2(-200, -232), "REKORD SVĚTA!", 20, Progress.MEDAL_COLORS[3], HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	elif new_record:
+		_text(c + Vector2(-200, -232), "NOVÝ OSOBNÍ REKORD!", 20, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	elif _my_rank() >= 0:
-		_text(c + Vector2(-200, -180), "%d. místo v tabulce" % (_my_rank() + 1), 20, GHOST_COLOR,
+		_text(c + Vector2(-200, -232), "%d. místo v tabulce" % (_my_rank() + 1), 20, GHOST_COLOR,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	elif best_time != INF:
-		_text(c + Vector2(-200, -180), "Nejlepší čas  %s" % _fmt(best_time), 20, GHOST_COLOR,
+		_text(c + Vector2(-200, -232), "Nejlepší čas  %s" % _fmt(best_time), 20, GHOST_COLOR,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
-	_draw_table(Rect2(c - Vector2(190, 160), Vector2(380, 300)), _my_rank())
+	_draw_reward(c)
+	_draw_table(Rect2(c - Vector2(190, 92), Vector2(380, 240)), _my_rank())
+
+
+## Odměna v cíli: medaile (nebo kolik chybí k další), XP, pruh úrovně, co se odemklo.
+func _draw_reward(c: Vector2) -> void:
+	if reward.is_empty():
+		return
+	var medal := int(reward.get("medal", 0))
+	var left := c.x - 190.0
+	if medal > 0:
+		var mc: Color = Progress.MEDAL_COLORS[medal]
+		_icon_medal(Vector2(left + 20.0, c.y - 196.0), 15.0, mc)
+		_text(Vector2(left + 48.0, c.y - 190.0), String(Progress.MEDAL_NAMES[medal]).to_upper()
+			+ ("!" if reward.get("medal_up", false) else ""), 26, mc)
+	elif reward.get("challenge", false):
+		_icon_medal(Vector2(left + 20.0, c.y - 196.0), 15.0, ORANGE)
+		_text(Vector2(left + 48.0, c.y - 190.0), "VÝZVA  " + mod_name.to_upper(), 22, ORANGE)
+	elif reward.has("next_medal"):
+		var nm := int(reward["next_medal"])
+		_icon_medal(Vector2(left + 20.0, c.y - 196.0), 12.0, Progress.MEDAL_COLORS[nm])
+		_text(Vector2(left + 44.0, c.y - 190.0), "do medaile %s chybí %.2f s" % [
+			String(Progress.MEDAL_NAMES[nm]).to_lower(), float(reward["next_gap"])], 18, FONT_COLOR)
+	_glow_text(Vector2(left, c.y - 188.0), "+%d XP" % int(reward.get("xp", 0)), 30, Color(0.9, 0.98, 1.0), UiKit.NEON_CYAN,
+		HORIZONTAL_ALIGNMENT_RIGHT, 380.0, UiKit.number_font())
+	# Pruh úrovně.
+	_text(Vector2(left, c.y - 158.0), "ÚROVEŇ %d" % int(reward.get("level", Progress.level())), 17, UiKit.NEON_CYAN)
+	var bx := left + 100.0
+	var bw := 210.0
+	draw_rect(Rect2(bx, c.y - 172.0, bw, 12.0), Color(0.02, 0.03, 0.07, 0.9))
+	draw_rect(Rect2(bx, c.y - 172.0, bw * Progress.level_fraction(), 12.0), UiKit.NEON_CYAN)
+	draw_rect(Rect2(bx, c.y - 172.0, bw, 12.0), Color(UiKit.NEON_MAGENTA, 0.8), false, 1.5)
+	_text(Vector2(bx + bw + 8.0, c.y - 158.0), Progress.level_text().get_slice(" ", 0), 14, UiKit.DIM)
+	# Rozpis XP a odemčené.
+	var bits: PackedStringArray = []
+	for p: Array in reward.get("parts", []):
+		bits.append("%s +%d" % [str(p[0]), int(p[1])])
+	_text(Vector2(left, c.y - 134.0), "  ·  ".join(bits), 14, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER, 380.0)
+	if reward.get("level_up", false):
+		var un: Array = reward.get("unlocks", [])
+		var s := "NOVÁ ÚROVEŇ %d!" % int(reward["level"])
+		if not un.is_empty():
+			s += "  Odemčeno: " + ", ".join(PackedStringArray(un))
+		_text(Vector2(left, c.y - 112.0), s, 16, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 380.0)
 
 
 ## Pořadí vlastní jízdy v zobrazené (online i lokální) tabulce; -1 = mimo TOP 10.
@@ -439,19 +527,33 @@ func _my_rank() -> int:
 	return last_rank
 
 
-## TOP 10 nejlepších časů; řádek `highlight` (0-based) je zvýrazněný.
+const TABLE_STEP := 24.0
+
+
+## Obdélník tabulky se středem `c`: výška podle počtu časů sezóny, nejvýš do výšky obrazovky.
+func _table_rect(c: Vector2, vp: Vector2) -> Rect2:
+	var n := records.entries.size() if records != null else 0
+	var h := clampf(70.0 + n * TABLE_STEP, 200.0, maxf(vp.y - 70.0, 200.0))
+	return Rect2(Vector2(c.x - 190.0, c.y - h * 0.5), Vector2(380, h))
+
+
+## Všechny nejlepší časy sezóny (co se vejde); řádek `highlight` (0-based) je zvýrazněný a vždy vidět.
 func _draw_table(r: Rect2, highlight: int) -> void:
 	if _show_table and not finished:
 		draw_rect(r.grow(14), Color(0.03, 0.03, 0.08, 0.92))
 		draw_rect(r.grow(14), ACCENT, false, 2.0)
-	_text(r.position + Vector2(0, 18), ("SEZÓNA %s" % records.season_label()) if records != null else "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	_text(r.position + Vector2(0, 18), (records.season_label() if records.challenge else "SEZÓNA %s" % records.season_label()) if records != null else "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	var n := records.entries.size() if records != null else 0
 	if n == 0:
 		_text(r.position + Vector2(0, 80), "Zatím žádná dokončená jízda", 16, Color(0.7, 0.75, 0.9),
 			HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 		return
-	for i in n:
-		var y := r.position.y + 52.0 + i * 27.0
+	var fit := maxi(int((r.size.y - 60.0) / TABLE_STEP), 1)
+	for row in mini(n, fit):
+		var i := row
+		if row == fit - 1 and highlight >= fit:
+			i = highlight
+		var y := r.position.y + 52.0 + row * TABLE_STEP
 		var col := ORANGE if i == highlight else (PURPLE if i == 0 else FONT_COLOR)
 		if i == highlight:
 			draw_rect(Rect2(r.position.x, y - 20, r.size.x, 25), Color(ORANGE, 0.18))

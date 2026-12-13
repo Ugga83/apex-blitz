@@ -53,6 +53,8 @@ var tuning: CarTuning
 
 var _steer_angle := 0.0
 var _grip_drift := 1.0
+## Násobek gripu kol a omezovače rejdu (modifikátor „Kluzký asfalt“ denní výzvy).
+var grip_scale := 1.0
 var _frozen := false
 var _spawn_y := 0.5
 
@@ -238,7 +240,7 @@ func drive(s: CarState, input: CarInputFrame, surface: SurfaceParams, dt: float)
 
 	# --- Rejd: omezovač podle boční síly, aby auto nepodtáčelo do zdi ani se netočilo ---
 	var max_ang := deg_to_rad(t.max_steer_angle_deg)
-	var lat := LATERAL_LIMIT * surface.grip_mult * (DRIFT_LATERAL_BONUS if s.is_drifting else 1.0)
+	var lat := LATERAL_LIMIT * surface.grip_mult * grip_scale * (DRIFT_LATERAL_BONUS if s.is_drifting else 1.0)
 	var lim := atan(WHEELBASE * lat / maxf(v * v, 1.0))
 	_steer_angle = minf(max_ang, lim) * _steer_state
 	body.steering = -_steer_angle  # + = doleva v Godotu, náš volant + = doprava
@@ -246,7 +248,7 @@ func drive(s: CarState, input: CarInputFrame, surface: SurfaceParams, dt: float)
 	# --- Grip kol podle povrchu a driftu ---
 	for i in 4:
 		var front := i < 2
-		wheels[i].wheel_friction_slip = (GRIP_FRONT if front else GRIP_REAR * _grip_drift) * surface.grip_mult
+		wheels[i].wheel_friction_slip = (GRIP_FRONT if front else GRIP_REAR * _grip_drift) * surface.grip_mult * grip_scale
 
 	# --- Motor a brzdy ---
 	var ratio := clampf(vf / vmax, 0.0, 1.0) if vmax > 0.0 else 1.0

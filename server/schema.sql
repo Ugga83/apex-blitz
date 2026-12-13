@@ -58,3 +58,15 @@ CREATE TABLE IF NOT EXISTS season (
   PRIMARY KEY (season, track, pkey)
 );
 CREATE INDEX IF NOT EXISTS idx_season_time ON season (season, track, time);
+-- XP účtu (migrate_005.sql) a žebříček denní výzvy.
+-- ALTER TABLE users ADD COLUMN xp INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS challenge (
+  day TEXT NOT NULL,
+  pkey TEXT NOT NULL,
+  name TEXT NOT NULL,
+  time REAL NOT NULL,
+  color TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (day, pkey)
+);
+CREATE INDEX IF NOT EXISTS idx_challenge_time ON challenge (day, time);

@@ -14,6 +14,7 @@ var stride := 1
 var pos := PackedVector2Array()
 var heading := PackedFloat32Array()
 var progress := PackedFloat32Array()
+var _mat: StandardMaterial3D
 
 
 func setup(p_track: SplineTrack, color := Color(0.45, 0.9, 1.0, 0.16)) -> void:
@@ -23,6 +24,7 @@ func setup(p_track: SplineTrack, color := Color(0.45, 0.9, 1.0, 0.16)) -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = color
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mat = mat
 	_box(Vector3(4.5, 0.4, 1.9), Vector3(0, 0.25, 0), mat)
 	_box(Vector3(1.5, 0.3, 1.7), Vector3(1.55, 0.3, 0), mat)
 	_box(Vector3(1.7, 0.45, 1.3), Vector3(-0.25, 0.6, 0), mat)
@@ -32,6 +34,12 @@ func setup(p_track: SplineTrack, color := Color(0.45, 0.9, 1.0, 0.16)) -> void:
 		for sz: float in [-0.95, 0.95]:
 			_box(Vector3(0.75, 0.7, 0.35), Vector3(sx, 0.35, sz), mat)
 	visible = false
+
+
+## Změní barvu (a průhlednost) ducha.
+func set_color(c: Color) -> void:
+	if _mat != null:
+		_mat.albedo_color = c
 
 
 func set_frames(p: PackedVector2Array, h: PackedFloat32Array, pr: PackedFloat32Array, p_stride := 1) -> void:
@@ -48,12 +56,18 @@ func frame_count() -> int:
 
 ## Postaví ducha na fyzikální tick i (mimo rozsah => schovaný). Řidší záznam se interpoluje.
 func show_frame(i: int) -> void:
-	if i < 0 or i >= frame_count() or hidden_by_user:
+	show_at(float(i))
+
+
+## Jako show_frame, ale na libovolném (necelém) ticku: přehrávání zpomalené/zrychlené (cílový duch medaile).
+func show_at(f: float) -> void:
+	if f < 0.0 or f > float(frame_count() - 1) or pos.is_empty() or hidden_by_user:
 		visible = false
 		return
-	var a := i / stride
+	var fi := f / float(stride)
+	var a := mini(int(fi), pos.size() - 1)
 	var b := mini(a + 1, pos.size() - 1)
-	var t := float(i % stride) / float(stride)
+	var t := fi - float(a)
 	var o := lerpf(progress[a], progress[b], t)
 	var p := pos[a].lerp(pos[b], t)
 	var h := lerp_angle(heading[a], heading[b], t)

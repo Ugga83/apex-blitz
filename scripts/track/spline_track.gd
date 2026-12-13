@@ -91,6 +91,8 @@ var bridge_offset := -1.0
 ## Offset spodní větve v místě křížení.
 var under_offset := -1.0
 ## Ujeté vzdálenosti (px), kde jsou na trati neonové boost šipky.
+## Polovina délky zrychlovače (px); 50 px = 10 m dlouhý pás.
+const BOOST_HALF_PX := 50.0
 var boost_offsets := PackedFloat32Array()
 var _crossing := false
 var _visual_root: Node2D

@@ -189,9 +189,11 @@ func _push_now() -> void:
 		"p": GameSettings.color_primary.to_html(false),
 		"s": GameSettings.color_secondary.to_html(false),
 		"h": GameSettings.color_helmet.to_html(false),
+		"f": GameSettings.finish,
+		"n": GameSettings.flame,
 	}
 	http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST,
-		JSON.stringify({"name": GameSettings.pilot_name, "profile": JSON.stringify(prof)}))
+		JSON.stringify({"name": GameSettings.pilot_name, "profile": JSON.stringify(prof), "xp": Progress.xp}))
 
 
 ## Zapíše hlášku o obsazené přezdívce (volá i RaceDb, když server odmítne čas).
@@ -246,6 +248,7 @@ func _apply_user(tok: String, u: Dictionary) -> void:
 	user_name = str(u.get("name", "Pilot"))
 	email = str(u.get("email", ""))
 	_save()
+	Progress.apply_server(u)
 	_sync_profile(u.get("profile"))
 	changed.emit()
 
@@ -259,6 +262,9 @@ func _sync_profile(profile: Variant) -> void:
 		GameSettings.color_primary = Color.html(str(pr["p"]))
 		GameSettings.color_secondary = Color.html(str(pr["s"]))
 		GameSettings.color_helmet = Color.html(str(pr["h"]))
+		GameSettings.finish = int(pr.get("f", 0))
+		GameSettings.flame = int(pr.get("n", 0))
+		Progress._clamp_cosmetics()
 		GameSettings.save()
 		GameSettings.changed.emit()
 	else:

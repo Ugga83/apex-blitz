@@ -33,6 +33,17 @@ var pilot_name := "Pilot"
 var color_primary := DEFAULT_PRIMARY
 var color_secondary := DEFAULT_SECONDARY
 var color_helmet := DEFAULT_HELMET
+## Povrch laku a barva plamene (indexy do Progress.FINISHES / Progress.FLAMES; zamčené se vrátí na 0).
+var finish := 0
+var flame := 0
+## Denní výzva (jen za běhu, neukládá se): trať a modifikátor; prázdný modifikátor = běžná jízda.
+var challenge_track := ""
+var challenge_mod := ""
+
+
+## Trať, která se právě pojede (výzva dne má přednost před výběrem v menu).
+func race_track() -> String:
+	return challenge_track if challenge_mod != "" else selected_track
 
 
 func reset_colors() -> void:
@@ -77,6 +88,8 @@ func load_settings() -> void:
 	color_primary = _col(cfg.get_value("car", "primary", color_primary), color_primary)
 	color_secondary = _col(cfg.get_value("car", "secondary", color_secondary), color_secondary)
 	color_helmet = _col(cfg.get_value("car", "helmet", color_helmet), color_helmet)
+	finish = int(cfg.get_value("car", "finish", 0))
+	flame = int(cfg.get_value("car", "flame", 0))
 
 
 static func _col(v: Variant, fallback: Color) -> Color:
@@ -97,6 +110,8 @@ func save() -> void:
 	cfg.set_value("car", "primary", color_primary)
 	cfg.set_value("car", "secondary", color_secondary)
 	cfg.set_value("car", "helmet", color_helmet)
+	cfg.set_value("car", "finish", finish)
+	cfg.set_value("car", "flame", flame)
 	cfg.save(FILE)
 
 

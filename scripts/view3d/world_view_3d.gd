@@ -50,6 +50,10 @@ const THEMES := {
 		# Tonemapper a měkké dlouhé stíny nízkého slunce (jen jedno okno stínu = levné na mobilu).
 		"tonemap": Environment.TONE_MAPPER_ACES, "exposure": 1.0, "white": 6.0,
 		"shadows": true, "shadow_dist": 120.0,
+		# Zrychlovač: oranžová magnetická matice s výstražnými pruhy.
+		"boost": {"base": Color(0.16, 0.08, 0.04), "grid": Color(1.0, 0.55, 0.16),
+			"chev": [Color(1.0, 0.82, 0.32), Color(1.0, 0.66, 0.2), Color(1.0, 0.5, 0.14)],
+			"frame": Color(0.95, 0.5, 0.12), "hazard": Color(1.0, 0.78, 0.1), "post": Color(1.0, 0.6, 0.15)},
 	},
 	"night": {
 		"sky_top": Color(0.02, 0.02, 0.1), "sky_horizon": Color(0.28, 0.1, 0.42),
@@ -61,6 +65,10 @@ const THEMES := {
 		"runoff": Color(0.22, 0.2, 0.32), "wall": Color(0.85, 0.28, 0.94),
 		"tonemap": Environment.TONE_MAPPER_ACES, "exposure": 1.0, "white": 6.0,
 		"shadows": false, "shadow_dist": 100.0,
+		# Zrychlovač: neonová digitální matice, azurová -> fialová.
+		"boost": {"base": Color(0.03, 0.02, 0.09), "grid": Color(0.55, 0.2, 0.85),
+			"chev": [Color(0.2, 0.9, 1.0), Color(0.45, 0.55, 1.0), Color(0.85, 0.3, 0.95)],
+			"frame": Color(0.21, 0.82, 0.94), "post": Color(0.85, 0.28, 0.94)},
 	},
 	"sea": {
 		"sky_top": Color(0.0, 0.12, 0.3), "sky_horizon": Color(0.05, 0.55, 0.7),
@@ -72,6 +80,10 @@ const THEMES := {
 		"runoff": Color(0.16, 0.38, 0.45), "wall": Color(0.05, 0.6, 0.75),
 		"tonemap": Environment.TONE_MAPPER_FILMIC, "exposure": 0.9, "white": 6.0,
 		"shadows": false, "shadow_dist": 100.0,
+		# Zrychlovač: hlubinná digitální matice (tyrkysová).
+		"boost": {"base": Color(0.0, 0.12, 0.17), "grid": Color(0.1, 0.75, 0.85),
+			"chev": [Color(0.55, 1.0, 0.95), Color(0.3, 0.95, 0.9), Color(0.15, 0.8, 0.9)],
+			"frame": Color(0.2, 0.85, 0.9), "post": Color(0.26, 1.0, 0.79)},
 	},
 }
 @export var track: SplineTrack
@@ -327,10 +339,8 @@ func _build_track() -> void:
 				_p(j, -(hw + rw), -DECK_THICKNESS), _p(j, hw + rw, -DECK_THICKNESS), -up,
 				Scenery3D.CONCRETE_DARK)
 
-	# Boost šipky (3 za sebou).
-	for o in track.boost_offsets:
-		for k in 3:
-			_arrow(neon, o + k * 70.0)
+	# Zrychlovače (nitro pady) přes celou šířku asfaltu, vzhled podle stylu trati.
+	_build_boost_pads(road, neon)
 
 	# Startovní čára a brána s cílovými vlajkami (u otevřené trati i cílová brána na konci).
 	_start_line(road, START_GATE_PX, true)
@@ -894,15 +904,49 @@ func _at(offset: float, lat: float, y: float) -> Vector3:
 	return Vector3(q.x * PX_TO_M, track.get_height(o) + y, q.y * PX_TO_M)
 
 
-## Neonová šipka (hrot ve směru jízdy) na středu trati.
-func _arrow(st: SurfaceTool, o: float) -> void:
-	var half_w := track.half_width - track.curb_width  # přes celou šířku asfaltu
-	var tip := _at(o + 32.0, 0.0, 0.07)
-	var bl := _at(o - 20.0, -half_w, 0.07)
-	var br := _at(o - 20.0, half_w, 0.07)
-	var notch := _at(o - 4.0, 0.0, 0.07)
-	Scenery3D.tri(st, tip, bl, notch, Vector3.UP, NEON_BOOST, NEON_BOOST, NEON_BOOST)
-	Scenery3D.tri(st, tip, notch, br, Vector3.UP, NEON_BOOST, NEON_BOOST, NEON_BOOST)
+## Zrychlovače: texturovaný pás přes celou šířku asfaltu (délka 2 × SplineTrack.BOOST_HALF_PX) a po
+## stranách nízké sloupky se svítícím pruhem. Textura i barvy jsou v `THEMES[..]["boost"]` (jeden vzor).
+func _build_boost_pads(road: SurfaceTool, neon: SurfaceTool) -> void:
+	if track.boost_offsets.is_empty():
+		return
+	var th: Dictionary = _theme()["boost"]
+	var a := track.half_width - track.curb_width
+	var half := SplineTrack.BOOST_HALF_PX
+	var pad := SurfaceTool.new()
+	pad.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEGS := 6
+	var white := Color(1, 1, 1)
+	var post_col: Color = th["post"]
+	for o in track.boost_offsets:
+		for k in SEGS:
+			var o0 := o + half - 2.0 * half * k / SEGS  # vpředu v = 0
+			var o1 := o + half - 2.0 * half * (k + 1) / SEGS
+			var v0 := float(k) / SEGS
+			var v1 := float(k + 1) / SEGS
+			var a0 := _at(o0, -a, 0.075)
+			var b0 := _at(o0, a, 0.075)
+			var a1 := _at(o1, -a, 0.075)
+			var b1 := _at(o1, a, 0.075)
+			Scenery3D.tri(pad, a0, b0, a1, Vector3.UP, white, white, white, Vector2(0, v0), Vector2(1, v0), Vector2(0, v1))
+			Scenery3D.tri(pad, b0, b1, a1, Vector3.UP, white, white, white, Vector2(1, v0), Vector2(1, v1), Vector2(0, v1))
+		var f := _frame_at(o)
+		var t: Vector3 = f[1]
+		var n: Vector3 = f[2]
+		for sd: float in [-1.0, 1.0]:
+			var pb := _at(o, sd * (track.half_width + 2.0), 0.0)
+			Scenery3D.obox(road, pb, t, n, half * 0.2, 1.1, 0.9, 0.85,
+				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+			Scenery3D.obox(neon, pb + Vector3.UP * 1.12, t, n, half * 0.18, 0.08, 0.5, 1.0, post_col, post_col)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = Scenery3D.make_boost_texture(th)
+	mat.albedo_color = Color(1.25, 1.25, 1.25)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = pad.commit()
+	mi.material_override = mat
+	add_child(mi)
 
 
 ## Startovní/cílová brána v ujeté vzdálenosti `o` (px): bílý pruh na trati + brána s šachovnicí.

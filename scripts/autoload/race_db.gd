@@ -80,7 +80,7 @@ func fetch_season(track_id: String) -> void:
 			online_season[track_id] = {"rows": data["rows"], "total": int(data.get("total", 0)),
 				"season": str(data.get("season", ""))}
 			season_updated.emit(track_id))
-	if http.request("%s?track=%s&limit=10&season=1" % [API_URL, track_id]) != OK:
+	if http.request("%s?track=%s&limit=50&season=1" % [API_URL, track_id]) != OK:
 		http.queue_free()
 
 

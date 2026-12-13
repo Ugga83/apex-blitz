@@ -1,0 +1,350 @@
+extends Node
+## Postup hráče: XP a úroveň, medaile za tratě (podle rekordu z Hall of Fame), odemykání kosmetiky
+## (povrch laku, barva plamene), sezónní odznaky a upozornění „někdo tě předjel“.
+## Ukládá se do user://progress.cfg; XP se synchronizuje s účtem (Account.queue_push).
+
+signal changed
+## Server vrátil nová upozornění na předjetí (viz `beaten`).
+signal beaten_updated
+
+const FILE := "user://progress.cfg"
+const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api"
+const MAX_LEVEL := 30
+
+const MEDAL_NAMES := ["", "Bronz", "Stříbro", "Zlato"]
+const MEDAL_COLORS := [Color(1, 1, 1), Color("cd7f32"), Color("c9d2dc"), Color("ffd24a")]
+## Medaile se počítá podle rekordu tratě: čas ≤ rekord × tento násobek (index = medaile).
+const MEDAL_RATIO := [0.0, 1.35, 1.17, 1.06]
+## Kolik XP stojí medaile (kumulativně: zlato dá celých 140, i když bronz byl dřív).
+const MEDAL_XP := [0, 20, 60, 140]
+
+const XP_RUN := 40
+const XP_PERSONAL_BEST := 50
+const XP_WORLD_RECORD := 200
+
+## Povrchy laku (materiál karoserie). `level` = potřebná úroveň.
+const FINISHES := [
+	{"name": "Lesklý", "level": 1, "metal": 0.35, "rough": 0.3, "coat": 1.0},
+	{"name": "Matný", "level": 3, "metal": 0.0, "rough": 0.85, "coat": 0.0},
+	{"name": "Metalický", "level": 5, "metal": 0.85, "rough": 0.22, "coat": 1.0},
+	{"name": "Perleťový", "level": 8, "metal": 0.6, "rough": 0.12, "coat": 1.0},
+	{"name": "Chrom", "level": 12, "metal": 1.0, "rough": 0.08, "coat": 1.0},
+	{"name": "Zlatý lesk", "level": 18, "metal": 1.0, "rough": 0.18, "coat": 1.0, "glow": Color(0.35, 0.26, 0.05)},
+]
+## Barvy plamene z výfuků (nitro). `level` = úroveň; `tier` = sezónní odznak (1 zlato, 2 stříbro, 3 bronz).
+const FLAMES := [
+	{"name": "Oheň", "level": 1, "a": Color(1.0, 0.85, 0.5, 0.9), "b": Color(1.0, 0.4, 0.06, 0.7), "c": Color(0.5, 0.1, 0.05, 0.0)},
+	{"name": "Modrý", "level": 2, "a": Color(0.8, 0.95, 1.0, 0.9), "b": Color(0.2, 0.55, 1.0, 0.7), "c": Color(0.05, 0.1, 0.5, 0.0)},
+	{"name": "Zelený", "level": 4, "a": Color(0.85, 1.0, 0.7, 0.9), "b": Color(0.2, 1.0, 0.35, 0.7), "c": Color(0.04, 0.4, 0.1, 0.0)},
+	{"name": "Fialový", "level": 6, "a": Color(1.0, 0.8, 1.0, 0.9), "b": Color(0.7, 0.25, 1.0, 0.7), "c": Color(0.25, 0.05, 0.5, 0.0)},
+	{"name": "Růžový", "level": 9, "a": Color(1.0, 0.85, 0.95, 0.9), "b": Color(1.0, 0.3, 0.65, 0.7), "c": Color(0.5, 0.05, 0.25, 0.0)},
+	{"name": "Bronzová sezóna", "tier": 3, "a": Color(1.0, 0.85, 0.65, 0.9), "b": Color(0.8, 0.45, 0.15, 0.75), "c": Color(0.35, 0.15, 0.03, 0.0)},
+	{"name": "Stříbrná sezóna", "tier": 2, "a": Color(1.0, 1.0, 1.0, 0.95), "b": Color(0.7, 0.78, 0.88, 0.8), "c": Color(0.3, 0.35, 0.45, 0.0)},
+	{"name": "Zlatá sezóna", "tier": 1, "a": Color(1.0, 0.98, 0.7, 0.95), "b": Color(1.0, 0.8, 0.15, 0.8), "c": Color(0.5, 0.35, 0.02, 0.0)},
+]
+const TIER_NAMES := ["", "zlato", "stříbro", "bronz"]
+
+var xp := 0
+## Nejlepší medaile na trati: track_id -> 0..3.
+var medals: Dictionary = {}
+## Rekord tratě (z Hall of Fame; poslední známý): track_id -> čas.
+var ref_time: Dictionary = {}
+## Čas (unix), do kterého hráč upozornění na předjetí už viděl.
+var seen_ts := 0
+## Upozornění: [{"track","name","time","my_time","ts"}], nejnovější první, max. jedno na trať.
+var beaten: Array = []
+## Sezónní odznaky: [{"season","track","rank","total","tier"}], nejnovější první.
+var badges: Array = []
+
+
+func _ready() -> void:
+	_load()
+	RaceDb.online_updated.connect(_on_online)
+	Account.changed.connect(_on_account)
+	_clamp_cosmetics()
+	# Rekordy tratí (pro medaile) a upozornění si hra stáhne krátce po startu.
+	get_tree().create_timer(2.5).timeout.connect(func() -> void:
+		for t: Dictionary in TrackLayouts.catalog():
+			if not ref_time.has(str(t["id"])) or str(t["id"]) == GameSettings.selected_track:
+				RaceDb.fetch_online(str(t["id"]))
+		fetch_badges())
+
+
+# ---------------------------------------------------------------- úroveň
+
+static func xp_for_level(level: int) -> int:
+	return 60 * (level - 1) * level
+
+
+func level(x := -1) -> int:
+	var v := xp if x < 0 else x
+	var l := 1
+	while l < MAX_LEVEL and v >= xp_for_level(l + 1):
+		l += 1
+	return l
+
+
+## Podíl postupu na další úroveň (0..1) a text „aktuální / potřebné“.
+func level_fraction() -> float:
+	var l := level()
+	if l >= MAX_LEVEL:
+		return 1.0
+	var a := xp_for_level(l)
+	return float(xp - a) / float(xp_for_level(l + 1) - a)
+
+
+func level_text() -> String:
+	var l := level()
+	if l >= MAX_LEVEL:
+		return "%d XP" % xp
+	return "%d / %d XP" % [xp, xp_for_level(l + 1)]
+
+
+# ---------------------------------------------------------------- medaile
+
+## Čas potřebný pro medaili (0 = rekord tratě zatím neznáme).
+func medal_time(track_id: String, medal: int) -> float:
+	var r: float = float(ref_time.get(track_id, 0.0))
+	return r * MEDAL_RATIO[medal] if r > 0.0 and medal >= 1 and medal <= 3 else 0.0
+
+
+func medal_for(track_id: String, t: float) -> int:
+	for m in [3, 2, 1]:
+		var mt := medal_time(track_id, m)
+		if mt > 0.0 and t <= mt:
+			return m
+	return 0
+
+
+## Nejbližší medaile, kterou hráč se svým nejlepším časem `best` ještě nemá (0 = má všechny / nic neznáme).
+func next_medal(track_id: String, best: float) -> int:
+	for m in [1, 2, 3]:
+		var mt := medal_time(track_id, m)
+		if mt > 0.0 and best > mt:
+			return m
+	return 0
+
+
+func best_medal(track_id: String) -> int:
+	return int(medals.get(track_id, 0))
+
+
+func _on_online(track_id: String) -> void:
+	var rows: Array = RaceDb.online.get(track_id, {}).get("rows", [])
+	if rows.is_empty():
+		return
+	var t := float(rows[0].get("time", 0.0))
+	if t > 0.0 and absf(t - float(ref_time.get(track_id, 0.0))) > 0.0001:
+		ref_time[track_id] = t
+		_save()
+		changed.emit()
+
+
+# ---------------------------------------------------------------- odměny za jízdu
+
+## Odměna za dojetou jízdu na běžné trati. `new_pb` = osobní rekord tratě.
+## Vrací slovník pro výsledkovou obrazovku (viz `_finish_reward`).
+func award_race(track_id: String, t: float, new_pb: bool) -> Dictionary:
+	var parts: Array = [["jízda", XP_RUN]]
+	if new_pb:
+		parts.append(["rekord", XP_PERSONAL_BEST])
+	var old_medal := best_medal(track_id)
+	var ref := float(ref_time.get(track_id, 0.0))
+	var world_record := ref > 0.0 and t < ref - 0.0005
+	var medal := medal_for(track_id, t)
+	if world_record:
+		medal = 3
+		parts.append(["rekord světa", XP_WORLD_RECORD])
+	var new_medal := maxi(medal, old_medal)
+	if new_medal > old_medal:
+		medals[track_id] = new_medal
+		parts.append([String(MEDAL_NAMES[new_medal]).to_lower(), MEDAL_XP[new_medal] - MEDAL_XP[old_medal]])
+	var out := _grant(parts)
+	out["medal"] = medal
+	out["medal_up"] = new_medal > old_medal
+	out["world_record"] = world_record
+	# Co chybí do další medaile (podle času této jízdy).
+	var nxt := next_medal(track_id, t)
+	if nxt > 0:
+		out["next_medal"] = nxt
+		out["next_gap"] = t - medal_time(track_id, nxt)
+	return out
+
+
+## Odměna za denní výzvu. `res` = výsledek Challenge.submit (first_today, improved, streak).
+func award_challenge(res: Dictionary) -> Dictionary:
+	var parts: Array = []
+	if res.get("first_today", false):
+		parts.append(["výzva dne", 80])
+		var streak := int(res.get("streak", 1))
+		if streak > 1:
+			parts.append(["série %d dní" % streak, 10 * mini(streak, 7)])
+	elif res.get("improved", false):
+		parts.append(["lepší čas", 30])
+	else:
+		parts.append(["jízda", 15])
+	var out := _grant(parts)
+	out["medal"] = 0
+	out["challenge"] = true
+	return out
+
+
+func _grant(parts: Array) -> Dictionary:
+	var total := 0
+	for p: Array in parts:
+		total += int(p[1])
+	var before := level()
+	xp += total
+	var after := level()
+	_save()
+	Account.queue_push()
+	changed.emit()
+	var unlocks: Array = []
+	for l in range(before + 1, after + 1):
+		for f: Dictionary in FINISHES:
+			if int(f.get("level", 0)) == l:
+				unlocks.append("lak " + String(f["name"]))
+		for f: Dictionary in FLAMES:
+			if int(f.get("level", 0)) == l:
+				unlocks.append("plamen " + String(f["name"]))
+	return {"xp": total, "parts": parts, "level": after, "level_up": after > before,
+		"unlocks": unlocks, "medal": 0, "medal_up": false}
+
+
+# ---------------------------------------------------------------- odemykání kosmetiky
+
+## Nejlepší sezónní odznak (1 zlato … 3 bronz), 0 = žádný.
+func badge_tier() -> int:
+	var best := 0
+	for b: Dictionary in badges:
+		var t := int(b.get("tier", 0))
+		if t > 0 and (best == 0 or t < best):
+			best = t
+	return best
+
+
+func finish_unlocked(i: int) -> bool:
+	return i >= 0 and i < FINISHES.size() and level() >= int(FINISHES[i].get("level", 1))
+
+
+func flame_unlocked(i: int) -> bool:
+	if i < 0 or i >= FLAMES.size():
+		return false
+	var f: Dictionary = FLAMES[i]
+	if f.has("tier"):
+		var bt := badge_tier()
+		return bt > 0 and bt <= int(f["tier"])
+	return level() >= int(f.get("level", 1))
+
+
+## Popisek zamčené položky: „Lv 5“ nebo „TOP 3 sezóny“.
+static func lock_text(item: Dictionary) -> String:
+	if item.has("tier"):
+		return "sezóna: " + String(TIER_NAMES[int(item["tier"])])
+	return "Lv %d" % int(item.get("level", 1))
+
+
+## Zamčený vzhled (např. po přepnutí účtu) se vrátí na výchozí.
+func _clamp_cosmetics() -> void:
+	var dirty := false
+	if not finish_unlocked(GameSettings.finish):
+		GameSettings.finish = 0
+		dirty = true
+	if not flame_unlocked(GameSettings.flame):
+		GameSettings.flame = 0
+		dirty = true
+	if dirty:
+		GameSettings.save()
+
+
+# ---------------------------------------------------------------- účet a server
+
+func _on_account() -> void:
+	if Account.logged_in():
+		check_beaten()
+		fetch_badges()
+
+
+## Přijme profil ze serveru: XP se bere vyšší z obou stran.
+func apply_server(u: Dictionary) -> void:
+	var sx := int(u.get("xp", 0))
+	if sx > xp:
+		xp = sx
+		_save()
+		changed.emit()
+	elif xp > sx:
+		Account.queue_push()
+	_clamp_cosmetics()
+
+
+## Zeptá se serveru, kdo hráče od poslední návštěvy předjel (jen s účtem).
+func check_beaten() -> void:
+	if not Account.logged_in():
+		return
+	if seen_ts == 0:
+		seen_ts = int(Time.get_unix_time_from_system())  # první spuštění: nic neukazovat
+		_save()
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			beaten = data["rows"]
+			beaten_updated.emit())
+	if http.request("%s/beaten?since=%d" % [BASE, seen_ts], Account.auth_headers()) != OK:
+		http.queue_free()
+
+
+## Hráč upozornění viděl / klepl na něj: příště se už neukáže.
+func dismiss_beaten() -> void:
+	seen_ts = int(Time.get_unix_time_from_system())
+	beaten = []
+	_save()
+	beaten_updated.emit()
+
+
+func fetch_badges() -> void:
+	if not Account.logged_in():
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			badges = data["rows"]
+			_save()
+			changed.emit())
+	if http.request(BASE + "/badges", Account.auth_headers()) != OK:
+		http.queue_free()
+
+
+# ---------------------------------------------------------------- ukládání
+
+func _load() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(FILE) != OK:
+		return
+	xp = int(cfg.get_value("p", "xp", 0))
+	medals = cfg.get_value("p", "medals", {})
+	ref_time = cfg.get_value("p", "ref", {})
+	seen_ts = int(cfg.get_value("p", "seen_ts", 0))
+	badges = cfg.get_value("p", "badges", [])
+
+
+func _save() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("p", "xp", xp)
+	cfg.set_value("p", "medals", medals)
+	cfg.set_value("p", "ref", ref_time)
+	cfg.set_value("p", "seen_ts", seen_ts)
+	cfg.set_value("p", "badges", badges)
+	cfg.save(FILE)

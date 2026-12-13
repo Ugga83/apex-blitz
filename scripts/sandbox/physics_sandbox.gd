@@ -46,7 +46,14 @@ var _rec_head := PackedFloat32Array()
 var _rec_prog := PackedFloat32Array()
 var _ghost: GhostCar3D
 var _rival: GhostCar3D
+## Cílový duch medaile: duch rekordu přehrávaný pomaleji, aby dojel v čase další medaile.
+var _target: GhostCar3D
+var _target_k := 1.0
 var _records: Records
+## Denní výzva: aktivní modifikátor ("" = běžná jízda) a čas poslední penalizace.
+var _challenge := false
+var _mod := ""
+var _last_pen_ms := 0
 ## Mezičasy: další hranice sektoru a referenční časy (z ducha nejlepší jízdy).
 var _sector_next := 1
 var _last_crack_ms := 0
@@ -62,7 +69,7 @@ var _sector_ref := PackedFloat32Array()
 
 ## Trať se nastaví PŘED _ready() uzlu Track (rodič dostane _enter_tree dřív než děti _ready).
 func _enter_tree() -> void:
-	var info := TrackLayouts.info(GameSettings.selected_track)
+	var info := TrackLayouts.info(GameSettings.race_track())
 	var t: SplineTrack = get_node("Track")
 	t.layout_id = info["id"]
 	t.layout_length = info["length"]
@@ -103,6 +110,7 @@ func _ready() -> void:
 	car.rumble.connect(_on_rumble)
 	car.wall_hit.connect(_on_wall_hit)
 	car.obstacle_hit.connect(func(v: float) -> void:
+		_add_penalty(v)
 		Haptics.wall(v)
 		AudioManager.metal_hit(v)
 		camera.add_shake(clampf(v / 400.0, 0.3, 1.0)))
@@ -113,7 +121,9 @@ func _ready() -> void:
 	_ghost = GhostCar3D.new()
 	view.add_child(_ghost)
 	_ghost.setup(track)
-	_record_key = track.track_id
+	_mod = GameSettings.challenge_mod
+	_challenge = _mod != ""
+	_record_key = track.track_id if not _challenge else "%s_%s" % [track.track_id, _mod]
 	_ghost_file = "user://ghost_%s.dat" % _record_key.replace("@", "_")
 	_load_ghost()
 	_update_sector_refs()
@@ -122,39 +132,74 @@ func _ready() -> void:
 	view.add_child(_rival)
 	_rival.setup(track, Color(1.0, 0.82, 0.29, 0.16))
 	_rival.hidden_by_user = not _ghost_on
-	_load_rival("yesterday")
+	_target = GhostCar3D.new()
+	view.add_child(_target)
+	_target.setup(track, Color(0.8, 0.5, 0.2, 0.16))
+	_target.hidden_by_user = not _ghost_on
+	if not _challenge:
+		_load_rival("record")
+		Progress.changed.connect(_refresh_target)
+	else:
+		_apply_modifier()
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
-	_records = Records.new(_record_key)
+	_records = Records.new(track.track_id, _challenge)
 	AudioManager.set_ambience(TrackLayouts.info(track.track_id).get("theme", "") == "sea")
 	race_hud.records = _records
 	race_hud.car = car
 	race_hud.track = track
 	race_hud.track_name = TrackLayouts.info(track.track_id)["name"]
+	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else ""
+	_refresh_target()
 	race_hud.track_length_m = track.get_length() * 0.1
 
 	_restart()
 
 
-## Stáhne soupeřova ducha ze serveru; bez internetu nebo bez záznamu zůstane jen vlastní duch.
+## Stáhne zlatého ducha rekordu z Hall of Fame; bez internetu nebo když rekord ducha nemá, zůstane jen vlastní duch.
 func _load_rival(kind: String) -> void:
 	RaceDb.fetch_ghost(track.track_id, kind, func(g: Dictionary) -> void:
 		if not is_inside_tree():
 			return
 		if g.is_empty():
-			if kind == "yesterday":
-				_load_rival("record")
 			return
 		_rival.set_frames(g["pos"], g["head"], g["prog"], g["stride"])
 		race_hud.rival_name = g["name"]
 		race_hud.rival_time = g["time"]
-		_rival.show_frame(maxi(_rec_pos.size() - 1, 0)))
+		_rival.show_frame(maxi(_rec_pos.size() - 1, 0))
+		_refresh_target())
+
+
+## Nastaví cíl další medaile: údaj v HUD a (pro bronz a stříbro) cílového ducha, tj. ducha rekordu
+## zpomaleného tak, aby dojel právě v čase medaile. Pro zlato stačí sám duch rekordu.
+func _refresh_target() -> void:
+	if _challenge or race_hud == null:
+		return
+	var nm := Progress.next_medal(track.track_id, _best_time)
+	race_hud.target_medal = nm
+	race_hud.target_time = Progress.medal_time(track.track_id, nm) if nm > 0 else 0.0
+	_target.visible = false
+	var rt := race_hud.rival_time
+	if nm in [1, 2] and rt > 0.0 and race_hud.target_time > rt and not _rival.pos.is_empty():
+		_target_k = race_hud.target_time / rt
+		_target.set_frames(_rival.pos, _rival.heading, _rival.progress, _rival.stride)
+		var c: Color = Progress.MEDAL_COLORS[nm]
+		_target.set_color(Color(c, 0.16))
+		_target.show_at(float(maxi(_rec_pos.size() - 1, 0)) / _target_k)
+	else:
+		_target.set_frames(PackedVector2Array(), PackedFloat32Array(), PackedFloat32Array())
+
+
+## Modifikátor denní výzvy, který se dá nastavit předem (ostatní se projeví za jízdy).
+func _apply_modifier() -> void:
+	car.vehicle3d.grip_scale = 0.75 if _mod == "slippery" else 1.0
 
 
 func _on_ghost_toggled(on: bool) -> void:
 	_ghost_on = on
 	_ghost.hidden_by_user = not on
 	_rival.hidden_by_user = not on
+	_target.hidden_by_user = not on
 	GameSettings.ghost_on = on
 	GameSettings.apply()
 
@@ -168,6 +213,7 @@ func _on_settings_changed() -> void:
 	_ghost_on = GameSettings.ghost_on
 	_ghost.hidden_by_user = not _ghost_on
 	_rival.hidden_by_user = not _ghost_on
+	_target.hidden_by_user = not _ghost_on
 	hud.set_ghost_state(_ghost_on)
 	_apply_quality()
 	_apply_comic_style()
@@ -303,6 +349,7 @@ func _record_frame() -> void:
 	_rec_prog.append(car.get_track_sample().progress)
 	_ghost.show_frame(_rec_pos.size() - 1)
 	_rival.show_frame(_rec_pos.size() - 1)
+	_target.show_at(float(_rec_pos.size() - 1) / _target_k)
 
 
 ## Cílová čára: čas se zastaví, a pokud je rekord tratě, uloží se jízda jako duch.
@@ -321,6 +368,11 @@ func _finish() -> void:
 	AudioManager.sfx("finish", 0.0 if new_record else -4.0)
 	AudioManager.sfx("cheer", -6.0 if new_record else -12.0)
 	race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
+	if _challenge:
+		race_hud.reward = Progress.award_challenge(_records.challenge_result)
+	else:
+		race_hud.reward = Progress.award_race(track.track_id, t, new_record)
+		_refresh_target()
 	race_hud.finish_time = t
 	race_hud.best_time = _best_time
 	race_hud.new_record = new_record
@@ -331,7 +383,7 @@ func _save_ghost() -> void:
 	var f := FileAccess.open(_ghost_file, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_var({"track": track.track_id, "time": _best_time, "pos": _ghost.pos,
+	f.store_var({"track": _record_key, "time": _best_time, "pos": _ghost.pos,
 		"head": _ghost.heading, "prog": _ghost.progress})
 
 
@@ -342,26 +394,29 @@ func _load_ghost() -> void:
 	if f == null:
 		return
 	var d: Variant = f.get_var()
-	if d is Dictionary and d.has("pos") and d.has("time") and d.get("track", "") == track.track_id:
+	if d is Dictionary and d.has("pos") and d.has("time") and d.get("track", "") == _record_key:
 		_best_time = d["time"]
 		_ghost.set_frames(d["pos"], d["head"], d["prog"])
 
 
 ## Boost šipky: dotek středem trati spustí nitro (přidává tah vpřed).
 func _update_boost(dt: float) -> void:
+	if _mod == "no_nitro":
+		_nitro_time = 0.0
+		return
 	var s := car.get_track_sample()
 	var total := track.get_length()
-	var on_asphalt := s.lateral_distance < track.half_width - track.curb_width
+	var on_asphalt := s.lateral_distance < track.half_width - track.curb_width + 10.0
 	if on_asphalt:
 		for o in track.boost_offsets:
 			var d := absf(fposmod(s.progress - o + total * 0.5, total) - total * 0.5)
-			if d < 100.0:
+			if d < SplineTrack.BOOST_HALF_PX + 15.0:  # celý pás + náběh podle délky auta
 				if _nitro_time < BOOST_TIME * 0.5:
 					AudioManager.sfx("boost", -4.0)
 				_nitro_time = BOOST_TIME
 	if _nitro_time > 0.0:
 		_nitro_time = maxf(_nitro_time - dt, 0.0)
-		car.boost_push(BOOST_ACCEL, dt)
+		car.boost_push(BOOST_ACCEL * (1.9 if _mod == "turbo" else 1.0), dt)
 
 
 func _restart() -> void:
@@ -385,6 +440,8 @@ func _restart() -> void:
 	_rec_prog = PackedFloat32Array()
 	_ghost.show_frame(0)  # duch čeká na startu (pokud existuje)
 	_rival.show_frame(0)
+	_target.show_at(0.0)
+	race_hud.reward = {}
 	race_hud.finished = false
 	race_hud.new_record = false
 	race_hud.last_rank = -1
@@ -414,7 +471,7 @@ func _debug_teleport() -> void:
 
 ## Odměna za čistý drift: delší smyk = delší mini-turbo na výjezdu ze zatáčky.
 func _on_drift_ended(duration: float) -> void:
-	if duration < DRIFT_BOOST_MIN or _finished or _countdown > 0.0:
+	if duration < DRIFT_BOOST_MIN or _finished or _countdown > 0.0 or _mod == "no_nitro":
 		return
 	if _nitro_time <= 0.0:
 		AudioManager.sfx("boost", -8.0, 1.25)
@@ -428,7 +485,18 @@ func _on_rumble(intensity: float) -> void:
 	camera.add_shake(0.08 * intensity)
 
 
+## Modifikátor „Čistá jízda“: každý náraz přidá k času sekundu (nejvýš jednou za 0,7 s).
+func _add_penalty(impact_speed: float) -> void:
+	var now := Time.get_ticks_msec()
+	if _mod != "clean" or _finished or _countdown > 0.0 or impact_speed < 120.0 or now - _last_pen_ms < 700:
+		return
+	_last_pen_ms = now
+	_elapsed += 1.0
+	race_hud.add_penalty(1.0)
+
+
 func _on_wall_hit(impact_speed: float) -> void:
+	_add_penalty(impact_speed)
 	Haptics.wall(impact_speed)
 	AudioManager.wall_hit(impact_speed)
 	camera.add_shake(clampf(impact_speed / 500.0, 0.2, 1.0))

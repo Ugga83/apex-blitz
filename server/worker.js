@@ -1,6 +1,14 @@
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
 const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run"]);
 const KEEP = 100;
+// Denní výzva: trať a modifikátor plynou z čísla dne (stejný vzorec má klient, viz Challenge v hře).
+const CH_TRACKS = ["canyon_run", "undersea_run", "neon_run"];
+const CH_MODS = ["turbo", "no_nitro", "slippery", "clean"];
+const dayNum = (day) => Math.floor(Date.parse(day + "T00:00:00Z") / 86400000);
+const challengeOf = (day) => {
+  const n = dayNum(day);
+  return { track: CH_TRACKS[n % CH_TRACKS.length], mod: CH_MODS[Math.floor(n / CH_TRACKS.length) % CH_MODS.length] };
+};
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -46,7 +54,7 @@ async function userFrom(req, env) {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("Authorization") || "");
   if (!m) return null;
   return await env.DB.prepare(
-    "SELECT u.id, u.email, u.name, u.profile FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"
+    "SELECT u.id, u.email, u.name, u.profile, u.xp FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"
   ).bind(m[1]).first();
 }
 
@@ -141,11 +149,19 @@ export default {
           try {
             const pr = JSON.parse(b.profile);
             if (["p", "s", "h"].every((k) => /^[0-9a-fA-F]{6}$/.test(pr[k]))) {
-              profile = JSON.stringify({ p: pr.p, s: pr.s, h: pr.h });
+              const idx = (v) => (Number.isInteger(v) && v >= 0 && v < 20 ? v : 0);
+              profile = JSON.stringify({ p: pr.p, s: pr.s, h: pr.h, f: idx(pr.f), n: idx(pr.n) });
               await env.DB.prepare("UPDATE users SET profile = ? WHERE id = ?").bind(profile, u.id).run();
             }
           } catch {}
         }
+        // XP jen roste (bere se vyšší z obou stran).
+        let xp = u.xp || 0;
+        if (Number.isInteger(b.xp) && b.xp > xp && b.xp < 10000000) {
+          xp = b.xp;
+          await env.DB.prepare("UPDATE users SET xp = ? WHERE id = ?").bind(xp, u.id).run();
+        }
+        u.xp = xp;
         // Obsazená přezdívka: profil se uložil, jméno zůstává původní a hra to hráči oznámí.
         if (taken) return json({ error: "name_taken", user: { ...u, profile } }, 409);
         return json({ user: { ...u, name: name || u.name, profile } });
@@ -156,6 +172,75 @@ export default {
       const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("Authorization") || "");
       if (m) await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(m[1]).run();
       return json({ ok: true });
+    }
+    if (url.pathname === "/api/challenge") {
+      if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+      const day = dayOf(Date.now());
+      const ch = challengeOf(day);
+      if (req.method === "GET") {
+        const { results } = await env.DB.prepare(
+          "SELECT name, time, color, '' AS date FROM challenge WHERE day = ? ORDER BY time ASC LIMIT 50"
+        ).bind(day).all();
+        const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM challenge WHERE day = ?").bind(day).first("n");
+        // Zbývající čas dne: půlnoc v Praze je buď 22:00 nebo 23:00 UTC předchozího dne.
+        const nextDay = shiftDay(day, 1);
+        const mid = [2, 1].map((h) => Date.parse(nextDay + "T00:00:00Z") - h * 3600000)
+          .find((t) => dayOf(t) === nextDay && dayOf(t - 1000) === day) || Date.parse(nextDay + "T00:00:00Z") - 3600000;
+        return json({ day, ...ch, rows: results, total, remaining: Math.max(Math.floor((mid - Date.now()) / 1000), 0) });
+      }
+      if (req.method === "POST") {
+        let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
+        const time = Number(b.time);
+        if (!Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
+        if (b.day !== day || b.track !== ch.track || b.mod !== ch.mod) return json({ error: "stale", day, ...ch }, 409);
+        const user = await userFrom(req, env);
+        const name = (user ? user.name : cleanName(b.name)) || "Pilot";
+        const color = /^[0-9a-fA-F]{6}$/.test(String(b.color || "")) ? String(b.color).toLowerCase() : "e10600";
+        if (!user && await nameTaken(env, name, "")) return json({ error: "name_taken" }, 409);
+        const pkey = user ? "u:" + user.id : "n:" + name.toLowerCase();
+        const ts = Math.floor(Date.now() / 1000);
+        await env.DB.prepare(
+          "INSERT INTO challenge (day, pkey, name, time, color, ts) VALUES (?,?,?,?,?,?) " +
+          "ON CONFLICT(day, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
+          "color = excluded.color, ts = excluded.ts WHERE excluded.time < challenge.time"
+        ).bind(day, pkey, name, time, color, ts).run();
+        await env.DB.prepare("DELETE FROM challenge WHERE day < ?").bind(shiftDay(day, -30)).run();
+        const rank = await env.DB.prepare("SELECT COUNT(*) AS n FROM challenge WHERE day = ? AND time < ?").bind(day, time).first("n");
+        return json({ rank });
+      }
+      return json({ error: "method" }, 405);
+    }
+    if (url.pathname === "/api/beaten" && req.method === "GET") {
+      // Kdo tě od `since` (unix s) předjel v sezónní tabulce: rychlejší čas zapsaný po tvém.
+      const u = await userFrom(req, env);
+      if (!u) return json({ error: "auth" }, 401);
+      const since = parseInt(url.searchParams.get("since") || "0", 10) || 0;
+      const pkey = "u:" + u.id;
+      const { results } = await env.DB.prepare(
+        "SELECT s.track AS track, s.name AS name, s.time AS time, s.ts AS ts, me.time AS my_time " +
+        "FROM season s JOIN season me ON me.season = s.season AND me.track = s.track AND me.pkey = ?1 " +
+        "WHERE s.season = ?2 AND s.pkey != ?1 AND s.time < me.time AND s.ts > me.ts AND s.ts > ?3 " +
+        "ORDER BY s.ts DESC LIMIT 30"
+      ).bind(pkey, dayOf(Date.now()).slice(0, 7), since).all();
+      const seen = new Set();
+      const rows = results.filter((r) => (seen.has(r.track) ? false : seen.add(r.track)));
+      return json({ rows });
+    }
+    if (url.pathname === "/api/badges" && req.method === "GET") {
+      // Sezónní odznaky za uplynulé měsíce: TOP 3 = zlato, TOP 10 = stříbro, TOP 25 (nebo 10 %) = bronz.
+      const u = await userFrom(req, env);
+      if (!u) return json({ error: "auth" }, 401);
+      const { results } = await env.DB.prepare(
+        "SELECT me.season AS season, me.track AS track, " +
+        "(SELECT COUNT(*) FROM season s WHERE s.season = me.season AND s.track = me.track AND s.time < me.time) + 1 AS rank, " +
+        "(SELECT COUNT(*) FROM season s WHERE s.season = me.season AND s.track = me.track) AS total " +
+        "FROM season me WHERE me.pkey = ? AND me.season < ? ORDER BY me.season DESC LIMIT 60"
+      ).bind("u:" + u.id, dayOf(Date.now()).slice(0, 7)).all();
+      const rows = results.map((r) => ({
+        ...r,
+        tier: r.rank <= 3 ? 1 : r.rank <= 10 ? 2 : r.rank <= Math.max(25, Math.ceil(r.total * 0.1)) ? 3 : 0,
+      })).filter((r) => r.tier > 0);
+      return json({ rows });
     }
     if (url.pathname === "/api/podium" && req.method === "GET") {
       // Tři nejlepší piloti předchozího závodního dne.
@@ -173,11 +258,16 @@ export default {
       const track = url.searchParams.get("track") || "";
       if (!TRACKS.has(track)) return json({ error: "track" }, 400);
       const kind = url.searchParams.get("kind") === "record" ? "record" : "yesterday";
-      const row = kind === "record"
+      let row = kind === "record"
         ? await env.DB.prepare("SELECT name, time, color, ghost FROM record_ghost WHERE track = ?").bind(track).first()
         : await env.DB.prepare(
             "SELECT name, time, color, ghost FROM daily WHERE day = ? AND track = ? AND ghost IS NOT NULL ORDER BY time ASC LIMIT 1"
           ).bind(shiftDay(dayOf(Date.now()), -1), track).first();
+      if (row && kind === "record") {
+        // Duch jen k nejlepšímu času z Hall of Fame; když rekord ducha nemá, nevracíme nic.
+        const best = await env.DB.prepare("SELECT MIN(time) AS t FROM times WHERE track = ?").bind(track).first("t");
+        if (best !== null && row.time > best + 0.0005) row = null;
+      }
       return json(row ? { kind, ...row } : { kind, ghost: null });
     }
     if (url.pathname !== "/api/times") return new Response("Apex Blitz API", { status: 404 });

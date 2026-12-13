@@ -307,3 +307,63 @@ static func make_seabed_texture() -> ImageTexture:
 			out.set_pixel(x, y, a.lerp(b, clampf(r * 0.7 + ripple * 0.3, 0.0, 1.0)))
 	out.generate_mipmaps()
 	return ImageTexture.create_from_image(out)
+
+
+## Textura zrychlovače (nitro pad): tmavý šestiúhelníkový rastr, tři zářící šipky ve směru jízdy
+## (nahoru v obrázku = vpřed) a rám s pruhy po stranách. Barvy dává styl trati (`WorldView3D.THEMES[..]["boost"]`):
+## base, grid, chev (3 barvy šipek odzadu dopředu), frame, hazard (pruhy; null = plný rám).
+static func make_boost_texture(p: Dictionary) -> ImageTexture:
+	const W := 256
+	const H := 176
+	var img := Image.create(W, H, false, Image.FORMAT_RGB8)
+	var base: Color = p["base"]
+	var grid: Color = p["grid"]
+	var chev: Array = p["chev"]
+	var frame: Color = p["frame"]
+	var hazard: Variant = p.get("hazard", null)
+	var cx := W * 0.5
+	var slope := 0.62
+	var cosa := 1.0 / sqrt(1.0 + slope * slope)
+	var apex_y := [22.0, 64.0, 106.0]  # špičky šipek: přední nahoře
+	var cell := 15.0  # poloměr šestiúhelníku (px)
+	var apo := cell * 0.866
+	for y in H:
+		for x in W:
+			var col := base
+			# Šestiúhelníkový rastr: nejbližší střed buňky a vzdálenost k hraně.
+			var qx := x / (cell * 1.5)
+			var row_off := 0.0
+			var col_i := roundi(qx)
+			if col_i % 2 != 0:
+				row_off = apo
+			var cy := roundf((y - row_off) / (apo * 2.0)) * apo * 2.0 + row_off
+			var dx := x - col_i * cell * 1.5
+			var dy := y - cy
+			var d := maxf(absf(dy), maxf(absf(dx * 0.866 + dy * 0.5), absf(dx * 0.866 - dy * 0.5)))
+			var edge := clampf((d - (apo - 1.6)) / 1.6, 0.0, 1.0)
+			col = col.lerp(grid * 0.75, edge * 0.8)
+			# Šipky.
+			var adx := absf(x - cx)
+			if adx < 86.0:
+				for k in 3:
+					var dist: float = absf(y - (apex_y[k] + adx * slope)) * cosa
+					var cc: Color = chev[k]
+					var core := clampf(1.0 - (dist - 7.0) / 2.0, 0.0, 1.0)
+					var glow := exp(-dist / 9.0) * 0.55
+					col = col.lerp(cc * 0.3, clampf(glow, 0.0, 1.0))
+					col = col.lerp(cc, core)
+			# Rám a boční pruhy.
+			var bx := minf(x, W - 1 - x)
+			var by := minf(y, H - 1 - y)
+			if bx < 14.0:
+				if hazard != null:
+					col = (hazard as Color) if (int((y + x) / 11.0) % 2 == 0) else Color(0.08, 0.08, 0.08)
+				else:
+					col = frame.darkened(0.5)
+				if bx > 11.0:
+					col = frame
+			elif by < 4.0 or bx < 17.0:
+				col = frame
+			img.set_pixel(x, y, col)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)

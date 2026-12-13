@@ -12,6 +12,31 @@ var _current := "main"
 var _t := 0.0
 var _track_label: Label
 var _track_desc: Label
+var _challenge_btn: Button
+var _beaten_btn: Button
+var _level_bar: LevelBar
+var _ver_label: Label
+
+
+## Pruh úrovně hráče (XP) v dolní části hlavního panelu.
+class LevelBar extends Control:
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 30)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		Progress.changed.connect(queue_redraw)
+
+	func _draw() -> void:
+		var f := UiKit.number_font()
+		var lw := 112.0
+		draw_string(f, Vector2(0, 22), "ÚROVEŇ %d" % Progress.level(), HORIZONTAL_ALIGNMENT_LEFT, lw, 22, UiKit.NEON_CYAN)
+		var xt := Progress.level_text()
+		var rw := 150.0
+		var bx := lw + 6.0
+		var bw := maxf(size.x - bx - rw - 6.0, 40.0)
+		draw_rect(Rect2(bx, 8, bw, 12), Color(0.02, 0.03, 0.07, 0.9))
+		draw_rect(Rect2(bx, 8, bw * Progress.level_fraction(), 12), UiKit.NEON_CYAN)
+		draw_rect(Rect2(bx, 8, bw, 12), Color(UiKit.NEON_MAGENTA, 0.8), false, 1.5)
+		draw_string(f, Vector2(bx + bw + 8.0, 22), xt, HORIZONTAL_ALIGNMENT_LEFT, rw, 18, UiKit.DIM)
 
 
 func _ready() -> void:
@@ -34,6 +59,20 @@ func _ready() -> void:
 	_podium.offset_bottom = 274
 	add_child(_podium)
 
+	_beaten_btn = Button.new()
+	UiKit.hud_button(_beaten_btn, 16)
+	_beaten_btn.add_theme_color_override("font_color", UiKit.ORANGE)
+	_beaten_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_beaten_btn.offset_left = -404
+	_beaten_btn.offset_right = -24
+	_beaten_btn.offset_top = 284
+	_beaten_btn.offset_bottom = 364
+	_beaten_btn.pressed.connect(_on_beaten_pressed)
+	_beaten_btn.visible = false
+	add_child(_beaten_btn)
+	Progress.beaten_updated.connect(_update_beaten)
+	Progress.changed.connect(_update_track_label)
+	Challenge.updated.connect(_update_challenge)
 	_pages["main"] = _build_main()
 	var settings := SettingsPanel.new()
 	settings.back_pressed.connect(_show.bind("main"))
@@ -49,6 +88,8 @@ func _ready() -> void:
 		var p: Control = _pages[k]
 		p.position = Vector2(48, 0)
 		add_child(p)
+	_update_beaten()
+	Progress.check_beaten()
 	_show("main")
 
 
@@ -81,32 +122,94 @@ func _build_main() -> Control:
 	var play := UiKit.menu_button("▶   HRÁT", 34, Vector2(0, 72), true)
 	play.pressed.connect(_play)
 	box.add_child(play)
-	var garage := UiKit.menu_button("Garáž", 26, Vector2(0, 56))
+	_challenge_btn = UiKit.menu_button("", 20, Vector2(0, 66))
+	_challenge_btn.add_theme_color_override("font_color", UiKit.ORANGE)
+	_challenge_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.8, 0.5))
+	_challenge_btn.pressed.connect(func() -> void: Challenge.start(get_tree()))
+	box.add_child(_challenge_btn)
+	_update_challenge()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var garage := UiKit.menu_button("Garáž", 20, Vector2(0, 54))
+	garage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	garage.pressed.connect(_show.bind("garage"))
-	box.add_child(garage)
-	var hof := UiKit.menu_button("Hall of Fame", 26, Vector2(0, 56))
+	row.add_child(garage)
+	var hof := UiKit.menu_button("Hall of Fame", 20, Vector2(0, 54))
+	hof.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hof.pressed.connect(func() -> void:
 		(_pages["hof"] as HallOfFamePanel).select_current()
 		(_pages["hof"] as HallOfFamePanel).refresh()
 		_show("hof"))
-	box.add_child(hof)
-	var settings := UiKit.menu_button("Nastavení", 26, Vector2(0, 56))
+	row.add_child(hof)
+	var settings := UiKit.menu_button("Nastavení", 20, Vector2(0, 54))
+	settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings.pressed.connect(_show.bind("settings"))
-	box.add_child(settings)
+	row.add_child(settings)
+	box.add_child(row)
 	if not OS.has_feature("web") and not OS.has_feature("mobile"):
 		var quit := UiKit.menu_button("Konec", 22, Vector2(0, 48))
 		quit.pressed.connect(func() -> void: get_tree().quit())
 		box.add_child(quit)
-	var ver := UiKit.label("v%s  ·  pilot: %s" % [ProjectSettings.get_setting("application/config/version", ""),
-		GameSettings.pilot_name], 18, UiKit.DIM)
-	box.add_child(ver)
+	_level_bar = LevelBar.new()
+	box.add_child(_level_bar)
+	_ver_label = UiKit.label("", 18, UiKit.DIM)
+	box.add_child(_ver_label)
+	Progress.changed.connect(_update_version)
+	_update_version()
 	return box
+
+
+func _update_version() -> void:
+	var s := "v%s  ·  pilot: %s" % [ProjectSettings.get_setting("application/config/version", ""), GameSettings.pilot_name]
+	var bt := Progress.badge_tier()
+	if bt > 0:
+		s += "  ·  sezóna: %s" % Progress.TIER_NAMES[bt]
+	_ver_label.text = s
+
+
+## Karta denní výzvy: trať dne, modifikátor, splněno / zbývající čas.
+func _update_challenge() -> void:
+	if _challenge_btn == null:
+		return
+	var mi := Challenge.mod_info(Challenge.mod)
+	var tn := String(TrackLayouts.info(Challenge.track)["name"])
+	var line2 := "%s  ·  zbývá %s" % [tn, Challenge.left_text()]
+	if Challenge.done_today():
+		line2 = "%s  ·  tvůj čas %s" % [tn, "%d:%05.2f" % [int(Challenge.best_today / 60.0), fmod(Challenge.best_today, 60.0)]]
+	_challenge_btn.text = "DENNÍ VÝZVA  ·  %s\n%s" % [String(mi["name"]).to_upper(), line2]
+	_challenge_btn.tooltip_text = String(mi["desc"])
+
+
+## Upozornění „někdo tě předjel“ (jen na hlavní straně).
+func _update_beaten() -> void:
+	if Progress.beaten.is_empty():
+		_beaten_btn.visible = false
+		return
+	var b: Dictionary = Progress.beaten[0]
+	var tn := String(TrackLayouts.info(str(b.get("track", "")))["name"])
+	var t := float(b.get("time", 0.0))
+	var gap := float(b.get("my_time", 0.0)) - t
+	_beaten_btn.text = "%s tě předjel!\n%s  %d:%05.2f  (o %.2f s)" % [str(b.get("name", "Pilot")), tn,
+		int(t / 60.0), fmod(t, 60.0), gap]
+	_beaten_btn.visible = _current == "main"
+
+
+func _on_beaten_pressed() -> void:
+	var b: Dictionary = Progress.beaten[0] if not Progress.beaten.is_empty() else {}
+	if b.has("track") and TrackLayouts.has_layout(str(b["track"])):
+		GameSettings.selected_track = str(b["track"])
+		GameSettings.save()
+		_update_track_label()
+		_podium.refresh()
+	Progress.dismiss_beaten()
 
 
 func _show(page: String) -> void:
 	_current = page
 	queue_redraw()
 	_podium.visible = page == "main"
+	if _beaten_btn != null:
+		_beaten_btn.visible = page == "main" and not Progress.beaten.is_empty()
 	if page == "main":
 		_podium.refresh()
 	for k: String in _pages:
@@ -191,9 +294,13 @@ func _update_track_label() -> void:
 	var info := TrackLayouts.info(GameSettings.selected_track)
 	_track_label.text = str(info["name"])
 	_track_desc.text = "%s  ·  %.1f km" % [info["desc"], float(info["length"]) / 10000.0]
+	var m := Progress.best_medal(str(info["id"]))
+	if m > 0:
+		_track_desc.text += "  ·  %s" % Progress.MEDAL_NAMES[m]
 
 
 func _play() -> void:
+	GameSettings.challenge_mod = ""
 	get_tree().change_scene_to_file(RACE_SCENE)
 
 

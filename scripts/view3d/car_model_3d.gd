@@ -106,18 +106,19 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 
 	var body_mat := StandardMaterial3D.new()
 	body_mat.vertex_color_use_as_albedo = true
-	body_mat.metallic = 0.35
+	var fin: Dictionary = Progress.FINISHES[clampi(GameSettings.finish, 0, Progress.FINISHES.size() - 1)]
+	body_mat.metallic = float(fin["metal"])
 	body_mat.metallic_specular = 0.8
-	body_mat.roughness = 0.3
-	body_mat.clearcoat_enabled = true
-	body_mat.clearcoat = 1.0
+	body_mat.roughness = float(fin["rough"])
+	body_mat.clearcoat_enabled = float(fin["coat"]) > 0.0
+	body_mat.clearcoat = float(fin["coat"])
 	body_mat.clearcoat_roughness = 0.08
 	Comic3D.toon(body_mat)
 	body_mat.rim_enabled = true
 	body_mat.rim = 0.5
 	# Vlastní jas: formule je čitelná i v protisvětle (stín toonu ji jinak zčerná).
 	body_mat.emission_enabled = true
-	body_mat.emission = Color(0.15, 0.15, 0.17)
+	body_mat.emission = fin.get("glow", Color(0.15, 0.15, 0.17))
 	body_mat.rim_tint = 0.6
 	var mi := MeshInstance3D.new()
 	mi.mesh = body.commit()
@@ -320,8 +321,8 @@ func _build_effects() -> void:
 		q.material = flame_mat
 		f.mesh = q
 		var g := Gradient.new()
-		g.colors = PackedColorArray([Color(1.0, 0.85, 0.5, 0.9), Color(1.0, 0.4, 0.06, 0.7),
-			Color(0.5, 0.1, 0.05, 0.0)])
+		var fl: Dictionary = Progress.FLAMES[clampi(GameSettings.flame, 0, Progress.FLAMES.size() - 1)]
+		g.colors = PackedColorArray([fl["a"], fl["b"], fl["c"]])
 		g.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
 		f.color_ramp = g
 		f.scale_amount_curve = _shrink_curve()

@@ -19,6 +19,8 @@ signal online_updated(track_id: String)
 signal podium_updated(track_id: String)
 ## Vyvolá se po načtení sezónní tabulky tratě (aktuální týden).
 signal season_updated(track_id: String)
+## Server poslal stav hráče na týdenní trati (pořadí, hranice medailí) – viz `rank_info`.
+signal rank_updated(track_id: String)
 ## Vyvolá se po načtení průběžného pořadí sezóny (průměr bodů ze všech tratí).
 signal board_updated
 
@@ -112,6 +114,30 @@ func log_play(track_id: String) -> void:
 		http.queue_free())
 	var headers := PackedStringArray(["Content-Type: application/json"])
 	if http.request(API_BASE + "/play", headers, HTTPClient.METHOD_POST, JSON.stringify({"track": track_id})) != OK:
+		http.queue_free()
+
+
+## Stav hráče na týdenní trati: track_id -> {total, rank, time, cut [bronz, stříbro, zlato], medal}.
+var rank_info: Dictionary = {}
+
+
+## Stáhne pořadí hráče na týdenní trati a hranice průběžných medailí (zlato 10 %, stříbro 25 %, bronz 50 % hráčů).
+func fetch_rank(track_id: String) -> void:
+	if not TrackLayouts.is_weekly(track_id):
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("cut") is Array and (data["cut"] as Array).size() == 3:
+			rank_info[track_id] = data
+			rank_updated.emit(track_id))
+	if http.request("%s/season/track?track=%s&name=%s" % [API_BASE, track_id, GameSettings.pilot_name.uri_encode()],
+			Account.auth_headers()) != OK:
 		http.queue_free()
 
 
@@ -216,6 +242,7 @@ func _push_online(row: Dictionary, ghost := "") -> void:
 			_save()
 		fetch_online(row["track"])
 		fetch_season(row["track"])
+		fetch_rank(row["track"])
 		fetch_board())
 	var payload := {"track": row["track"], "name": row["name"], "time": row["time"],
 		"color": row["color"], "date": row["date"]}

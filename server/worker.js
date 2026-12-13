@@ -1,5 +1,5 @@
 import { handleTournament } from "./tournament.js";
-import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, WEEKLY_MIN_LEN } from "./season.js";
+import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, medalCuts, liveMedal, computeTrackMedals, WEEKLY_MIN_LEN } from "./season.js";
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
 const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run", "frost_run", "skybridge_run", "jungle_run", "orbital_run", "grid_run"]);
 const KEEP = 100;
@@ -61,6 +61,11 @@ async function finalizeSeasons(env, cur) {
       "INSERT OR IGNORE INTO season_results (season, pkey, name, score, place, total, tracks) VALUES (?,?,?,?,?,?,?)"
     ).bind(t.season, r.pkey, r.name, r.score, r.place, board.length, r.tracks));
     for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+    // Konečné medaile TOP 3 na každé trati.
+    const medals = computeTrackMedals(results).map((m) => env.DB.prepare(
+      "INSERT OR IGNORE INTO track_medals (season, track, pkey, name, place, total, time) VALUES (?,?,?,?,?,?,?)"
+    ).bind(t.season, weeklyOf(m.track) ? weeklyOf(m.track).index : 0, m.pkey, m.name, m.place, m.total, m.time));
+    for (let i = 0; i < medals.length; i += 50) await env.DB.batch(medals.slice(i, i + 50));
   }
 }
 const CORS = {
@@ -295,7 +300,27 @@ export default {
         season: seasonNumOfKey(r.season), rank: r.place, total: r.total, score: Math.round(r.score * 10) / 10, tracks: r.tracks,
         tier: tierOf(r.place, r.total, r.tracks),
       }));
-      return json({ rows });
+      const { results: ms } = await env.DB.prepare(
+        "SELECT season, track, place, total, time FROM track_medals WHERE pkey = ? ORDER BY season DESC, track ASC LIMIT 400"
+      ).bind("u:" + u.id).all();
+      const medals = ms.map((m) => ({ season: seasonNumOfKey(m.season), track: m.track, place: m.place, total: m.total, time: m.time }));
+      return json({ rows, medals });
+    }
+    if (url.pathname === "/api/season/track" && req.method === "GET") {
+      // Stav hráče na týdenní trati: počet hráčů, jeho pořadí, hranice průběžných medailí [bronz, stříbro, zlato] a jeho medaile.
+      const track = String(url.searchParams.get("track") || "");
+      const wk = weeklyOf(track);
+      if (!wk || wk.season !== currentSeason()) return json({ error: "track" }, 400);
+      const { results } = await env.DB.prepare(
+        "SELECT pkey, time FROM season WHERE season = ? AND track = ? ORDER BY time ASC LIMIT 20000"
+      ).bind(seasonKey(wk.season), track).all();
+      const times = results.map((r) => r.time);
+      const cuts = medalCuts(times);
+      const u = await userFrom(req, env);
+      const myKey = u ? "u:" + u.id : "n:" + cleanName(url.searchParams.get("name")).toLowerCase();
+      const mine = results.find((r) => r.pkey === myKey);
+      const rank = mine ? 1 + times.filter((x) => x < mine.time).length : 0;
+      return json({ track, total: times.length, rank, time: mine ? mine.time : 0, cut: cuts.cut, medal: mine ? liveMedal(mine.time, cuts) : 0 });
     }
     if (url.pathname === "/api/season/board" && req.method === "GET") {
       // Průběžné pořadí aktuální sezóny: průměr bodů ze všech 7 tratí; `me` = řádek tazatele (token, nebo ?name=).

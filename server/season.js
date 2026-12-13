@@ -48,3 +48,44 @@ export function computeBoard(rows) {
 // Odznak za umístění v sezóně: TOP 3 zlato, TOP 10 stříbro, TOP 25 (nebo 10 %) bronz; chce aspoň MIN_TRACKS_FOR_TIER tratí.
 export const tierOf = (place, total, tracks) =>
   tracks < MIN_TRACKS_FOR_TIER ? 0 : place <= 3 ? 1 : place <= 10 ? 2 : place <= Math.max(25, Math.ceil(total * 0.1)) ? 3 : 0;
+
+// ---- Medaile za týdenní trať ----
+// Průběžné medaile (během týdne): zlato = nejlepších 10 % hráčů na trati, stříbro 25 %, bronz 50 %; chce aspoň MIN_PLAYERS_FOR_MEDAL hráčů.
+// Konečné medaile po skončení týdne: TOP 3 na trati (zlato, stříbro, bronz), také jen při aspoň MIN_PLAYERS_FOR_MEDAL hráčích.
+export const MIN_PLAYERS_FOR_MEDAL = 4;
+
+// Hranice průběžných medailí z vzestupně seřazených časů trati: [bronz, stříbro, zlato] (čas hráče na hraničním místě), jinak nuly.
+export function medalCuts(times) {
+  const n = times.length;
+  if (n < MIN_PLAYERS_FOR_MEDAL) return { cut: [0, 0, 0], ranks: [0, 0, 0] };
+  const g = Math.max(1, Math.ceil(n * 0.1));
+  const s = Math.max(g + 1, Math.ceil(n * 0.25));
+  const b = Math.min(n, Math.max(s + 1, Math.ceil(n * 0.5)));
+  return { cut: [times[b - 1], times[s - 1], times[g - 1]], ranks: [b, s, g] };
+}
+
+// Průběžná medaile hráče s časem `time` (0 = žádná, 1 bronz … 3 zlato).
+export function liveMedal(time, cuts) {
+  for (let m = 3; m >= 1; m--) if (cuts.cut[m - 1] > 0 && time <= cuts.cut[m - 1]) return m;
+  return 0;
+}
+
+// Konečné medaile TOP 3 na každé trati sezóny. Vstup: řádky {track, pkey, name, time}; výstup: [{track, pkey, name, place, total, time}].
+export function computeTrackMedals(rows) {
+  const byTrack = new Map();
+  for (const r of rows) {
+    if (!byTrack.has(r.track)) byTrack.set(r.track, []);
+    byTrack.get(r.track).push(r);
+  }
+  const out = [];
+  for (const [track, list] of byTrack) {
+    if (list.length < MIN_PLAYERS_FOR_MEDAL) continue;
+    list.sort((a, b) => a.time - b.time);
+    list.forEach((r, i) => {
+      const place = i > 0 && list[i - 1].time === r.time ? list[i - 1]._place : i + 1;
+      r._place = place;
+      if (place <= 3) out.push({ track, pkey: r.pkey, name: r.name, place, total: list.length, time: r.time });
+    });
+  }
+  return out;
+}

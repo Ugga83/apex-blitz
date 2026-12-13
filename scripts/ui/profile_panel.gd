@@ -48,10 +48,17 @@ func _rebuild() -> void:
 	else:
 		_box.add_child(UiKit.label("Zatím jsi v pořadí nejel – dojeď aspoň jednu trať.", 18, UiKit.DIM))
 
+	# Konečné medaile TOP 3 na tratích (po skončení týdne) a odznaky stylu.
+	var pc := Progress.podium_counts()
+	_box.add_child(UiKit.label("MEDAILE ZA UMÍSTĚNÍ  ·  zlato %d  ·  stříbro %d  ·  bronz %d" % [pc[0], pc[1], pc[2]], 18,
+		UiKit.TEXT if pc[0] + pc[1] + pc[2] > 0 else UiKit.DIM))
+	for b: Dictionary in Progress.STYLE_BADGES:
+		_box.add_child(_style_row(b))
+
 	# Výsledky uplynulých sezón.
 	_box.add_child(UiKit.label("VÝSLEDKY SEZÓN", 22, UiKit.ACCENT))
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(0, 230)
+	scroll.custom_minimum_size = Vector2(0, 150)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_box.add_child(scroll)
 	_list = VBoxContainer.new()
@@ -87,4 +94,23 @@ func _season_row(b: Dictionary) -> Control:
 	var t := UiKit.label(String(Progress.TIER_NAMES[tier]).to_upper() if tier > 0 else "", 20, col, HORIZONTAL_ALIGNMENT_RIGHT)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(t)
+	return row
+
+
+## Odznak stylu: název, stav počítadla (a práh další úrovně) a získaná úroveň.
+func _style_row(b: Dictionary) -> Control:
+	var id := str(b["id"])
+	var tier := Progress.style_tier(id)
+	var v := Progress.style_value(id)
+	var steps: Array = b["steps"]
+	var nxt := ""
+	if tier < 3:
+		nxt = "  /  %d" % int(steps[tier])
+	var col: Color = Progress.MEDAL_COLORS[tier] if tier > 0 else UiKit.DIM
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var n := UiKit.label(str(b["name"]), 19, col)
+	n.custom_minimum_size = Vector2(130, 0)
+	row.add_child(n)
+	row.add_child(UiKit.label("%d%s  ·  %s" % [v, nxt, str(b["desc"])], 16, UiKit.DIM))
 	return row

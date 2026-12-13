@@ -29,6 +29,8 @@ const SECTORS := 3  # počet sektorů trati (mezičasy po 1/3 délky)
 var _restart_pending := false
 var _elapsed := 0.0
 var _finished := false
+## Jízda zatím bez nárazu do zdi nebo sloupu (odznak Čistá jízda).
+var _clean := true
 var _nitro_time := 0.0
 var _countdown := 0.0
 var _ghost_on := true
@@ -113,6 +115,7 @@ func _ready() -> void:
 	car.rumble.connect(_on_rumble)
 	car.wall_hit.connect(_on_wall_hit)
 	car.obstacle_hit.connect(func(v: float) -> void:
+		_clean = false
 		_add_penalty(v)
 		Haptics.wall(v)
 		AudioManager.metal_hit(v)
@@ -148,7 +151,9 @@ func _ready() -> void:
 	_target.hidden_by_user = not _ghost_on
 	if not _challenge and not _tournament:
 		_load_rival("record")
+		RaceDb.fetch_rank(track.track_id)
 		Progress.changed.connect(_refresh_target)
+		Progress.rank_changed.connect(func(_id: String) -> void: _refresh_target())
 	elif _challenge:
 		_apply_modifier()
 	hud.set_ghost_state(_ghost_on)
@@ -397,7 +402,7 @@ func _finish() -> void:
 	elif _tournament:
 		race_hud.reward = Progress.award_tournament(12 if _duel else 30)
 	else:
-		race_hud.reward = Progress.award_race(track.track_id, t, new_record)
+		race_hud.reward = Progress.award_race(track.track_id, t, new_record, _clean and not _tournament)
 		_refresh_target()
 	race_hud.finish_time = t
 	race_hud.best_time = _best_time
@@ -479,6 +484,7 @@ func _restart() -> void:
 	car.reset_to(track.get_start_transform())
 	_elapsed = 0.0
 	_finished = false
+	_clean = true
 	_sector_next = 1
 	view.clear_tube_damage()
 	race_hud.sector_t = 0.0
@@ -544,6 +550,8 @@ func _add_penalty(impact_speed: float) -> void:
 
 
 func _on_wall_hit(impact_speed: float) -> void:
+	if impact_speed >= 80.0:
+		_clean = false
 	_add_penalty(impact_speed)
 	Haptics.wall(impact_speed)
 	AudioManager.wall_hit(impact_speed)

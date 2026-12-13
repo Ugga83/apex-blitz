@@ -556,6 +556,10 @@ func _draw_reward(c: Vector2) -> void:
 		if not un.is_empty():
 			s += "  Odemčeno: " + ", ".join(PackedStringArray(un))
 		_text(Vector2(left, c.y - 112.0), s, 16, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 380.0)
+	var nb: Array = reward.get("badges", [])
+	if not nb.is_empty():
+		_text(Vector2(left, c.y - 96.0), "ODZNAK: " + ", ".join(PackedStringArray(nb)), 15, Progress.MEDAL_COLORS[3],
+			HORIZONTAL_ALIGNMENT_CENTER, 380.0)
 
 
 ## Pořadí vlastní jízdy v zobrazené (online i lokální) tabulce; -1 = mimo TOP 10.

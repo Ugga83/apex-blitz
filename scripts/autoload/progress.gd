@@ -6,6 +6,8 @@ extends Node
 signal changed
 ## Server vrátil nová upozornění na předjetí (viz `beaten`).
 signal beaten_updated
+## Server poslal pořadí a hranice medailí tratě (viz RaceDb.rank_info).
+signal rank_changed(track_id: String)
 
 const FILE := "user://progress.cfg"
 const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api"
@@ -13,14 +15,8 @@ const MAX_LEVEL := 30
 
 const MEDAL_NAMES := ["", "Bronz", "Stříbro", "Zlato"]
 const MEDAL_COLORS := [Color(1, 1, 1), Color("cd7f32"), Color("c9d2dc"), Color("ffd24a")]
-## Medaile se počítá z pevného referenčního času tratě: čas ≤ referenční čas × tento násobek (index = medaile).
-## Referenční čas = průjezd autopilota po středové čáře (tools/descent_test.tscn, TRACK=<id>) včetně nitra, bez
-## driftování; lidé jezdí o pár sekund rychleji. Zlato = čas autopilota, stříbro +8 %, bronz +20 %.
-const MEDAL_RATIO := [0.0, 1.2, 1.08, 1.0]
-const MEDAL_BASE := {
-	"canyon_run": 27.3, "undersea_run": 30.9, "neon_run": 29.0, "frost_run": 30.8,
-	"skybridge_run": 35.7, "jungle_run": 35.1, "orbital_run": 32.2, "grid_run": 35.9,
-}
+## Průběžné medaile týdenní tratě dává server podle pořadí (RaceDb.rank_info): zlato nejlepších 10 % hráčů na trati,
+## stříbro 25 %, bronz 50 %, jen při aspoň 4 hráčích. Po skončení týdne k nim přibydou konečné medaile TOP 3 (`podium`).
 ## Kolik XP stojí medaile (kumulativně: zlato dá celých 140, i když bronz byl dřív).
 const MEDAL_XP := [0, 20, 60, 140]
 
@@ -64,11 +60,16 @@ var beaten: Array = []
 var badges: Array = []
 ## Kolikrát se která trať rozjela (lokální počítadlo; stejné počty drží server, tabulka track_plays).
 var plays: Dictionary = {}
+## Konečné medaile TOP 3 za uzavřené týdny: [{season, track, place, total, time}] (ze serveru, `GET /api/badges`).
+var podium: Array = []
+## Počítadla odznaků stylu: {"clean": počet čistých jízd, "weeks": {sezóna: maska odjetých tratí}}.
+var style: Dictionary = {}
 
 
 func _ready() -> void:
 	_load()
 	RaceDb.online_updated.connect(_on_online)
+	RaceDb.rank_updated.connect(_on_rank)
 	Account.changed.connect(_on_account)
 	_clamp_cosmetics()
 	# Rekordy tratí (pro medaile) a upozornění si hra stáhne krátce po startu.
@@ -113,13 +114,8 @@ func level_text() -> String:
 
 ## Čas potřebný pro medaili (0 = trať neznáme).
 func medal_time(track_id: String, medal: int) -> float:
-	# Týdenní trať: odhad autopilota z délky (autopilot jede ~78–85 m/s); jiná neznámá: z rekordu tratě.
-	var r: float
-	if TrackLayouts.is_weekly(track_id):
-		r = TrackLayouts.length_of(track_id) / 820.0
-	else:
-		r = float(MEDAL_BASE.get(track_id, float(ref_time.get(track_id, 0.0)) * 1.1))
-	return r * MEDAL_RATIO[medal] if r > 0.0 and medal >= 1 and medal <= 3 else 0.0
+	var cut: Array = RaceDb.rank_info.get(track_id, {}).get("cut", [])
+	return float(cut[medal - 1]) if cut.size() == 3 and medal >= 1 and medal <= 3 else 0.0
 
 
 func medal_for(track_id: String, t: float) -> int:
@@ -143,6 +139,101 @@ func best_medal(track_id: String) -> int:
 	return int(medals.get(track_id, 0))
 
 
+## Server poslal pořadí na týdenní trati: vyšší průběžná medaile se zapíše (a dostane XP rozdíl).
+func _on_rank(track_id: String) -> void:
+	var m := int(RaceDb.rank_info.get(track_id, {}).get("medal", 0))
+	var old := best_medal(track_id)
+	if m > old:
+		medals[track_id] = m
+		_grant([[String(MEDAL_NAMES[m]).to_lower(), MEDAL_XP[m] - MEDAL_XP[old]]])
+	rank_changed.emit(track_id)
+
+
+## Konečné medaile TOP 3 [zlato, stříbro, bronz] za všechny uzavřené týdny.
+func podium_counts() -> Array:
+	var c := [0, 0, 0]
+	for m: Dictionary in podium:
+		var p := int(m.get("place", 0))
+		if p >= 1 and p <= 3:
+			c[p - 1] += 1
+	return c
+
+
+# ---------------------------------------------------------------- odznaky stylu (lokální)
+
+## Odznaky za styl jízdy: id, název, popis, prahy [bronz, stříbro, zlato].
+const STYLE_BADGES := [
+	{"id": "clean", "name": "Čistá jízda", "desc": "dojeď bez nárazu", "steps": [1, 10, 50]},
+	{"id": "full", "name": "Plná sezóna", "desc": "odjeď všech 7 tratí v jednom týdnu", "steps": [1, 3, 8]},
+	{"id": "streak", "name": "Stálice", "desc": "týdnů v řadě s odjetou jízdou", "steps": [2, 4, 8]},
+]
+
+
+## Hodnota počítadla odznaku (čisté jízdy / plné týdny / nejdelší série týdnů).
+func style_value(id: String) -> int:
+	match id:
+		"clean":
+			return int(style.get("clean", 0))
+		"full":
+			var n := 0
+			for k: Variant in style.get("weeks", {}):
+				if int(style["weeks"][k]) == 127:
+					n += 1
+			return n
+		"streak":
+			return _longest_streak()
+	return 0
+
+
+## 0 = žádný, 1 bronz, 2 stříbro, 3 zlato.
+func style_tier(id: String) -> int:
+	var v := style_value(id)
+	var tier := 0
+	for b: Dictionary in STYLE_BADGES:
+		if b["id"] == id:
+			for i in 3:
+				if v >= int(b["steps"][i]):
+					tier = i + 1
+	return tier
+
+
+func _longest_streak() -> int:
+	var seasons: Array = []
+	for k: Variant in style.get("weeks", {}):
+		seasons.append(int(k))
+	seasons.sort()
+	var best := 0
+	var run := 0
+	var prev := -10
+	for sn: int in seasons:
+		run = run + 1 if sn == prev + 1 else 1
+		best = maxi(best, run)
+		prev = sn
+	return best
+
+
+## Po dojetí jízdy zapíše styl a vrátí texty nově získaných odznaků.
+func _note_finish(track_id: String, clean: bool) -> Array:
+	var before := {}
+	for b: Dictionary in STYLE_BADGES:
+		before[b["id"]] = style_tier(b["id"])
+	if clean:
+		style["clean"] = int(style.get("clean", 0)) + 1
+	var w := Season.parse(track_id)
+	if not w.is_empty():
+		var weeks: Dictionary = style.get("weeks", {})
+		var sn := int(w["season"])
+		weeks[sn] = int(weeks.get(sn, 0)) | (1 << int(w["index"]))
+		style["weeks"] = weeks
+	var out: Array = []
+	for b: Dictionary in STYLE_BADGES:
+		var t := style_tier(b["id"])
+		if t > int(before[b["id"]]):
+			out.append("%s (%s)" % [b["name"], String(MEDAL_NAMES[t]).to_lower()])
+	_save()
+	return out
+
+
 func _on_online(track_id: String) -> void:
 	var rows: Array = RaceDb.online.get(track_id, {}).get("rows", [])
 	if rows.is_empty():
@@ -158,16 +249,17 @@ func _on_online(track_id: String) -> void:
 
 ## Odměna za dojetou jízdu na běžné trati. `new_pb` = osobní rekord tratě.
 ## Vrací slovník pro výsledkovou obrazovku (viz `_finish_reward`).
-func award_race(track_id: String, t: float, new_pb: bool) -> Dictionary:
+func award_race(track_id: String, t: float, new_pb: bool, clean := false) -> Dictionary:
 	var parts: Array = [["jízda", XP_RUN]]
 	if new_pb:
 		parts.append(["rekord", XP_PERSONAL_BEST])
 	var old_medal := best_medal(track_id)
 	var ref := float(ref_time.get(track_id, 0.0))
-	var world_record := ref > 0.0 and t < ref - 0.0005
+	# Rekord světa: lepší než nejlepší čas na serveru, nebo první čas na trati, jejíž tabulku jsme už načetli (je prázdná).
+	var world_record := (ref > 0.0 and t < ref - 0.0005) or (ref <= 0.0 and RaceDb.online.has(track_id))
+	# Medaile jde jen podle času; rekord světa je zvláštní údaj a bonus XP, medaili nepřepisuje.
 	var medal := medal_for(track_id, t)
 	if world_record:
-		medal = 3
 		parts.append(["rekord světa", XP_WORLD_RECORD])
 	var new_medal := maxi(medal, old_medal)
 	if new_medal > old_medal:
@@ -177,6 +269,7 @@ func award_race(track_id: String, t: float, new_pb: bool) -> Dictionary:
 	out["medal"] = medal
 	out["medal_up"] = new_medal > old_medal
 	out["world_record"] = world_record
+	out["badges"] = _note_finish(track_id, clean)
 	# Co chybí do další medaile (podle času této jízdy).
 	var nxt := next_medal(track_id, t)
 	if nxt > 0:
@@ -349,6 +442,8 @@ func fetch_badges() -> void:
 		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
 		if data is Dictionary and data.get("rows") is Array:
 			badges = data["rows"]
+			if data.get("medals") is Array:
+				podium = data["medals"]
 			_save()
 			changed.emit())
 	if http.request(BASE + "/badges", Account.auth_headers()) != OK:
@@ -367,7 +462,13 @@ func _load() -> void:
 	seen_ts = int(cfg.get_value("p", "seen_ts", 0))
 	badges = cfg.get_value("p", "badges", [])
 	plays = cfg.get_value("p", "plays", {})
+	podium = cfg.get_value("p", "podium", [])
+	style = cfg.get_value("p", "style", {})
 	var cur := Season.number()
+	for k: String in medals.keys():
+		var mw := Season.parse(k)
+		if not mw.is_empty() and int(mw["season"]) < cur:
+			medals.erase(k)  # průběžné medaile platí jen v týdnu, kdy se trať jede
 	for k: String in ref_time.keys():
 		var w := Season.parse(k)
 		if not w.is_empty() and int(w["season"]) < cur - 1:
@@ -382,4 +483,6 @@ func _save() -> void:
 	cfg.set_value("p", "seen_ts", seen_ts)
 	cfg.set_value("p", "badges", badges)
 	cfg.set_value("p", "plays", plays)
+	cfg.set_value("p", "podium", podium)
+	cfg.set_value("p", "style", style)
 	cfg.save(FILE)

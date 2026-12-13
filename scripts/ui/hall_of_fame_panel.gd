@@ -5,10 +5,10 @@ extends PanelContainer
 
 signal back_pressed
 
-const TRACKS := [{"id": "canyon_run", "name": "Canyon Run"}]
 const MEDALS := [Color("ffd24a"), Color("c9d2dc"), Color("d98b4a")]
 
 var _track := 0
+var _picker: HBoxContainer
 var _rows: VBoxContainer
 var _stats: Label
 var _title: Label
@@ -22,6 +22,13 @@ func _ready() -> void:
 	box.add_child(UiKit.label("HALL OF FAME", 34, UiKit.ORANGE))
 	_title = UiKit.label("", 22, UiKit.ACCENT)
 	box.add_child(_title)
+	_picker = HBoxContainer.new()
+	_picker.add_theme_constant_override("separation", 8)
+	box.add_child(_picker)
+	for i in TrackLayouts.catalog().size():
+		var b := UiKit.button(str(TrackLayouts.catalog()[i]["name"]), 18, Vector2(0, 42))
+		b.pressed.connect(_select.bind(i))
+		_picker.add_child(b)
 	_stats = UiKit.label("", 17, UiKit.DIM)
 	box.add_child(_stats)
 	_rows = VBoxContainer.new()
@@ -32,13 +39,26 @@ func _ready() -> void:
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	box.add_child(back)
 	RaceDb.online_updated.connect(func(_t: String) -> void: refresh())
-	RaceDb.fetch_online(TRACKS[_track]["id"])
+	_track = maxi(TrackLayouts.catalog().find_custom(func(t: Dictionary) -> bool: return t["id"] == GameSettings.selected_track), 0)
+	RaceDb.fetch_online(TrackLayouts.catalog()[_track]["id"])
+	refresh()
+
+
+## Přepne na trať zvolenou v menu (volá menu při otevření stránky).
+func select_current() -> void:
+	_track = maxi(TrackLayouts.catalog().find_custom(func(t: Dictionary) -> bool: return t["id"] == GameSettings.selected_track), 0)
+	RaceDb.fetch_online(TrackLayouts.catalog()[_track]["id"])
+
+
+func _select(i: int) -> void:
+	_track = i
+	RaceDb.fetch_online(TrackLayouts.catalog()[_track]["id"])
 	refresh()
 
 
 func refresh() -> void:
-	var id: String = TRACKS[_track]["id"]
-	_title.text = "Trať: %s" % TRACKS[_track]["name"]
+	var id: String = TrackLayouts.catalog()[_track]["id"]
+	_title.text = "Trať: %s" % TrackLayouts.catalog()[_track]["name"]
 	for c in _rows.get_children():
 		c.queue_free()
 	var is_online := RaceDb.online.has(id)

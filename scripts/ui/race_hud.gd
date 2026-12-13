@@ -23,7 +23,7 @@ var elapsed := 0.0
 var finished := false
 var countdown := 0.0
 var nitro := 0.0  # 0..1
-var track_name := "TRACK 02 (Canyon Run)"
+var track_name := ""
 var distance_m := 0.0
 var track_length_m := 0.0
 var finish_time := 0.0
@@ -313,13 +313,22 @@ func _draw_result(vp: Vector2) -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	if new_record:
 		_text(c + Vector2(-200, -180), "NOVÝ REKORD TRATĚ!", 20, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
-	elif last_rank >= 0:
-		_text(c + Vector2(-200, -180), "%d. místo v tabulce" % (last_rank + 1), 20, GHOST_COLOR,
+	elif _my_rank() >= 0:
+		_text(c + Vector2(-200, -180), "%d. místo v tabulce" % (_my_rank() + 1), 20, GHOST_COLOR,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	elif best_time != INF:
 		_text(c + Vector2(-200, -180), "Nejlepší čas  %s" % _fmt(best_time), 20, GHOST_COLOR,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
-	_draw_table(Rect2(c - Vector2(190, 160), Vector2(380, 300)), last_rank)
+	_draw_table(Rect2(c - Vector2(190, 160), Vector2(380, 300)), _my_rank())
+
+
+## Pořadí vlastní jízdy v zobrazené (online i lokální) tabulce; -1 = mimo TOP 10.
+func _my_rank() -> int:
+	if records != null and finished:
+		var i := records.index_of(finish_time)
+		if i >= 0 or records.from_server:
+			return i
+	return last_rank
 
 
 ## TOP 10 nejlepších časů; řádek `highlight` (0-based) je zvýrazněný.
@@ -327,7 +336,7 @@ func _draw_table(r: Rect2, highlight: int) -> void:
 	if _show_table and not finished:
 		draw_rect(r.grow(14), Color(0.03, 0.03, 0.08, 0.92))
 		draw_rect(r.grow(14), ACCENT, false, 2.0)
-	_text(r.position + Vector2(0, 18), "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	_text(r.position + Vector2(0, 18), ("SEZÓNA %s" % records.season_label()) if records != null else "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	var n := records.entries.size() if records != null else 0
 	if n == 0:
 		_text(r.position + Vector2(0, 80), "Zatím žádná dokončená jízda", 16, Color(0.7, 0.75, 0.9),

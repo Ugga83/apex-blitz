@@ -86,6 +86,12 @@ static func obox(st: SurfaceTool, base: Vector3, t: Vector3, n: Vector3, sx: flo
 ## Skalní věž/mesa: několik naskládaných komolých jehlanů s přechodem barvy.
 static func rock(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
 		width: float, height: float) -> void:
+	rock_c(st, base, rng, width, height, ROCK_DARK, ROCK_MID, ROCK_LIGHT)
+
+
+## Totéž s vlastní paletou (spodek, střed, vrchol).
+static func rock_c(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
+		width: float, height: float, c_dark: Color, c_mid: Color, c_light: Color) -> void:
 	var layers := rng.randi_range(3, 6)
 	var y := 0.0
 	var w := width
@@ -98,8 +104,8 @@ static func rock(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
 		var f0 := float(i) / layers
 		var f1 := float(i + 1) / layers
 		var band := 0.82 if i % 2 == 0 else 1.1  # vrstvy skal = pruhy
-		var cb := ROCK_DARK.lerp(ROCK_MID, f0 + 0.15) * band
-		var ct := ROCK_MID.lerp(ROCK_LIGHT, f1) * band
+		var cb := c_dark.lerp(c_mid, f0 + 0.15) * band
+		var ct := c_mid.lerp(c_light, f1) * band
 		var off := Vector3(rng.randf_range(-0.1, 0.1) * w, 0.0, rng.randf_range(-0.1, 0.1) * d)
 		obox(st, base + Vector3.UP * y + off, t, n, w, h, d, rng.randf_range(0.6, 0.95), cb, ct)
 		y += h
@@ -177,3 +183,84 @@ static func make_halo_texture() -> GradientTexture2D:
 	t.width = 256
 	t.height = 256
 	return t
+
+
+# --- Podmořská scenérie (trať Undersea) ----------------------------------------
+
+## Větvený korál: kmen a 2-4 zužující se větve; část špiček svítí (`glow` = unshaded mesh).
+static func coral_branch(st: SurfaceTool, glow: SurfaceTool, base: Vector3,
+		rng: RandomNumberGenerator, col: Color, tall: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var w := tall * 0.16
+	obox(st, base, t, n, w, tall * 0.45, w, 0.7, col * 0.5, col * 0.75)
+	var arms := rng.randi_range(2, 4)
+	for i in arms:
+		var a := TAU * i / arms + rng.randf() * 0.8
+		var off := Vector3(cos(a), 0.0, sin(a)) * tall * 0.13
+		var h := tall * rng.randf_range(0.5, 0.95)
+		var aw := tall * 0.1
+		var b := base + off + Vector3.UP * tall * 0.3
+		obox(st, b, t, n, aw, h, aw, 0.5, col * 0.8, col)
+		if glow != null and rng.randf() < 0.45:
+			var tip := col * 1.8
+			obox(glow, b + Vector3.UP * h, t, n, aw * 0.55, aw * 0.9, aw * 0.55, 1.0, tip, tip)
+
+
+## Stolový korál: tenký stonek a široký plochý klobouk.
+static func coral_table(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
+		col: Color, width: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var h := width * rng.randf_range(0.25, 0.5)
+	obox(st, base, t, n, width * 0.16, h, width * 0.16, 0.8, col * 0.45, col * 0.6)
+	obox(st, base + Vector3.UP * h, t, n, width, width * 0.12, width * rng.randf_range(0.7, 1.0), 0.65,
+		col * 0.7, col)
+
+
+## Vějířový korál: tenká široká deska.
+static func coral_fan(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
+		col: Color, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	obox(st, base, t, n, height * 0.9, height, height * 0.07, 0.55, col * 0.6, col)
+	obox(st, base + t * height * 0.05, t, n, height * 0.55, height * 0.8, height * 0.1, 0.5, col * 0.5, col * 0.9)
+
+
+## Řasa (kelp): úzké články nad sebou, které se postupně vychylují => zvlněný pás.
+static func kelp(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var g := Color(0.1, 0.45, 0.22).lerp(Color(0.35, 0.65, 0.2), rng.randf())
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var segs := 6
+	var h := height / segs
+	var p := base
+	var drift := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)).normalized() * height * 0.05
+	for i in segs:
+		var f := float(i) / segs
+		obox(st, p, t, n, height * 0.045 * (1.0 - f * 0.5), h * 1.05, height * 0.012, 0.9,
+			g * (0.6 + 0.5 * f), g * (0.7 + 0.5 * f))
+		p += Vector3.UP * h + drift * (0.4 + f)
+
+
+## Textura mořského dna: světlý písek s vlnkami (dlaždicová).
+static func make_seabed_texture() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.03
+	noise.fractal_octaves = 3
+	var img := noise.get_seamless_image(128, 128)
+	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
+	var a := Color(0.55, 0.72, 0.7)
+	var b := Color(0.3, 0.5, 0.58)
+	for y in 128:
+		for x in 128:
+			var r := img.get_pixel(x, y).r
+			var ripple := 0.5 + 0.5 * sin((x * 0.5 + r * 16.0) * 0.8)
+			out.set_pixel(x, y, a.lerp(b, clampf(r * 0.7 + ripple * 0.3, 0.0, 1.0)))
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)

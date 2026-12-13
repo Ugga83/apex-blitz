@@ -21,7 +21,7 @@ const DEFAULT_POINTS := [
 ]
 
 @export_group("Půdorys z obrázku")
-## Id půdorysu z TrackLayouts (např. "02_canyon", "06_undersea"). Prázdné = generátor.
+## Id půdorysu z TrackLayouts (např. "canyon", "undersea"). Prázdné = generátor.
 ## Má přednost před generátorem.
 @export var layout_id := ""
 ## Cílová délka okruhu z půdorysu (px; 10 px = 1 m). Půdorys se na ni přeškáluje.

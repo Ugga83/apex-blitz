@@ -17,8 +17,34 @@ const NEON_BLUE := Color(0.25, 0.6, 1.6)
 const NEON_PURPLE := Color(1.2, 0.3, 1.5)
 const NEON_BOOST := Color(0.3, 1.7, 1.3)
 const SAND := Color(0.78, 0.5, 0.28)
+const TUBE_R := 26.0  # poloměr skleněného tubusu na Undersea (m)
+const TUBE_CY := 8.0  # výška středu tubusu nad vozovkou (m)
+const TUBE_SEG := 20  # úseků po obvodu
+const TUBE_STEP := 80.0  # vzdálenost prstenců (px) = 8 m
 
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
+
+## Vzhled prostředí podle `theme` tratě (TrackLayouts.CATALOG).
+const THEMES := {
+	"sunset": {
+		"sky_top": Color(0.16, 0.26, 0.55), "sky_horizon": Color(1.0, 0.58, 0.28),
+		"ground_horizon": Color(0.95, 0.52, 0.26), "ground_bottom": Color(0.35, 0.2, 0.18),
+		"ambient": Color(1.0, 0.7, 0.55), "ambient_energy": 0.4,
+		"fog": Color(1.0, 0.62, 0.36), "fog_density": 0.0004,
+		"sun": Color(1.0, 0.66, 0.38), "sun_energy": 1.35, "sun_rot": Vector3(-11.0, -38.0, 0.0),
+		"ground_tint": Color(1, 1, 1), "halo": true, "lamp": Color(1.9, 1.25, 0.6),
+		"runoff": Color(0.686, 0.56, 0.466), "wall": RED,
+	},
+	"sea": {
+		"sky_top": Color(0.0, 0.12, 0.3), "sky_horizon": Color(0.05, 0.55, 0.7),
+		"ground_horizon": Color(0.04, 0.4, 0.55), "ground_bottom": Color(0.0, 0.1, 0.2),
+		"ambient": Color(0.4, 0.8, 0.95), "ambient_energy": 0.6,
+		"fog": Color(0.02, 0.33, 0.47), "fog_density": 0.0017,
+		"sun": Color(0.7, 0.95, 1.0), "sun_energy": 1.1, "sun_rot": Vector3(-68.0, 30.0, 0.0),
+		"ground_tint": Color(1, 1, 1), "halo": false, "lamp": Color(0.5, 1.9, 1.5),
+		"runoff": Color(0.16, 0.38, 0.45), "wall": Color(0.05, 0.6, 0.75),
+	},
+}
 @export var track: SplineTrack
 @export var car: Car
 @export var hide_2d := true
@@ -70,13 +96,18 @@ func apply_quality() -> void:
 
 # --- Prostředí: západ slunce ------------------------------------------------
 
+func _theme() -> Dictionary:
+	return THEMES.get(TrackLayouts.info(track.track_id).get("theme", "sunset"), THEMES["sunset"])
+
+
 func _build_environment() -> void:
+	var th := _theme()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.16, 0.26, 0.55)
-	sky_mat.sky_horizon_color = Color(1.0, 0.58, 0.28)
+	sky_mat.sky_top_color = th["sky_top"]
+	sky_mat.sky_horizon_color = th["sky_horizon"]
 	sky_mat.sky_curve = 0.18
-	sky_mat.ground_horizon_color = Color(0.95, 0.52, 0.26)
-	sky_mat.ground_bottom_color = Color(0.35, 0.2, 0.18)
+	sky_mat.ground_horizon_color = th["ground_horizon"]
+	sky_mat.ground_bottom_color = th["ground_bottom"]
 	sky_mat.ground_curve = 0.08
 	sky_mat.sun_angle_max = 32.0
 	sky_mat.sun_curve = 0.12
@@ -87,13 +118,13 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(1.0, 0.7, 0.55)
-	env.ambient_light_energy = 0.4
+	env.ambient_light_color = th["ambient"]
+	env.ambient_light_energy = th["ambient_energy"]
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 0.9
 	env.fog_enabled = true
-	env.fog_light_color = Color(1.0, 0.62, 0.36)
-	env.fog_density = 0.0004
+	env.fog_light_color = th["fog"]
+	env.fog_density = th["fog_density"]
 	env.fog_sun_scatter = 0.35
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
@@ -109,11 +140,13 @@ func _build_environment() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-11.0, -38.0, 0.0)  # nízké slunce
-	sun.light_color = Color(1.0, 0.66, 0.38)
-	sun.light_energy = 1.35
+	sun.rotation_degrees = th["sun_rot"]  # nízké slunce / měsíc
+	sun.light_color = th["sun"]
+	sun.light_energy = th["sun_energy"]
 	add_child(sun)
 	# Záře slunce (náhrada lens flare): billboard ve směru slunce, bez mlhy.
+	if not th.get("halo", true):
+		return
 	var halo := MeshInstance3D.new()
 	var hq := QuadMesh.new()
 	hq.size = Vector2(1500.0, 1500.0)
@@ -195,6 +228,8 @@ func _build_track() -> void:
 
 	# Otevřená trať nemá spojku konec → začátek (segmenty jen mezi sousedy).
 	var segs := n if not track.open_track else n - 1
+	var th_runoff: Color = _theme()["runoff"]
+	var th_wall: Color = _theme()["wall"]
 	for i in segs:
 		var j := (i + 1) % n
 		var asph := ASPHALT_A if (i / 6) % 2 == 0 else ASPHALT_B
@@ -209,12 +244,12 @@ func _build_track() -> void:
 		if (i / 4) % 2 == 0:
 			_q(road, _p(i, -1.5, 0.06), _p(i, 1.5, 0.06), _p(j, -1.5, 0.06), _p(j, 1.5, 0.06), up, WHITE)
 		var stripe := RED if (i / 3) % 2 == 0 else WHITE
-		var wall_col := RED if (i / 4) % 2 == 0 else WHITE
+		var wall_col: Color = th_wall if (i / 4) % 2 == 0 else WHITE
 		for s: float in [-1.0, 1.0]:
 			_q(road, _p(i, s * a, 0.04), _p(i, s * hw, 0.04), _p(j, s * a, 0.04), _p(j, s * hw, 0.04), up, stripe)
 			# Výjezd: betonový pás (u nadjezdu je to krajnice mostovky).
 			_q(road, _p(i, s * hw, 0.0), _p(i, s * (hw + rw), 0.0), _p(j, s * hw, 0.0),
-				_p(j, s * (hw + rw), 0.0), up, Scenery3D.CONCRETE.lerp(SAND, 0.4))
+				_p(j, s * (hw + rw), 0.0), up, th_runoff)
 			var off: float = s * (hw + rw)
 			var inward: Vector3 = -s * Vector3(_nrm[i].x, 0.0, _nrm[i].y)
 			_q(road, _p(i, off, 0.0), _p(i, off, WALL_HEIGHT), _p(j, off, 0.0), _p(j, off, WALL_HEIGHT), inward, wall_col)
@@ -242,7 +277,8 @@ func _build_track() -> void:
 	if track.open_track:
 		_start_line(road, _total)
 	_build_pillars(road)
-	_build_stands(road)
+	if not _is_sea():
+		_build_stands(road)
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
 
@@ -265,16 +301,20 @@ func _build_track() -> void:
 	add_child(ni)
 
 	_build_ground()
-	_build_canyon_and_city()
+	if _is_sea():
+		_build_sea()
+	else:
+		_build_canyon_and_city()
 
 
 func _build_ground() -> void:
 	var size := (_radius + 3000.0) * 2.0
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = Scenery3D.make_sand_texture()
+	mat.albedo_texture = Scenery3D.make_seabed_texture() if _is_sea() else Scenery3D.make_sand_texture()
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	mat.uv1_scale = Vector3(size / 160.0, size / 160.0, 1.0)
 	mat.roughness = 1.0
+	mat.albedo_color = _theme()["ground_tint"]
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(size, size)
 	var mi := MeshInstance3D.new()
@@ -411,6 +451,222 @@ func _build_canyon_and_city() -> void:
 	nm.mesh = neon.commit()
 	nm.material_override = neon_mat
 	add_child(nm)
+
+
+
+# --- Podmoří (trať Undersea) -------------------------------------------------
+
+const CORAL_COLORS := [
+	Color(1.0, 0.35, 0.5), Color(1.0, 0.55, 0.2), Color(0.75, 0.35, 0.95),
+	Color(0.75, 0.95, 0.3), Color(0.3, 0.85, 0.95), Color(1.0, 0.8, 0.3),
+]
+const SEA_ROCK_DARK := Color(0.08, 0.16, 0.26)
+const SEA_ROCK_MID := Color(0.2, 0.38, 0.48)
+const SEA_ROCK_LIGHT := Color(0.45, 0.7, 0.72)
+
+
+func _is_sea() -> bool:
+	return TrackLayouts.info(track.track_id).get("theme", "") == "sea"
+
+
+func _build_sea() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7711
+	var reef := SurfaceTool.new()
+	reef.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var glow := SurfaceTool.new()
+	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Vzdálené skalní věže a útesy dokola, na patě porostlé obřími korály.
+	var r0 := _radius + 160.0
+	for i in 70:
+		var ang := TAU * i / 70.0 + rng.randf_range(-0.04, 0.04)
+		var dist := r0 + rng.randf_range(0.0, 900.0)
+		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
+		var w := rng.randf_range(50.0, 170.0)
+		var hgt := rng.randf_range(40.0, 170.0)
+		Scenery3D.rock_c(reef, pos, rng, w, hgt, SEA_ROCK_DARK, SEA_ROCK_MID, SEA_ROCK_LIGHT)
+		for k in rng.randi_range(2, 5):
+			var q := pos + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * w * 0.7
+			Scenery3D.coral_branch(reef, glow, q, rng, CORAL_COLORS[rng.randi() % CORAL_COLORS.size()],
+				rng.randf_range(10.0, 26.0))
+	# Lesy řas v dálce.
+	for i in 90:
+		var ang2 := rng.randf() * TAU
+		var dist2 := r0 + rng.randf_range(100.0, 1100.0)
+		Scenery3D.kelp(reef, _center + Vector3(cos(ang2), 0.0, sin(ang2)) * dist2, rng, rng.randf_range(20.0, 45.0))
+
+	# Útes u trati (nikdy na ní: hlídá se vzdálenost od středové čáry).
+	var lo3 := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
+	var span := _radius * 2.6
+	var placed := 0
+	var tries := 0
+	var vents: Array = []
+	while placed < 620 and tries < 9000:
+		tries += 1
+		var q2 := Vector3(lo3.x + rng.randf() * span, 0.0, lo3.z + rng.randf() * span)
+		var p2 := Vector2(q2.x, q2.z) / PX_TO_M - _origin
+		var best := INF
+		for k in range(0, _pts.size(), 3):
+			best = minf(best, _pts[k].distance_squared_to(p2))
+		var lim := track.half_width + track.runoff_width + 120.0  # mimo skleněný tubus
+		if best < lim * lim or best > 1500.0 * 1500.0:
+			continue
+		var col: Color = CORAL_COLORS[rng.randi() % CORAL_COLORS.size()]
+		var kind := rng.randf()
+		if kind < 0.36:
+			for j in rng.randi_range(2, 5):
+				Scenery3D.coral_branch(reef, glow, q2 + Vector3(rng.randf_range(-1.8, 1.8), 0.0, rng.randf_range(-1.8, 1.8)),
+					rng, col.lerp(CORAL_COLORS[rng.randi() % CORAL_COLORS.size()], 0.3), rng.randf_range(2.5, 7.0))
+		elif kind < 0.52:
+			Scenery3D.coral_table(reef, q2, rng, col, rng.randf_range(4.0, 11.0))
+		elif kind < 0.66:
+			Scenery3D.coral_fan(reef, q2, rng, col, rng.randf_range(3.0, 7.0))
+		elif kind < 0.86:
+			for j in rng.randi_range(2, 4):
+				Scenery3D.kelp(reef, q2 + Vector3(rng.randf_range(-1.5, 1.5), 0.0, rng.randf_range(-1.5, 1.5)),
+					rng, rng.randf_range(6.0, 15.0))
+		else:
+			Scenery3D.rock_c(reef, q2, rng, rng.randf_range(3.0, 11.0), rng.randf_range(2.0, 8.0),
+				SEA_ROCK_DARK, SEA_ROCK_MID, SEA_ROCK_LIGHT)
+		if placed % 24 == 0:
+			vents.append(q2)
+		placed += 1
+
+	_build_sea_tube(reef, glow)
+
+	var reef_mat := StandardMaterial3D.new()
+	reef_mat.vertex_color_use_as_albedo = true
+	reef_mat.roughness = 1.0
+	Comic3D.toon(reef_mat, false)
+	var ri := MeshInstance3D.new()
+	ri.mesh = reef.commit()
+	ri.material_override = reef_mat
+	add_child(ri)
+
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_mat.vertex_color_use_as_albedo = true
+	var gi := MeshInstance3D.new()
+	gi.mesh = glow.commit()
+	gi.material_override = glow_mat
+	add_child(gi)
+
+	_build_light_shafts(rng)
+
+	# Hejna rybek podél trati (střídavě po obou stranách) a bubliny z trhlin ve dně.
+	var schools: Array = []
+	for k in 16:
+		var o := _total * (k + rng.randf_range(0.1, 0.9)) / 16.0
+		var side := 1.0 if k % 2 == 0 else -1.0
+		schools.append(_at(o, side * (track.half_width + track.runoff_width + rng.randf_range(120.0, 320.0)), 0.0))
+	var life := SeaLife3D.new()
+	add_child(life)
+	life.setup(schools, vents, _center, _radius, 4242)
+
+
+## Bod na obvodu tubusu: index bodu trati, úhel (0 = pravý bok, PI/2 = strop), poloměr (m).
+func _tube_pt(i: int, ang: float, r: float) -> Vector3:
+	return _p(i, cos(ang) * r / PX_TO_M, TUBE_CY + sin(ang) * r)
+
+
+## Skleněný tubus kolem celé trati: průhledný plášť, ocelová žebra každých ~32 m
+## a svítící pásy podél boků. Voda a útes jsou všude okolo; uvnitř je auto "na suchu".
+## `solid` = osvětlená geometrie (žebra), `neon` = svítící (unshaded) pásy.
+func _build_sea_tube(solid: SurfaceTool, neon: SurfaceTool) -> void:
+	var idx: Array[int] = []
+	var last := -1.0e9
+	for i in _pts.size():
+		if _off[i] - last >= TUBE_STEP:
+			idx.append(i)
+			last = _off[i]
+	if idx.size() < 2:
+		return
+	if idx[idx.size() - 1] != _pts.size() - 1:
+		idx.append(_pts.size() - 1)
+	# Plášť začíná a končí v úrovni dna (kružnice protíná rovinu y = 0).
+	var a_start := -asin(TUBE_CY / TUBE_R)
+	var span := PI - 2.0 * a_start
+	var glass := SurfaceTool.new()
+	glass.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gcol := Color(0.45, 0.95, 1.0, 0.1)
+	var steel := Color(0.1, 0.2, 0.28)
+	var steel_lit := Color(0.22, 0.4, 0.5)
+	var cyan := Color(0.3, 1.6, 1.5)
+	var ice := Color(0.7, 1.4, 1.8)
+	for k in idx.size() - 1:
+		var i: int = idx[k]
+		var j: int = idx[k + 1]
+		for s in TUBE_SEG:
+			var a0 := a_start + span * s / TUBE_SEG
+			var a1 := a_start + span * (s + 1) / TUBE_SEG
+			Scenery3D.quad(glass, _tube_pt(i, a0, TUBE_R), _tube_pt(i, a1, TUBE_R),
+				_tube_pt(j, a0, TUBE_R), _tube_pt(j, a1, TUBE_R), Vector3.UP, gcol, gcol)
+		# Svítící pásy podél tubusu (úhly 36°, 144° a strop).
+		for pair: Array in [[PI * 0.2, cyan], [PI * 0.8, cyan], [PI * 0.5, ice]]:
+			var am: float = pair[0]
+			var c: Color = pair[1]
+			var w := 0.025 if am == PI * 0.5 else 0.035
+			Scenery3D.quad(neon, _tube_pt(i, am - w, TUBE_R - 0.15), _tube_pt(i, am + w, TUBE_R - 0.15),
+				_tube_pt(j, am - w, TUBE_R - 0.15), _tube_pt(j, am + w, TUBE_R - 0.15), Vector3.UP, c, c)
+		# Žebro (oblouk) každé 4. okénko.
+		if k % 4 != 0:
+			continue
+		var f := Vector3(_tan[i].x, 0.0, _tan[i].y) * 0.6
+		for s in TUBE_SEG:
+			var a0 := a_start + span * s / TUBE_SEG
+			var a1 := a_start + span * (s + 1) / TUBE_SEG
+			var am := (a0 + a1) * 0.5
+			var out := Vector3(_nrm[i].x * cos(am), sin(am), _nrm[i].y * cos(am)).normalized()
+			var ro := TUBE_R + 0.6
+			Scenery3D.quad(solid, _tube_pt(i, a0, ro) + f, _tube_pt(i, a1, ro) + f,
+				_tube_pt(i, a0, ro) - f, _tube_pt(i, a1, ro) - f, out, steel, steel)
+			Scenery3D.quad(solid, _tube_pt(i, a0, TUBE_R) + f, _tube_pt(i, a1, TUBE_R) + f,
+				_tube_pt(i, a0, TUBE_R) - f, _tube_pt(i, a1, TUBE_R) - f, -out, steel_lit, steel_lit)
+			for sg: float in [-1.0, 1.0]:
+				Scenery3D.quad(solid, _tube_pt(i, a0, TUBE_R) + f * sg, _tube_pt(i, a1, TUBE_R) + f * sg,
+					_tube_pt(i, a0, ro) + f * sg, _tube_pt(i, a1, ro) + f * sg,
+					Vector3(_tan[i].x, 0.0, _tan[i].y) * sg, steel_lit, steel_lit)
+			# Neonový proužek uprostřed vnitřní strany žebra.
+			var g := f * 0.3
+			Scenery3D.quad(neon, _tube_pt(i, a0, TUBE_R - 0.04) + g, _tube_pt(i, a1, TUBE_R - 0.04) + g,
+				_tube_pt(i, a0, TUBE_R - 0.04) - g, _tube_pt(i, a1, TUBE_R - 0.04) - g, -out, cyan, cyan)
+	var gmat := StandardMaterial3D.new()
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.vertex_color_use_as_albedo = true
+	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var gi := MeshInstance3D.new()
+	gi.mesh = glass.commit()
+	gi.material_override = gmat
+	add_child(gi)
+
+
+## Světelné paprsky shora (aditivní průhledné pruhy, dole slábnou).
+func _build_light_shafts(rng: RandomNumberGenerator) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 18:
+		var ang := rng.randf() * TAU
+		var dist := rng.randf() * (_radius + 300.0)
+		var base := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
+		var lean := Vector3(28.0, 0.0, 12.0)
+		var w := rng.randf_range(8.0, 22.0)
+		for yaw in [0.0, PI * 0.5]:
+			var d := Vector3(cos(yaw), 0.0, sin(yaw)) * w
+			var top := base + Vector3.UP * 110.0 + lean
+			Scenery3D.quad(st, base - d, base + d, top - d * 1.8, top + d * 1.8, Vector3.UP,
+				Color(0.5, 0.95, 1.0, 0.0), Color(0.5, 0.95, 1.0, 0.07))
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	add_child(mi)
 
 
 # --- Detaily trati ----------------------------------------------------------
@@ -595,7 +851,7 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 ## Sloupy veřejného osvětlení se žlutým světlem, střídavě po obou stranách.
 func _build_lamps(st: SurfaceTool, neon: SurfaceTool) -> void:
 	var n := _pts.size()
-	var warm := Color(1.9, 1.25, 0.6)
+	var warm: Color = _theme()["lamp"]
 	for i in range(6, n, 26):
 		var sd := 1.0 if (i / 26) % 2 == 0 else -1.0
 		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)

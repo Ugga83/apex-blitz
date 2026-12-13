@@ -31,6 +31,8 @@ var _nitro_time := 0.0
 var _countdown := 0.0
 var _ghost_on := true
 var _ghost_file := ""
+## Klíč záznamů (časy, duch): u zkušební 3D fyziky zvlášť a jen lokálně, ať se nemíchá s 2D časy.
+var _record_key := ""
 var _last_beep := 4
 var _pause: PauseMenu
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
@@ -44,6 +46,15 @@ var _rec_prog := PackedFloat32Array()
 var _ghost: GhostCar3D
 var _rival: GhostCar3D
 var _records: Records
+
+
+## Trať se nastaví PŘED _ready() uzlu Track (rodič dostane _enter_tree dřív než děti _ready).
+func _enter_tree() -> void:
+	var info := TrackLayouts.info(GameSettings.selected_track)
+	var t: SplineTrack = get_node("Track")
+	t.layout_id = info["id"]
+	t.layout_length = info["length"]
+	t.track_id = info["id"]
 
 
 func _ready() -> void:
@@ -90,7 +101,10 @@ func _ready() -> void:
 	_ghost = GhostCar3D.new()
 	view.add_child(_ghost)
 	_ghost.setup(track)
-	_ghost_file = "user://ghost_%s.dat" % track.track_id
+	_record_key = track.track_id
+	if car.vehicle3d != null:
+		_record_key += RaceDb.LOCAL_SUFFIX
+	_ghost_file = "user://ghost_%s.dat" % _record_key.replace("@", "_")
 	_load_ghost()
 	_ghost.hidden_by_user = not _ghost_on
 	_rival = GhostCar3D.new()
@@ -100,10 +114,11 @@ func _ready() -> void:
 	_load_rival("yesterday")
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
-	_records = Records.new(track.track_id)
+	_records = Records.new(_record_key)
 	race_hud.records = _records
 	race_hud.car = car
 	race_hud.track = track
+	race_hud.track_name = TrackLayouts.info(track.track_id)["name"] + (" · 3D test" if car.vehicle3d != null else "")
 	race_hud.track_length_m = track.get_length() * 0.1
 
 	_restart()
@@ -111,6 +126,8 @@ func _ready() -> void:
 
 ## Stáhne soupeřova ducha ze serveru; bez internetu nebo bez záznamu zůstane jen vlastní duch.
 func _load_rival(kind: String) -> void:
+	if car.vehicle3d != null:
+		return  # zkušební 3D fyzika nemá srovnatelné časy soupeře
 	RaceDb.fetch_ghost(track.track_id, kind, func(g: Dictionary) -> void:
 		if not is_inside_tree():
 			return
@@ -278,7 +295,7 @@ func _update_boost(dt: float) -> void:
 				_nitro_time = BOOST_TIME
 	if _nitro_time > 0.0:
 		_nitro_time = maxf(_nitro_time - dt, 0.0)
-		car.state.velocity += car.state.forward() * BOOST_ACCEL * dt
+		car.boost_push(BOOST_ACCEL, dt)
 
 
 func _restart() -> void:

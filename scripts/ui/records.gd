@@ -5,18 +5,65 @@ extends RefCounted
 
 const MAX_ENTRIES := 10
 
+## SEZÓNNÍ tabulka (nejlepší časy aktuálního měsíce, společná ze serveru); bez internetu lokální
+## časy tohoto měsíce. Celkové časy za celou dobu jsou v Hall of Fame.
 ## Každý záznam: {"time": float, "date": String, "name": String, "color": String}, od nejrychlejšího.
 var entries: Array = []
 var _track_id := ""
+## Entries pochází ze serveru (pak je pořadí dané jen jeho tabulkou).
+var from_server := false
 
 
 func _init(track_id: String) -> void:
 	_track_id = track_id
-	entries = RaceDb.top(track_id, MAX_ENTRIES)
+	_reload()
+	RaceDb.season_updated.connect(func(id: String) -> void:
+		if id == _track_id:
+			_reload())
+	RaceDb.fetch_season(track_id)
+
+
+## Sezónní TOP 10 ze serveru, když ji máme; jinak lokální časy tohoto měsíce.
+func _reload() -> void:
+	if RaceDb.online_season.has(_track_id):
+		entries = (RaceDb.online_season[_track_id]["rows"] as Array).slice(0, MAX_ENTRIES)
+		from_server = true
+	else:
+		from_server = false
+		entries = _local_season()
+
+
+func _local_season() -> Array:
+	var d := Time.get_datetime_dict_from_system()
+	var start := Time.get_unix_time_from_datetime_dict({"year": d["year"], "month": d["month"], "day": 1,
+		"hour": 0, "minute": 0, "second": 0})
+	return RaceDb.top(_track_id, 1000).filter(func(r: Dictionary) -> bool: return int(r["ts"]) >= start).slice(0, MAX_ENTRIES)
+
+
+## Označení sezóny pro nadpis tabulky, např. "12/2026".
+func season_label() -> String:
+	var s := ""
+	if RaceDb.online_season.has(_track_id):
+		s = str(RaceDb.online_season[_track_id].get("season", ""))
+	var p := s.split("-")
+	if p.size() == 2:
+		return "%d/%s" % [p[1].to_int(), p[0]]
+	var d := Time.get_date_dict_from_system()
+	return "%d/%d" % [d["month"], d["year"]]
+
+
+## Index (0-based) vlastní jízdy `time` v zobrazené tabulce, nebo -1.
+func index_of(time: float) -> int:
+	for i in entries.size():
+		if str(entries[i].get("name", "")) == GameSettings.pilot_name and absf(float(entries[i]["time"]) - time) < 0.0005:
+			return i
+	return -1
 
 
 ## Uloží čas do databáze (volitelně s ghostem jízdy). Vrací pořadí (0 = první místo) nebo -1, pokud se nevešel do TOP 10.
 func add(time: float, ghost := {}) -> int:
-	var rank := RaceDb.add(_track_id, time, MAX_ENTRIES, ghost)
-	entries = RaceDb.top(_track_id, MAX_ENTRIES)
-	return rank
+	RaceDb.add(_track_id, time, MAX_ENTRIES, ghost)
+	# Do příchodu čerstvé sezónní tabulky (RaceDb ji stáhne po odeslání) ukaž lokální časy měsíce.
+	entries = _local_season()
+	from_server = false
+	return index_of(time)

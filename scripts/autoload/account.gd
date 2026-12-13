@@ -100,7 +100,7 @@ func _on_native_result(id_token: String, error: String) -> void:
 			busy = false
 			_apply_user(str(data["token"]), data["user"])
 			GameSettings.save()
-			RaceDb.fetch_online("canyon_run")
+			RaceDb.fetch_online(GameSettings.selected_track)
 		else:
 			_native_failed("server %d" % code))
 	var h := PackedStringArray(["Content-Type: application/json"])
@@ -194,7 +194,7 @@ func _poll() -> void:
 			_timer.stop()
 			_apply_user(str(data["token"]), data["user"])
 			GameSettings.save()
-			RaceDb.fetch_online("canyon_run"))
+			RaceDb.fetch_online(GameSettings.selected_track))
 	if http.request("%s/api/auth/poll?state=%s" % [BASE, _state]) != OK:
 		http.queue_free()
 

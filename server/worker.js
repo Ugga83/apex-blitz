@@ -1,5 +1,5 @@
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
-const TRACKS = new Set(["canyon_run"]);
+const TRACKS = new Set(["canyon_run", "undersea_run"]);
 const KEEP = 100;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -170,6 +170,15 @@ export default {
       const track = url.searchParams.get("track") || "";
       if (!TRACKS.has(track)) return json({ error: "track" }, 400);
       const limit = Math.min(parseInt(url.searchParams.get("limit") || "10", 10) || 10, 50);
+      if (url.searchParams.get("season")) {
+        // Sezóna = kalendářní měsíc (Praha); nejlepší čas každého hráče.
+        const season = dayOf(Date.now()).slice(0, 7);
+        const { results } = await env.DB.prepare(
+          "SELECT name, time, color, date, ts FROM season WHERE season = ? AND track = ? ORDER BY time ASC LIMIT ?"
+        ).bind(season, track, limit).all();
+        const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM season WHERE season = ? AND track = ?").bind(season, track).first("n");
+        return json({ rows: results, total, season });
+      }
       const { results } = await env.DB.prepare(
         "SELECT name, time, color, date, ts FROM times WHERE track = ? ORDER BY time ASC LIMIT ?"
       ).bind(track, limit).all();
@@ -204,6 +213,11 @@ export default {
         "ON CONFLICT(day, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
         "color = excluded.color, ts = excluded.ts, ghost = excluded.ghost WHERE excluded.time < daily.time"
       ).bind(today, track, pkey, name, time, color, ts, ghost).run();
+      await env.DB.prepare(
+        "INSERT INTO season (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?) " +
+        "ON CONFLICT(season, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
+        "color = excluded.color, date = excluded.date, ts = excluded.ts WHERE excluded.time < season.time"
+      ).bind(today.slice(0, 7), track, pkey, name, time, color, date, ts).run();
       await env.DB.prepare("DELETE FROM daily WHERE day < ?").bind(shiftDay(today, -8)).run();
       if (ghost) {
         await env.DB.prepare(

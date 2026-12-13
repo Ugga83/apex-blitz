@@ -10,14 +10,20 @@ const KEEP_PER_TRACK := 50
 ## Společná online tabulka (Cloudflare Worker + D1).
 const API_URL := "https://apex-blitz.vladimir-madar.workers.dev/api/times"
 const API_BASE := "https://apex-blitz.vladimir-madar.workers.dev/api"
+## Přípona klíče trati pro zkušební 3D fyziku: časy jsou jen lokální, na server se neposílají ani nestahují.
+const LOCAL_SUFFIX := "@vb3d"
 
 ## Vyvolá se po načtení společné tabulky trati.
 signal online_updated(track_id: String)
 ## Vyvolá se po načtení stupňů vítězů předchozího dne.
 signal podium_updated(track_id: String)
+## Vyvolá se po načtení sezónní tabulky (aktuální měsíc).
+signal season_updated(track_id: String)
 
 ## Poslední načtená společná tabulka: track_id -> {"rows": Array, "total": int}
 var online: Dictionary = {}
+## Sezónní tabulka: track_id -> {"rows": Array, "total": int, "season": String ("YYYY-MM")}
+var online_season: Dictionary = {}
 ## Stupně vítězů předchozího dne: track_id -> {"day": String, "rows": Array (max 3), "players": int}
 var podium: Dictionary = {}
 
@@ -41,6 +47,8 @@ func _flush_unsent() -> void:
 
 ## Načte společnou TOP 10 trati ze serveru; při chybě zůstane lokální tabulka.
 func fetch_online(track_id: String) -> void:
+	if is_local_only(track_id):
+		return
 	var http := HTTPRequest.new()
 	http.timeout = 8.0
 	add_child(http)
@@ -56,14 +64,40 @@ func fetch_online(track_id: String) -> void:
 		http.queue_free()
 
 
-## Stupně vítězů: tři nejlepší piloti předchozího závodního dne (počítá se podle času v Praze).
-func fetch_podium(track_id: String) -> void:
+## Načte sezónní TOP 10 (nejlepší časy aktuálního měsíce).
+func fetch_season(track_id: String) -> void:
+	if is_local_only(track_id):
+		return
 	var http := HTTPRequest.new()
 	http.timeout = 8.0
 	add_child(http)
 	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 		http.queue_free()
 		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			online_season[track_id] = {"rows": data["rows"], "total": int(data.get("total", 0)),
+				"season": str(data.get("season", ""))}
+			season_updated.emit(track_id))
+	if http.request("%s?track=%s&limit=10&season=1" % [API_URL, track_id]) != OK:
+		http.queue_free()
+
+
+## Stupně vítězů: tři nejlepší piloti předchozího závodního dne (počítá se podle času v Praze).
+func fetch_podium(track_id: String) -> void:
+	if is_local_only(track_id):
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			# Offline nebo server trať nezná: ať se nezobrazuje věčné „Načítám“.
+			if not podium.has(track_id):
+				podium[track_id] = {"day": "", "rows": [], "players": 0, "failed": true}
+				podium_updated.emit(track_id)
 			return
 		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
 		if data is Dictionary and data.get("rows") is Array:
@@ -76,6 +110,9 @@ func fetch_podium(track_id: String) -> void:
 ## Stáhne ducha soupeře: kind "yesterday" = nejrychlejší duch včerejška, "record" = nejrychlejší duch vůbec.
 ## `done` dostane {"name","time","color","pos","head","prog","stride"} nebo prázdný slovník (není duch / offline).
 func fetch_ghost(track_id: String, kind: String, done: Callable) -> void:
+	if is_local_only(track_id):
+		done.call({})
+		return
 	var http := HTTPRequest.new()
 	http.timeout = 15.0
 	add_child(http)
@@ -101,7 +138,14 @@ func fetch_ghost(track_id: String, kind: String, done: Callable) -> void:
 		done.call({})
 
 
+static func is_local_only(track_id: String) -> bool:
+	return track_id.ends_with(LOCAL_SUFFIX)
+
+
 func _push_online(row: Dictionary, ghost := "") -> void:
+	if is_local_only(str(row.get("track", ""))):
+		row["sent"] = true
+		return
 	if row.get("pushing", false):
 		return
 	row["pushing"] = true
@@ -117,7 +161,8 @@ func _push_online(row: Dictionary, ghost := "") -> void:
 		elif result == HTTPRequest.RESULT_SUCCESS and code >= 400 and code < 500 and code != 401:
 			row["sent"] = true  # server jízdu odmítl natrvalo, nemá smysl opakovat
 			_save()
-		fetch_online(row["track"]))
+		fetch_online(row["track"])
+		fetch_season(row["track"]))
 	var payload := {"track": row["track"], "name": row["name"], "time": row["time"],
 		"color": row["color"], "date": row["date"]}
 	if ghost != "":

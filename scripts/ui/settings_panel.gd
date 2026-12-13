@@ -23,6 +23,10 @@ func _ready() -> void:
 		func(on: bool) -> void: GameSettings.haptics = on))
 	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
+	box.add_child(_check("Zkušební 3D fyzika auta (jen lokálně, od dalšího závodu)",
+		GameSettings.physics_mode == GameSettings.PHYSICS_VEHICLE3D,
+		func(on: bool) -> void:
+			GameSettings.physics_mode = GameSettings.PHYSICS_VEHICLE3D if on else GameSettings.PHYSICS_2D))
 
 	var acc_label := UiKit.label("", 18, UiKit.DIM)
 	box.add_child(acc_label)

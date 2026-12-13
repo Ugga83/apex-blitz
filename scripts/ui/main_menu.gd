@@ -9,6 +9,8 @@ var _podium: PodiumView
 var _pages: Dictionary = {}
 var _current := "main"
 var _t := 0.0
+var _track_label: Label
+var _track_desc: Label
 
 
 func _ready() -> void:
@@ -61,6 +63,24 @@ func _build_main() -> Control:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 14)
 	box.add_child(gap)
+	var pick := HBoxContainer.new()
+	pick.add_theme_constant_override("separation", 8)
+	var prev := UiKit.button("‹", 28, Vector2(64, 58))
+	prev.pressed.connect(_change_track.bind(-1))
+	pick.add_child(prev)
+	var tbox := VBoxContainer.new()
+	tbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tbox.add_theme_constant_override("separation", 0)
+	_track_label = UiKit.label("", 26, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	tbox.add_child(_track_label)
+	_track_desc = UiKit.label("", 15, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+	tbox.add_child(_track_desc)
+	pick.add_child(tbox)
+	var next := UiKit.button("›", 28, Vector2(64, 58))
+	next.pressed.connect(_change_track.bind(1))
+	pick.add_child(next)
+	box.add_child(pick)
+	_update_track_label()
 	var play := UiKit.button("▶   HRÁT", 32, Vector2(0, 70))
 	play.pressed.connect(_play)
 	box.add_child(play)
@@ -69,6 +89,7 @@ func _build_main() -> Control:
 	box.add_child(garage)
 	var hof := UiKit.button("Hall of Fame", 26, Vector2(0, 58))
 	hof.pressed.connect(func() -> void:
+		(_pages["hof"] as HallOfFamePanel).select_current()
 		(_pages["hof"] as HallOfFamePanel).refresh()
 		_show("hof"))
 	box.add_child(hof)
@@ -129,6 +150,21 @@ func _draw() -> void:
 		draw_line(Vector2(size.x * 0.5, horizon), Vector2(x, size.y), Color(0.9, 0.3, 0.7, 0.3), 2.0)
 	# Přední tmavý závoj pod panely, aby byl text čitelný.
 	draw_rect(Rect2(0, 0, 520, size.y), Color(0, 0, 0, 0.3))
+
+
+func _change_track(dir: int) -> void:
+	var cat := TrackLayouts.catalog()
+	var i := cat.find_custom(func(t: Dictionary) -> bool: return t["id"] == GameSettings.selected_track)
+	GameSettings.selected_track = cat[posmod(i + dir, cat.size())]["id"]
+	GameSettings.save()
+	_update_track_label()
+	_podium.refresh()
+
+
+func _update_track_label() -> void:
+	var info := TrackLayouts.info(GameSettings.selected_track)
+	_track_label.text = str(info["name"])
+	_track_desc.text = "%s  ·  %.1f km" % [info["desc"], float(info["length"]) / 10000.0]
 
 
 func _play() -> void:

@@ -55,6 +55,10 @@ var sector_t := 0.0
 var _sector_title := ""
 var _sector_delta := ""
 var _sector_col := Color.WHITE
+## Záblesk obrazovky po checkpointu (zelená = rychleji, červená = pomaleji).
+var _flash_t := 0.0
+var _flash_k := 0.0
+var _flash_col := Color.WHITE
 
 
 func _ready() -> void:
@@ -115,6 +119,7 @@ func _process(dt: float) -> void:
 	_prev_countdown = countdown
 	_go_t = maxf(_go_t - dt, 0.0)
 	sector_t = maxf(sector_t - dt, 0.0)
+	_flash_t = maxf(_flash_t - dt / 1.1, 0.0)
 	queue_redraw()
 
 
@@ -129,6 +134,8 @@ func _draw() -> void:
 	_draw_speed_panel(vp)
 	if _show_table and not finished:
 		_draw_table(Rect2(vp * 0.5 - Vector2(190, 160), Vector2(380, 340)), -1)
+	if _flash_t > 0.0 and not finished:
+		_draw_flash(vp)
 	if sector_t > 0.0 and not finished:
 		_draw_sector(vp)
 	if countdown > 0.0:
@@ -150,17 +157,36 @@ func show_sector(idx: int, split: float, delta: float) -> void:
 		_sector_delta = "%s%.2f" % ["+" if delta >= 0.0 else "-", absf(delta)]
 		_sector_col = Color(1.0, 0.35, 0.3) if delta > 0.0 else Color(0.35, 1.0, 0.5)
 	sector_t = 2.6
+	_flash_t = 1.0
+	# Síla záblesku roste s rozdílem (1,5 s = plná).
+	_flash_k = 0.45 if is_nan(delta) else clampf(0.5 + absf(delta) / 1.5, 0.5, 1.0)
+	_flash_col = Color(UiKit.NEON_CYAN) if is_nan(delta) else _sector_col
+
+
+## Barevný záblesk přes celou obrazovku: závoj + zářivé okraje, rychle doznívá.
+func _draw_flash(vp: Vector2) -> void:
+	var k := _flash_k * _flash_t * _flash_t
+	draw_rect(Rect2(Vector2.ZERO, vp), Color(_flash_col, 0.30 * k))
+	var steps := 8
+	var band := minf(vp.x, vp.y) * 0.28 / steps
+	for i in steps:
+		var al := 0.55 * k * (1.0 - float(i) / steps)
+		var d := band * i
+		draw_rect(Rect2(0, d, vp.x, band), Color(_flash_col, al))
+		draw_rect(Rect2(0, vp.y - d - band, vp.x, band), Color(_flash_col, al))
+		draw_rect(Rect2(d, 0, band, vp.y), Color(_flash_col, al))
+		draw_rect(Rect2(vp.x - d - band, 0, band, vp.y), Color(_flash_col, al))
 
 
 func _draw_sector(vp: Vector2) -> void:
 	var a := clampf(sector_t / 0.5, 0.0, 1.0)
 	var cx := vp.x * 0.5
-	var r := Rect2(cx - 150, 74, 300, 78 if _sector_delta != "" else 40)
+	var r := Rect2(cx - 190, 74, 380, 130 if _sector_delta != "" else 44)
 	draw_style_box(_sb_cyan, r)
-	_text(Vector2(cx - 140, 100), _sector_title, 22, Color(UiKit.NEON_CYAN, a), HORIZONTAL_ALIGNMENT_CENTER, 280.0)
+	_text(Vector2(cx - 180, 102), _sector_title, 24, Color(UiKit.NEON_CYAN, a), HORIZONTAL_ALIGNMENT_CENTER, 360.0)
 	if _sector_delta != "":
-		_glow_text(Vector2(cx - 140, 142), _sector_delta, 40, Color(_sector_col, a), Color(_sector_col, a),
-			HORIZONTAL_ALIGNMENT_CENTER, 280.0, UiKit.number_font())
+		_glow_text(Vector2(cx - 180, 184), _sector_delta, 78, Color(_sector_col, a), Color(_sector_col, a),
+			HORIZONTAL_ALIGNMENT_CENTER, 360.0, UiKit.number_font())
 
 
 func _glow_text(pos: Vector2, text: String, font_size: int, color: Color, glow: Color,

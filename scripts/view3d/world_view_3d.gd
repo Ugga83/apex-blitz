@@ -23,6 +23,9 @@ const START_LIGHT := Color(1.0, 0.08, 0.05)
 const ASPHALT_BRIGHT := 1.2  # vyrovná ztmavení texturou (průměr ~0.8)
 ## Startovní brána stojí 30 m před startem, aby ji kamera za autem viděla celou (se semaforem).
 const START_GATE_PX := 300.0
+## Počet sektorů (shodný s physics_sandbox.SECTORS); mezi nimi stojí brány checkpointů.
+const CHECKPOINTS := 3
+const CHECKPOINT_COL := Color(0.25, 1.0, 0.55)
 const RUNUP_STEPS := 20  # rozjezd před startem: 20 × 4 m
 const RUNUP_STEP_PX := 40.0
 const ASPHALT_TILE_M := 20.0  # délka jedné dlaždice textury asfaltu (m)
@@ -1045,16 +1048,11 @@ func _frame_at(o: float) -> Array:
 	return [c, t, Vector3(-t.z, 0.0, t.x)]
 
 
-## Neonové portály přes trať (kromě nadjezdu a podjezdu).
+## Brány checkpointů (hranice sektorů, CHECKPOINTS - 1 bran): zelený neonový portál.
+## Jiné brány na trati nejsou.
 func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
-	var count := 9
-	for k in count:
-		var o := _total * (k + 0.15) / count
-		if absf(track.get_height(o)) > 1.0 or absf(track.get_height(o - 400.0)) > 1.0 \
-				or absf(track.get_height(o + 400.0)) > 1.0:
-			continue
-		if track.under_offset >= 0.0 and absf(fposmod(o - track.under_offset + _total * 0.5, _total) - _total * 0.5) < 1500.0:
-			continue
+	for k in range(1, CHECKPOINTS):
+		var o := _total * k / CHECKPOINTS
 		var f := _frame_at(o)
 		var c: Vector3 = f[0]
 		var t: Vector3 = f[1]
@@ -1065,13 +1063,16 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 			_add_obstacle(o, sd * reach / PX_TO_M, 7.0)
 			Scenery3D.obox(st, c + n * reach * sd, t, n, 1.2, h, 1.2, 0.8,
 				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+			Scenery3D.obox(neon, c + n * reach * sd - t * 0.65, t, n, 0.1, h, 0.5, 1.0,
+				CHECKPOINT_COL, CHECKPOINT_COL)
 		Scenery3D.obox(st, c + Vector3.UP * h, t, n, 1.4, 1.1, reach * 2.0 + 1.2, 1.0,
 			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
-		var col := NEON_PURPLE if k % 2 == 0 else NEON_BLUE
-		Scenery3D.obox(neon, c + Vector3.UP * (h - 0.05) - t * 0.75, t, n, 0.12, 0.12,
-			reach * 2.0, 1.0, col, col)
-		Scenery3D.obox(neon, c + Vector3.UP * (h + 1.1) - t * 0.75, t, n, 0.12, 0.12,
-			reach * 2.0, 1.0, col, col)
+		Scenery3D.obox(neon, c + Vector3.UP * (h - 0.05) - t * 0.75, t, n, 0.16, 0.16,
+			reach * 2.0, 1.0, CHECKPOINT_COL, CHECKPOINT_COL)
+		Scenery3D.obox(neon, c + Vector3.UP * (h + 3.2) - t * 0.75, t, n, 0.16, 0.16,
+			reach * 2.0, 1.0, CHECKPOINT_COL, CHECKPOINT_COL)
+		Scenery3D.obox(neon, c + Vector3.UP * (h + 1.65) - t * 0.75, t, n, 0.1, 1.5,
+			reach * 2.0 - 1.0, 1.0, CHECKPOINT_COL.darkened(0.55), CHECKPOINT_COL.darkened(0.55))
 
 
 ## Sloupy veřejného osvětlení se žlutým světlem, střídavě po obou stranách.

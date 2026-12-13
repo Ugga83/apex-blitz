@@ -31,14 +31,14 @@ const DAMP_RELAXATION := 1.3
 const ROLL_INFLUENCE := 0.02
 
 # --- Grip ------------------------------------------------------------------------------------
-const GRIP_FRONT := 5.0
-const GRIP_REAR := 5.4
+const GRIP_FRONT := 10.0
+const GRIP_REAR := 10.8
 ## Zadní kola při driftu (násobek gripu).
 const DRIFT_REAR_GRIP := 0.6
 ## Přítlak: F = k·v² (N, v v m/s). Při 80 m/s ≈ 1,6× tíha auta.
 const DOWNFORCE := 1.5
 ## Max. boční zrychlení, na které omezovač rejdu dovolí zatáčet (m/s²).
-const LATERAL_LIMIT := 60.0
+const LATERAL_LIMIT := 150.0
 const DRIFT_LATERAL_BONUS := 1.3
 ## Brzdná síla (jednotky VehicleBody3D.brake).
 ## Cílový úhel smyku při driftu (rad) a síla asistenta, který smyk drží v mezích (rad/s² na rad).

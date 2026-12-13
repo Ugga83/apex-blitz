@@ -210,10 +210,12 @@ func _physics_process(dt: float) -> void:
 		_countdown = maxf(_countdown - dt, 0.0)
 		race_hud.countdown = _countdown
 		var n := ceili(_countdown)
+		view.start_lights(4 - n)
 		if n < _last_beep:
 			_last_beep = n
 			AudioManager.sfx("go" if n == 0 else "beep")
 		if _countdown == 0.0:
+			view.start_lights(4, true)
 			car.frozen = false
 			car.input.enabled = true
 		return
@@ -306,6 +308,7 @@ func _restart() -> void:
 	_countdown = COUNTDOWN
 	_last_beep = 4
 	race_hud.countdown = COUNTDOWN
+	view.start_lights(1)
 	car.reset_to(track.get_start_transform())
 	_elapsed = 0.0
 	_finished = false

@@ -169,6 +169,49 @@ static func make_sand_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(out)
 
 
+## Asfalt: [albedo, normal map]. Šířka textury = celá šířka asfaltu (u 0–1), výška = jedna
+## dlaždice podél trati. Dvě tmavší stopy pneumatik v jízdních pruzích (u ≈ 0.275 / 0.725,
+## shodně s fialovými čárami), jemné zrno a světlé kamínky. Albedo je ve světlech 0.55–0.9,
+## aby se dalo použít i jako roughness (tmavší stopy = lesklejší).
+static func make_asphalt_textures() -> Array:
+	var w := 128
+	var h := 256
+	var grain := FastNoiseLite.new()
+	grain.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	grain.frequency = 0.18
+	grain.fractal_octaves = 3
+	var gi := grain.get_seamless_image(w, h)
+	var streak := FastNoiseLite.new()
+	streak.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	streak.frequency = 0.02
+	var si := streak.get_seamless_image(w, h)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var albedo := Image.create_empty(w, h, false, Image.FORMAT_RGB8)
+	var bump := Image.create_empty(w, h, false, Image.FORMAT_L8)
+	for y in h:
+		for x in w:
+			var u := float(x) / float(w)
+			var g := gi.get_pixel(x, y).r  # 0..1
+			var v := 0.78 + (g - 0.5) * 0.05
+			var tracks := 0.0
+			for c: float in [0.275, 0.725]:
+				var d := (u - c) / 0.07
+				tracks += exp(-d * d)
+			# Nesouvislé, „potrhané“ stopy: síla se mění podél trati.
+			var sv := 0.55 + 0.45 * si.get_pixel(x, y).r
+			v *= 1.0 - 0.36 * clampf(tracks, 0.0, 1.0) * sv
+			if rng.randf() < 0.005:
+				v = minf(v * 1.12, 0.95)
+			v = clampf(v, 0.0, 1.0)
+			albedo.set_pixel(x, y, Color(v, v, v * 1.02))
+			bump.set_pixel(x, y, Color(g, g, g))
+	albedo.generate_mipmaps()
+	bump.bump_map_to_normal_map(3.0)
+	bump.generate_mipmaps()
+	return [ImageTexture.create_from_image(albedo), ImageTexture.create_from_image(bump)]
+
+
 ## Měkká záře (slunce, svítidla) – radiální přechod.
 static func make_halo_texture() -> GradientTexture2D:
 	var g := Gradient.new()

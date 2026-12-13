@@ -13,9 +13,19 @@ const ASPHALT_A := Color(0.17, 0.17, 0.2)
 const ASPHALT_B := Color(0.2, 0.2, 0.235)
 const RED := Color(0.85, 0.1, 0.1)
 const WHITE := Color(0.95, 0.95, 0.95)
-const NEON_BLUE := Color(0.25, 0.6, 1.6)
-const NEON_PURPLE := Color(1.2, 0.3, 1.5)
-const NEON_BOOST := Color(0.3, 1.7, 1.3)
+## Barvy vrcholů se ukládají jako 8bit (max 1.0), takže neon je v rozsahu 0–1
+## a „přesvit“ nad 1.0 (glow, odlesk) dodává NEON_GAIN na materiálu.
+const NEON_BLUE := Color(0.037, 0.637, 0.871)  # #36D1F0
+const NEON_PURPLE := Color(0.694, 0.061, 0.863)  # #D946EF
+const NEON_BOOST := Color(0.18, 1.0, 0.76)
+const NEON_GAIN := 1.9
+const START_LIGHT := Color(1.0, 0.08, 0.05)
+const ASPHALT_BRIGHT := 1.2  # vyrovná ztmavení texturou (průměr ~0.8)
+## Startovní brána stojí 30 m před startem, aby ji kamera za autem viděla celou (se semaforem).
+const START_GATE_PX := 300.0
+const RUNUP_STEPS := 20  # rozjezd před startem: 20 × 4 m
+const RUNUP_STEP_PX := 40.0
+const ASPHALT_TILE_M := 20.0  # délka jedné dlaždice textury asfaltu (m)
 const SAND := Color(0.78, 0.5, 0.28)
 const TUBE_R := 26.0  # poloměr skleněného tubusu na Undersea (m)
 const TUBE_CY := 8.0  # výška středu tubusu nad vozovkou (m)
@@ -27,13 +37,16 @@ const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 ## Vzhled prostředí podle `theme` tratě (TrackLayouts.CATALOG).
 const THEMES := {
 	"sunset": {
-		"sky_top": Color(0.16, 0.26, 0.55), "sky_horizon": Color(1.0, 0.58, 0.28),
+		"sky_top": Color(0.16, 0.26, 0.55), "sky_horizon": Color(0.957, 0.604, 0.243),  # #F49A3E
 		"ground_horizon": Color(0.95, 0.52, 0.26), "ground_bottom": Color(0.35, 0.2, 0.18),
 		"ambient": Color(1.0, 0.7, 0.55), "ambient_energy": 0.4,
 		"fog": Color(1.0, 0.62, 0.36), "fog_density": 0.0004,
 		"sun": Color(1.0, 0.66, 0.38), "sun_energy": 1.35, "sun_rot": Vector3(-11.0, -38.0, 0.0),
-		"ground_tint": Color(1, 1, 1), "halo": true, "lamp": Color(1.9, 1.25, 0.6),
+		"ground_tint": Color(1, 1, 1), "halo": true, "lamp": Color(1.0, 0.66, 0.32),
 		"runoff": Color(0.686, 0.56, 0.466), "wall": RED,
+		# Tonemapper a měkké dlouhé stíny nízkého slunce (jen jedno okno stínu = levné na mobilu).
+		"tonemap": Environment.TONE_MAPPER_ACES, "exposure": 1.0, "white": 6.0,
+		"shadows": true, "shadow_dist": 120.0,
 	},
 	"sea": {
 		"sky_top": Color(0.0, 0.12, 0.3), "sky_horizon": Color(0.05, 0.55, 0.7),
@@ -41,8 +54,10 @@ const THEMES := {
 		"ambient": Color(0.4, 0.8, 0.95), "ambient_energy": 0.6,
 		"fog": Color(0.02, 0.33, 0.47), "fog_density": 0.0017,
 		"sun": Color(0.7, 0.95, 1.0), "sun_energy": 1.1, "sun_rot": Vector3(-68.0, 30.0, 0.0),
-		"ground_tint": Color(1, 1, 1), "halo": false, "lamp": Color(0.5, 1.9, 1.5),
+		"ground_tint": Color(1, 1, 1), "halo": false, "lamp": Color(0.26, 1.0, 0.79),
 		"runoff": Color(0.16, 0.38, 0.45), "wall": Color(0.05, 0.6, 0.75),
+		"tonemap": Environment.TONE_MAPPER_FILMIC, "exposure": 0.9, "white": 6.0,
+		"shadows": false, "shadow_dist": 100.0,
 	},
 }
 @export var track: SplineTrack
@@ -51,6 +66,8 @@ const THEMES := {
 
 var car_model: CarModel3D
 var _env: Environment
+var _start_lamps: Array[StandardMaterial3D] = []
+var _green_t := 0.0
 
 var _pts := PackedVector2Array()
 var _nrm := PackedVector2Array()
@@ -90,7 +107,7 @@ func apply_quality() -> void:
 	if _env == null:
 		return
 	var hi := GameSettings.quality >= 2
-	_env.glow_enabled = hi
+	_env.glow_enabled = hi  # na nízké kvalitě glow v Compatibility nebylo vidět (LDR), jen by stálo výkon
 	_env.adjustment_enabled = hi
 
 
@@ -120,8 +137,9 @@ func _build_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = th["ambient"]
 	env.ambient_light_energy = th["ambient_energy"]
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.9
+	env.tonemap_mode = th["tonemap"]
+	env.tonemap_exposure = th["exposure"]
+	env.tonemap_white = th["white"]
 	env.fog_enabled = true
 	env.fog_light_color = th["fog"]
 	env.fog_density = th["fog_density"]
@@ -143,6 +161,16 @@ func _build_environment() -> void:
 	sun.rotation_degrees = th["sun_rot"]  # nízké slunce / měsíc
 	sun.light_color = th["sun"]
 	sun.light_energy = th["sun_energy"]
+	if th["shadows"]:
+		# Jediné okno stínu (ORTHOGONAL), menší atlas: nízké slunce dává dlouhé stíny
+		# sloupů, bran a kaňonu; vyšší bias kvůli ostrému úhlu dopadu na vozovku.
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
+		sun.shadow_enabled = true
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = th["shadow_dist"]
+		sun.shadow_bias = 0.08
+		sun.shadow_normal_bias = 2.0
+		sun.shadow_blur = 2.0
 	add_child(sun)
 	# Záře slunce (náhrada lens flare): billboard ve směru slunce, bez mlhy.
 	if not th.get("halo", true):
@@ -161,6 +189,7 @@ func _build_environment() -> void:
 	hq.material = hm
 	halo.mesh = hq
 	halo.position = sun.basis.z * 2900.0
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # jinak by zastínil celou scénu
 	halo.top_level = false
 	add_child(halo)
 
@@ -182,6 +211,13 @@ func _build_track() -> void:
 			acc += baked[k].distance_to(baked[k - 1])
 		cum.append(acc)
 	_pts_off.clear()
+	# Rozjezd před startem: rovný úsek se zdmi a obrubníky (jen vizuálně, záporné offsety),
+	# aby za autem nekončila silnice uprostřed písku.
+	if track.open_track and baked.size() > 2:
+		var back := (baked[0] - baked[mini(2, baked.size() - 1)]).normalized()
+		for k in range(RUNUP_STEPS, 0, -1):
+			_pts.append(baked[0] + back * RUNUP_STEP_PX * float(k))
+			_pts_off.append(-RUNUP_STEP_PX * float(k))
 	for i in range(0, baked.size(), STRIDE):
 		_pts.append(baked[i])
 		_pts_off.append(cum[i])
@@ -209,7 +245,7 @@ func _build_track() -> void:
 		_tan[i] = t
 		_nrm[i] = Vector2(-t.y, t.x)
 		_off[i] = _pts_off[i]
-		_h[i] = track.get_height(_off[i])
+		_h[i] = track.get_height(maxf(_off[i], 0.0))
 		lo = lo.min(_pts[i])
 		hi = hi.max(_pts[i])
 	var c2 := (lo + hi) * 0.5 + _origin
@@ -225,6 +261,8 @@ func _build_track() -> void:
 	road.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var neon := SurfaceTool.new()  # svítící (unshaded) pruhy a šipky
 	neon.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var asph_st := SurfaceTool.new()  # asfalt s UV (textura se stopami pneumatik)
+	asph_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# Otevřená trať nemá spojku konec → začátek (segmenty jen mezi sousedy).
 	var segs := n if not track.open_track else n - 1
@@ -232,8 +270,16 @@ func _build_track() -> void:
 	var th_wall: Color = _theme()["wall"]
 	for i in segs:
 		var j := (i + 1) % n
-		var asph := ASPHALT_A if (i / 6) % 2 == 0 else ASPHALT_B
-		_q(road, _p(i, -a, 0.0), _p(i, a, 0.0), _p(j, -a, 0.0), _p(j, a, 0.0), up, asph)
+		var asph := (ASPHALT_A if (i / 6) % 2 == 0 else ASPHALT_B) * ASPHALT_BRIGHT
+		# u = napříč (0–1 přes asfalt), v = ujetá vzdálenost / délka dlaždice textury.
+		var v0 := _off[i] * PX_TO_M / ASPHALT_TILE_M
+		var v1 := (_off[i] + _p(i, 0.0, 0.0).distance_to(_p(j, 0.0, 0.0)) / PX_TO_M) * PX_TO_M / ASPHALT_TILE_M
+		var pa := _p(i, -a, 0.0)
+		var pb := _p(i, a, 0.0)
+		var pc := _p(j, -a, 0.0)
+		var pd := _p(j, a, 0.0)
+		Scenery3D.tri(asph_st, pa, pb, pc, up, asph, asph, asph, Vector2(0, v0), Vector2(1, v0), Vector2(0, v1))
+		Scenery3D.tri(asph_st, pb, pd, pc, up, asph, asph, asph, Vector2(1, v0), Vector2(1, v1), Vector2(0, v1))
 		# Neonové okraje (modré) a pruhy jízdních pruhů (fialové, čárkované).
 		for s: float in [-1.0, 1.0]:
 			_q(neon, _p(i, s * (a - 6.0), 0.05), _p(i, s * (a - 12.0), 0.05),
@@ -273,14 +319,33 @@ func _build_track() -> void:
 			_arrow(neon, o + k * 70.0)
 
 	# Startovní čára a brána s cílovými vlajkami (u otevřené trati i cílová brána na konci).
-	_start_line(road, 0.0)
+	_start_line(road, START_GATE_PX, true)
 	if track.open_track:
-		_start_line(road, _total)
+		_start_line(road, _total, false)
 	_build_pillars(road)
 	if not _is_sea():
 		_build_stands(road)
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
+
+	asph_st.generate_tangents()
+	var asph_tex := Scenery3D.make_asphalt_textures()
+	var asph_mat := StandardMaterial3D.new()
+	asph_mat.vertex_color_use_as_albedo = true
+	asph_mat.albedo_texture = asph_tex[0]
+	asph_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Světlejší (hrubší) zrno, stopy pneumatik jsou tmavší = lesklejší (roughness z téhož kanálu).
+	asph_mat.roughness = 1.0
+	asph_mat.roughness_texture = asph_tex[0]
+	asph_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	asph_mat.normal_enabled = true
+	asph_mat.normal_texture = asph_tex[1]
+	asph_mat.normal_scale = 0.12
+	asph_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ai := MeshInstance3D.new()
+	ai.mesh = asph_st.commit()
+	ai.material_override = asph_mat
+	add_child(ai)
 
 	var road_mat := StandardMaterial3D.new()
 	road_mat.vertex_color_use_as_albedo = true
@@ -291,9 +356,7 @@ func _build_track() -> void:
 	mi.material_override = road_mat
 	add_child(mi)
 
-	var neon_mat := StandardMaterial3D.new()
-	neon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	neon_mat.vertex_color_use_as_albedo = true
+	var neon_mat := _neon_material()
 	neon_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var ni := MeshInstance3D.new()
 	ni.mesh = neon.commit()
@@ -444,9 +507,7 @@ func _build_canyon_and_city() -> void:
 	ti.material_override = tower_mat
 	add_child(ti)
 
-	var neon_mat := StandardMaterial3D.new()
-	neon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	neon_mat.vertex_color_use_as_albedo = true
+	var neon_mat := _neon_material()
 	var nm := MeshInstance3D.new()
 	nm.mesh = neon.commit()
 	nm.material_override = neon_mat
@@ -700,12 +761,12 @@ func _arrow(st: SurfaceTool, o: float) -> void:
 
 
 ## Startovní/cílová brána v ujeté vzdálenosti `o` (px): bílý pruh na trati + brána s šachovnicí.
-func _start_line(st: SurfaceTool, o: float) -> void:
+func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 	var a := track.half_width - track.curb_width
 	var f := _frame_at(o)
 	var t0: Vector3 = f[1]
 	var n0: Vector3 = f[2]
-	var sgn := 1.0 if o <= 0.0 else -1.0  # start: pruh dopředu; cíl: pruh dozadu (před cílem)
+	var sgn := 1.0 if is_start else -1.0  # start: pruh dopředu; cíl: pruh dozadu (před cílem)
 	Scenery3D.quad(st, _at(o, -a, 0.07), _at(o, a, 0.07), _at(o + 20.0 * sgn, -a, 0.07),
 		_at(o + 20.0 * sgn, a, 0.07), Vector3.UP, WHITE, WHITE)
 	# Brána: dva sloupy a nad nimi pruh s šachovnicí (samostatný mesh).
@@ -720,6 +781,29 @@ func _start_line(st: SurfaceTool, o: float) -> void:
 	var beam_n := (right - left).normalized()
 	Scenery3D.obox(st, (left + right) * 0.5 - Vector3.UP * 1.2, t0, beam_n, 1.6, 1.8,
 		left.distance_to(right), 1.0, RED, RED)
+	# Startovní semafor: tmavé pouzdro na přední straně trámu a čtyři lampy (viz start_lights).
+	if is_start:
+		var ctr := _at(o, 0.0, h)
+		Scenery3D.obox(st, ctr + Vector3.UP * -1.25 - t0 * 0.95, t0, n0, 0.35, 1.9, 8.6, 1.0,
+			Color(0.03, 0.03, 0.05), Color(0.05, 0.05, 0.08))
+		_start_lamps.clear()
+		for k in 4:
+			var lamp := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.72
+			sm.height = 1.44
+			sm.radial_segments = 14
+			sm.rings = 7
+			lamp.mesh = sm
+			lamp.position = ctr + Vector3.UP * -0.3 - t0 * 1.15 + n0 * (float(k) - 1.5) * 2.0
+			lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var lm := StandardMaterial3D.new()
+			lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			lm.disable_fog = true
+			lamp.material_override = lm
+			add_child(lamp)
+			_start_lamps.append(lm)
+		start_lights(0)
 	# Cílová šachovnice jako samostatný trojúhelníkový pár s UV.
 	var chk := SurfaceTool.new()
 	chk.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -864,6 +948,37 @@ func _build_lamps(st: SurfaceTool, neon: SurfaceTool) -> void:
 			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
 		Scenery3D.obox(neon, arm - n3 * sd * 0.3 - Vector3.UP * 0.1, t3, n3, 0.6, 0.12, 0.5,
 			1.0, warm, warm)
+
+
+## Startovní semafor: `lit` rozsvítí tolik červených lamp zleva; `green` rozsvítí všechny zeleně
+## a po ~1,2 s je zhasne (start závodu).
+func start_lights(lit: int, green := false) -> void:
+	for i in _start_lamps.size():
+		var m := _start_lamps[i]
+		if green:
+			m.albedo_color = Color(0.3, 2.0, 0.55)
+		elif i < lit:
+			m.albedo_color = Color(1.0, 0.04, 0.02)
+		else:
+			m.albedo_color = Color(0.13, 0.03, 0.03)
+	_green_t = 1.2 if green else 0.0
+
+
+func _process(dt: float) -> void:
+	if _green_t > 0.0:
+		_green_t -= dt
+		if _green_t <= 0.0:
+			start_lights(0)
+
+
+## Svítící (unshaded) materiál s HDR násobkem: hodnoty nad 1.0 rozsvítí glow, kde je zapnutý.
+func _neon_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(NEON_GAIN, NEON_GAIN, NEON_GAIN)
+	m.disable_fog = false
+	return m
 
 
 ## Bod na kolmici k trati: i = index bodu, off = odsun v px, y = výška v m (nad středovou čárou).

@@ -8,8 +8,35 @@ const PURPLE := Color(0.8, 0.4, 1.0)
 const TEXT := Color(0.96, 0.97, 1.0)
 const DIM := Color(0.7, 0.75, 0.9)
 const PANEL_BG := Color(0.03, 0.03, 0.07, 0.86)
+## Arkádový HUD: tmavě šedomodré průhledné panely se zkosenými rohy a neonovým okrajem.
+const NEON_CYAN := Color("36D1F0")
+const NEON_MAGENTA := Color("D946EF")
+const HUD_FILL := Color(0.169, 0.192, 0.231, 0.78)  # #2B313B
+const CUT_TL := 1
+const CUT_TR := 2
+const CUT_BR := 4
+const CUT_BL := 8
+## Šířky tlačítek horní řady uprostřed (Pauza, Restart, Duch, Rekordy) a mezera.
+const TOP_ROW_W := [112.0, 128.0, 148.0, 128.0]
+const TOP_ROW_GAP := 8.0
+const TOP_ROW_H := 42.0
 
 static var _theme: Theme
+static var _num_font: Font
+
+
+## Sportovní font HUD (Rajdhani Bold, OFL); chybějící znaky (↻) dokreslí výchozí font.
+static func number_font() -> Font:
+	if _num_font == null:
+		var f := load("res://resources/fonts/Rajdhani-Bold.ttf") as Font
+		if f == null:
+			_num_font = ThemeDB.fallback_font
+		else:
+			var fv := FontVariation.new()
+			fv.base_font = f
+			fv.fallbacks = [ThemeDB.fallback_font]
+			_num_font = fv
+	return _num_font
 
 
 ## Jediný Theme pro všechna menu (tlačítka, posuvníky, zaškrtávátka, textová pole).
@@ -82,6 +109,53 @@ static func _dot(d: int, c: Color) -> Texture2D:
 			var a := clampf(r - dist, 0.0, 1.0)
 			img.set_pixel(x, y, Color(c, a))
 	return ImageTexture.create_from_image(img)
+
+
+## Panel se zkosenými rohy (StyleBoxFlat s corner_detail 1 = seříznutý roh) a zářícím okrajem.
+static func hud_box(border: Color, fill := HUD_FILL, cut := 12, mask := CUT_TL | CUT_BR,
+		glow := 0.35) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.corner_detail = 1
+	sb.corner_radius_top_left = cut if mask & CUT_TL else 0
+	sb.corner_radius_top_right = cut if mask & CUT_TR else 0
+	sb.corner_radius_bottom_right = cut if mask & CUT_BR else 0
+	sb.corner_radius_bottom_left = cut if mask & CUT_BL else 0
+	sb.shadow_color = Color(border, glow)
+	sb.shadow_size = 6
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	return sb
+
+
+## Tlačítko v arkádovém stylu HUD (skosené rohy, neonový okraj).
+static func hud_button(b: Button, font_size := 18) -> void:
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_override("font", number_font())
+	b.add_theme_font_size_override("font_size", font_size + 4)
+	b.add_theme_color_override("font_color", TEXT)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	b.add_theme_color_override("font_hover_pressed_color", Color.WHITE)
+	var fill := Color(HUD_FILL, 0.88)
+	b.add_theme_stylebox_override("normal", hud_box(Color(NEON_CYAN, 0.85), fill, 9, CUT_TL | CUT_BR, 0.25))
+	b.add_theme_stylebox_override("hover", hud_box(NEON_CYAN, Color(0.22, 0.27, 0.34, 0.92), 9, CUT_TL | CUT_BR, 0.5))
+	b.add_theme_stylebox_override("pressed", hud_box(NEON_MAGENTA, Color(0.25, 0.14, 0.3, 0.95), 9, CUT_TL | CUT_BR, 0.55))
+	b.add_theme_stylebox_override("hover_pressed", hud_box(NEON_MAGENTA, Color(0.25, 0.14, 0.3, 0.95), 9, CUT_TL | CUT_BR, 0.55))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+## Levý okraj (px, relativně ke středu) i-tého tlačítka horní řady.
+static func top_row_x(i: int) -> float:
+	var total := TOP_ROW_GAP * float(TOP_ROW_W.size() - 1)
+	for w: float in TOP_ROW_W:
+		total += w
+	var x := -total * 0.5
+	for k in i:
+		x += float(TOP_ROW_W[k]) + TOP_ROW_GAP
+	return x
 
 
 static func panel_style() -> StyleBoxFlat:

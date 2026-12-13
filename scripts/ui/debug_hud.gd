@@ -9,7 +9,7 @@ var car: Car
 
 var _label: Label
 var _restart: Button
-var _ghost_btn: CheckButton
+var _ghost_btn: Button
 
 
 func _ready() -> void:
@@ -26,33 +26,36 @@ func _ready() -> void:
 
 	_restart = Button.new()
 	_restart.text = "↻  RESTART"
-	_restart.focus_mode = Control.FOCUS_NONE
-	_restart.add_theme_font_size_override("font_size", 22)
+	UiKit.hud_button(_restart)
 	_restart.anchor_left = 0.5
 	_restart.anchor_right = 0.5
-	_restart.offset_left = -110
-	_restart.offset_right = 110
+	_restart.offset_left = UiKit.top_row_x(1)
+	_restart.offset_right = UiKit.top_row_x(1) + UiKit.TOP_ROW_W[1]
 	_restart.offset_top = 10
-	_restart.offset_bottom = 62
+	_restart.offset_bottom = 10 + UiKit.TOP_ROW_H
 	_restart.pressed.connect(func() -> void: restart_requested.emit())
 	add_child(_restart)
 
-	_ghost_btn = CheckButton.new()
-	_ghost_btn.text = "Duch"
-	_ghost_btn.focus_mode = Control.FOCUS_NONE
-	_ghost_btn.add_theme_font_size_override("font_size", 20)
+	_ghost_btn = Button.new()
+	_ghost_btn.toggle_mode = true
+	_ghost_btn.text = "DUCH: VYP"
+	UiKit.hud_button(_ghost_btn)
+	# Zapnutý duch = tlačítko ve stavu „pressed“ (fialový okraj), text říká ZAP/VYP.
 	_ghost_btn.anchor_left = 0.5
 	_ghost_btn.anchor_right = 0.5
-	_ghost_btn.offset_left = -60
-	_ghost_btn.offset_right = 60
-	_ghost_btn.offset_top = 66
-	_ghost_btn.offset_bottom = 104
-	_ghost_btn.toggled.connect(func(on: bool) -> void: ghost_toggled.emit(on))
+	_ghost_btn.offset_left = UiKit.top_row_x(2)
+	_ghost_btn.offset_right = UiKit.top_row_x(2) + UiKit.TOP_ROW_W[2]
+	_ghost_btn.offset_top = 10
+	_ghost_btn.offset_bottom = 10 + UiKit.TOP_ROW_H
+	_ghost_btn.toggled.connect(func(on: bool) -> void:
+		_ghost_btn.text = "DUCH: ZAP" if on else "DUCH: VYP"
+		ghost_toggled.emit(on))
 	add_child(_ghost_btn)
 
 
 func set_ghost_state(on: bool) -> void:
 	_ghost_btn.set_pressed_no_signal(on)
+	_ghost_btn.text = "DUCH: ZAP" if on else "DUCH: VYP"
 
 
 func _unhandled_input(event: InputEvent) -> void:

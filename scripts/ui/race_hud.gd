@@ -37,6 +37,7 @@ var records: Records
 var last_rank := -1
 
 var _font: Font
+var _sb_cyan: StyleBoxFlat
 var _again: Button
 var _rec_btn: Button
 var _menu_btn: Button
@@ -53,7 +54,8 @@ var _go_t := 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = ThemeDB.fallback_font
+	_font = UiKit.number_font()
+	_sb_cyan = UiKit.hud_box(UiKit.NEON_CYAN)
 	_again = Button.new()
 	_again.text = "Znovu"
 	_again.focus_mode = Control.FOCUS_NONE
@@ -63,10 +65,9 @@ func _ready() -> void:
 	_again.pressed.connect(func() -> void: restart_requested.emit())
 	add_child(_again)
 	_rec_btn = Button.new()
-	_rec_btn.text = "Rekordy"
-	_rec_btn.focus_mode = Control.FOCUS_NONE
-	_rec_btn.add_theme_font_size_override("font_size", 18)
-	_rec_btn.size = Vector2(120, 38)
+	_rec_btn.text = "REKORDY"
+	UiKit.hud_button(_rec_btn)
+	_rec_btn.size = Vector2(UiKit.TOP_ROW_W[3], UiKit.TOP_ROW_H)
 	_rec_btn.pressed.connect(func() -> void: _show_table = not _show_table)
 	add_child(_rec_btn)
 	# Návrat do hlavního menu z výsledkové obrazovky.
@@ -80,10 +81,9 @@ func _ready() -> void:
 	add_child(_menu_btn)
 	# Pauza (vlevo od středu, mimo zóny ovládání: horní pruh displeje se ignoruje).
 	_pause_btn = Button.new()
-	_pause_btn.text = "II"
-	_pause_btn.focus_mode = Control.FOCUS_NONE
-	_pause_btn.add_theme_font_size_override("font_size", 22)
-	_pause_btn.size = Vector2(56, 52)
+	_pause_btn.text = "II  PAUZA"
+	UiKit.hud_button(_pause_btn)
+	_pause_btn.size = Vector2(UiKit.TOP_ROW_W[0], UiKit.TOP_ROW_H)
 	_pause_btn.pressed.connect(func() -> void: pause_requested.emit())
 	add_child(_pause_btn)
 
@@ -100,11 +100,11 @@ func _process(dt: float) -> void:
 	_again.position = size * 0.5 + Vector2(-110, 168)
 	_rec_btn.visible = not finished
 	_pause_btn.visible = not finished
-	_pause_btn.position = Vector2(size.x * 0.5 - 170, 10)
+	_pause_btn.position = Vector2(size.x * 0.5 + UiKit.top_row_x(0), 10)
 	_menu_btn.visible = finished
 	_menu_btn.position = size * 0.5 + Vector2(-110, 232)
-	# Pod tlačítky Restart (10–62) a Duch (66–104), aby se nepřekrývala.
-	_rec_btn.position = Vector2(size.x * 0.5 - 60, 112)
+	# Horní řada uprostřed: Pauza, Restart, Duch (ty jsou v DebugHud), Rekordy.
+	_rec_btn.position = Vector2(size.x * 0.5 + UiKit.top_row_x(3), 10)
 	if _prev_countdown > 0.0 and countdown <= 0.0:
 		_go_t = 0.9
 	_prev_countdown = countdown
@@ -131,6 +131,15 @@ func _draw() -> void:
 		_draw_result(vp)
 
 
+## Text se zářivým obrysem barvy `glow` (neonový nádech) pod čistým textem.
+func _glow_text(pos: Vector2, text: String, font_size: int, color: Color, glow: Color,
+		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0, font: Font = null) -> void:
+	var f := font if font != null else _font
+	draw_string_outline(f, pos, text, align, width, font_size, 14, Color(glow, 0.16))
+	draw_string_outline(f, pos, text, align, width, font_size, 7, Color(glow, 0.35))
+	draw_string(f, pos, text, align, width, font_size, color)
+
+
 func _text(pos: Vector2, text: String, font_size: int, color := FONT_COLOR,
 		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
 	# Obrys pro čitelnost na jakémkoli pozadí.
@@ -138,75 +147,97 @@ func _text(pos: Vector2, text: String, font_size: int, color := FONT_COLOR,
 	draw_string(_font, pos, text, align, width, font_size, color)
 
 
+## Panel s časem jízdy vlevo nahoře: skosený tmavý panel, neonový okraj, zářící čas.
 func _draw_timer() -> void:
-	draw_rect(Rect2(14, 14, 250, 100), PANEL)
-	draw_rect(Rect2(14, 14, 4, 100), ACCENT)
-	_text(Vector2(30, 70), _fmt(elapsed), 54, FONT_COLOR)
-	_text(Vector2(32, 100), "ČAS JÍZDY", 20, ACCENT)
+	var r := Rect2(14, 12, 276, 90)
+	draw_style_box(_sb_cyan, r)
+	_glow_text(Vector2(30, 66), _fmt(elapsed), 56, Color(0.92, 0.98, 1.0), UiKit.NEON_CYAN,
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, UiKit.number_font())
+	_text(Vector2(34, 92), "ČAS JÍZDY", 19, UiKit.NEON_CYAN)
 
 
 static func _fmt(t: float) -> String:
 	return "%d:%05.2f" % [int(t / 60.0), fmod(t, 60.0)]
 
 
-## Panel trati: délka a nejlepší čas (duch) této tratě.
+## Panel trati: délka a nejlepší čas (duch) této tratě, každý řádek s ikonou.
 func _draw_run_panel() -> void:
-	var h := 126.0 if rival_name != "" else 96.0
-	draw_rect(Rect2(14, 122, 250, h), PANEL)
-	draw_rect(Rect2(14, 122, 4, h), PURPLE)
-	_text(Vector2(30, 150), "DÉLKA TRATĚ", 16, Color(0.7, 0.75, 0.9))
-	_text(Vector2(150, 150), "%.2f km" % (track_length_m / 1000.0), 18, FONT_COLOR,
-		HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+	var h := 118.0 if rival_name != "" else 86.0
+	var r := Rect2(14, 112, 276, h)
+	draw_style_box(_sb_cyan, r)
+	var dim := Color(0.7, 0.78, 0.95)
+	# Řádek 1: délka tratě (ikona cesty se dvěma body).
+	var y1 := r.position.y + 34.0
+	_icon_route(Vector2(r.position.x + 28.0, y1 - 7.0), UiKit.NEON_CYAN)
+	_text(Vector2(r.position.x + 50.0, y1), "DÉLKA TRATĚ", 17, dim)
+	_text(Vector2(r.position.x + 120.0, y1), "%.2f km" % (track_length_m / 1000.0), 20, FONT_COLOR,
+		HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
+	# Řádek 2: duch (stopky).
+	var y2 := y1 + 34.0
+	_icon_stopwatch(Vector2(r.position.x + 28.0, y2 - 7.0), GHOST_COLOR)
 	var best_txt := "--:--.--" if best_time == INF else _fmt(best_time)
-	_text(Vector2(30, 180), "DUCH", 16, GHOST_COLOR)
-	_text(Vector2(150, 180), best_txt, 18, GHOST_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+	_text(Vector2(r.position.x + 50.0, y2), "DUCH", 17, dim)
+	_text(Vector2(r.position.x + 120.0, y2), best_txt, 20, GHOST_COLOR,
+		HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
 	if rival_name != "":
-		_text(Vector2(30, 210), rival_name.to_upper().left(9), 16, RIVAL_COLOR)
-		_text(Vector2(150, 210), _fmt(rival_time), 18, RIVAL_COLOR, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+		var y3 := y2 + 32.0
+		_icon_stopwatch(Vector2(r.position.x + 28.0, y3 - 7.0), RIVAL_COLOR)
+		_text(Vector2(r.position.x + 50.0, y3), rival_name.to_upper().left(9), 17, RIVAL_COLOR)
+		_text(Vector2(r.position.x + 120.0, y3), _fmt(rival_time), 20, RIVAL_COLOR,
+			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
 
 
-## Startovní semafor (3 světla) + velká číslice v kruhu, který se během vteřiny smršťuje.
+## Ikona „cesta“: dva body spojené křivkou.
+func _icon_route(c: Vector2, col: Color) -> void:
+	draw_polyline(PackedVector2Array([c + Vector2(-8, 8), c + Vector2(-2, -2), c + Vector2(4, 6), c + Vector2(9, -7)]),
+		col, 2.0, true)
+	draw_circle(c + Vector2(-8, 8), 3.0, col)
+	draw_arc(c + Vector2(9, -7), 3.5, 0.0, TAU, 12, col, 2.0, true)
+
+
+## Ikona stopek.
+func _icon_stopwatch(c: Vector2, col: Color) -> void:
+	draw_arc(c + Vector2(0, 2), 8.0, 0.0, TAU, 20, col, 2.0, true)
+	draw_line(c + Vector2(0, 2), c + Vector2(3.5, -2.5), col, 2.0, true)
+	draw_line(c + Vector2(-2.5, -8), c + Vector2(2.5, -8), col, 2.0, true)
+
+
+## Odpočet: velké zářící číslo v prstenci tachometru (270°, otevřeném dole, ubývá během
+## vteřiny) s ryskami a nápisem PŘIPRAV SE. Semafor s lampami je ve 3D na startovní bráně.
 func _draw_countdown(vp: Vector2) -> void:
 	var n := ceili(countdown)
 	var frac := n - countdown  # 0..1 v rámci jedné číslice
 	var c := Vector2(vp.x * 0.5, vp.y * 0.4)
-	draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.22))
-	# Semafor: svítí tolik červených, kolik zbývá do startu už uplynulo (1, 2, 3).
-	var lit := 3 - n + 1
-	var bar := Rect2(c + Vector2(-110, -150), Vector2(220, 56))
-	draw_rect(bar, Color(0.02, 0.02, 0.05, 0.85))
-	draw_rect(bar, Color(0.6, 0.65, 0.9, 0.6), false, 2.0)
-	for i in 3:
-		var p := bar.position + Vector2(40.0 + i * 70.0, 28.0)
-		var on := i < lit
-		draw_circle(p, 20.0, Color(0.12, 0.04, 0.04))
-		if on:
-			draw_circle(p, 27.0, Color(1.0, 0.1, 0.05, 0.25))
-			draw_circle(p, 18.0, Color(1.0, 0.18, 0.1))
-	# Číslice a kroužek odpočtu.
-	var sz := int(130.0 * (1.12 - 0.2 * frac))
-	draw_arc(c + Vector2(0, 20), 100.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - frac), 64,
-		Color(ORANGE, 0.9), 7.0, true)
-	draw_arc(c + Vector2(0, 20), 100.0, 0.0, TAU, 64, Color(1, 1, 1, 0.12), 3.0, true)
-	_text(Vector2(c.x - vp.x * 0.5, c.y + 20.0 + sz * 0.35), str(n), sz,
-		Color(ORANGE, 1.0 - frac * 0.4), HORIZONTAL_ALIGNMENT_CENTER, vp.x)
-	_text(Vector2(0, c.y + 150.0), "PŘIPRAV SE", 22, Color(0.8, 0.85, 1.0, 0.85),
+	var pop := 1.0 + 0.16 * pow(1.0 - frac, 3.0)  # číslice se na začátku vteřiny „nafoukne“
+	var sz := int(135.0 * pop)
+	var a0 := deg_to_rad(135.0)
+	var sweep := deg_to_rad(270.0)
+	var ring_c := c + Vector2(0, 14)
+	# Rysky na prstenci (ubývající část svítí).
+	for i in 28:
+		var k := float(i) / 27.0
+		var ang := a0 + sweep * k
+		var lit := k <= 1.0 - frac
+		var d := Vector2.from_angle(ang)
+		draw_line(ring_c + d * 112.0, ring_c + d * (122.0 if i % 3 == 0 else 118.0),
+			Color(ORANGE, 0.95 if lit else 0.18), 2.5 if i % 3 == 0 else 1.5, true)
+	draw_arc(ring_c, 100.0, a0, a0 + sweep, 64, Color(1, 1, 1, 0.1), 4.0, true)
+	draw_arc(ring_c, 100.0, a0, a0 + sweep * (1.0 - frac), 64, Color(ORANGE, 0.28), 14.0, true)
+	draw_arc(ring_c, 100.0, a0, a0 + sweep * (1.0 - frac), 64, Color(1.0, 0.7, 0.3, 0.95), 5.0, true)
+	_glow_text(Vector2(c.x - vp.x * 0.5, ring_c.y + sz * 0.34), str(n), sz,
+		Color(1.0, 0.62, 0.2, 1.0 - frac * 0.35), ORANGE, HORIZONTAL_ALIGNMENT_CENTER, vp.x,
+		UiKit.number_font())
+	_glow_text(Vector2(0, ring_c.y + 104.0), "«  PŘIPRAV SE  »", 26, Color(1.0, 0.72, 0.32, 0.95), ORANGE,
 		HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
-## Krátký zelený záblesk „JEĎ!“ po skončení odpočtu.
+## Krátký zelený záblesk „JEĎ!“ po skončení odpočtu (zelené lampy svítí ve 3D).
 func _draw_go(vp: Vector2) -> void:
 	var k := clampf(_go_t / 0.9, 0.0, 1.0)  # 1 -> 0
 	var c := Vector2(vp.x * 0.5, vp.y * 0.4)
 	var green := Color(0.25, 1.0, 0.45)
-	var bar := Rect2(c + Vector2(-110, -150), Vector2(220, 56))
-	draw_rect(bar, Color(0.02, 0.05, 0.03, 0.85 * k))
-	for i in 3:
-		var p := bar.position + Vector2(40.0 + i * 70.0, 28.0)
-		draw_circle(p, 27.0, Color(green, 0.25 * k))
-		draw_circle(p, 18.0, Color(green, k))
 	var sz := int(150.0 * (1.0 + (1.0 - k) * 0.35))
-	_text(Vector2(0, c.y + 20.0 + sz * 0.35), "JEĎ!", sz, Color(green, k),
+	_glow_text(Vector2(0, c.y + 20.0 + sz * 0.35), "JEĎ!", sz, Color(green, k), green,
 		HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 
 
@@ -221,38 +252,58 @@ func _trend() -> int:
 	return 0
 
 
-## Rychlost vpravo nahoře (mimo dosah palce) s barvou a šipkou podle zrychlování + nitro pruh.
+## Rychlost vpravo nahoře (mimo dosah palce): číslo s barvou podle zrychlování, kruhový
+## tachometr s ručkou a nitro pruh.
 func _draw_speed_panel(vp: Vector2) -> void:
-	var p := Rect2(vp.x - 254, 14, 240, 130)
+	var p := Rect2(vp.x - 310, 12, 296, 134)
 	var tr := _trend()
 	var col := FONT_COLOR
 	if tr > 0:
 		col = Color(0.4, 1.0, 0.55)
 	elif tr < 0:
 		col = Color(1.0, 0.38, 0.3)
-	draw_rect(p, PANEL)
-	draw_rect(Rect2(p.end.x - 4, p.position.y, 4, p.size.y), col)
-	_text(p.position + Vector2(14, 68), str(roundi(_speed_shown)), 64, col)
-	_text(p.position + Vector2(16, 92), "km/h", 18, Color(0.7, 0.75, 0.9))
-	# Šipka trendu.
-	var c := p.position + Vector2(196, 50)
+	draw_style_box(_sb_cyan, p)
+	_glow_text(p.position + Vector2(20, 72), str(roundi(_speed_shown)), 66, col, Color(col, 0.9),
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, UiKit.number_font())
+	_text(p.position + Vector2(22, 98), "km/h", 20, Color(0.7, 0.78, 0.95))
+	# Šipka trendu vedle „km/h“.
+	var c := p.position + Vector2(96, 90)
 	var pulse := 0.75 + 0.25 * sin(_t * 10.0)
 	if tr > 0:
-		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -22), c + Vector2(22, 8), c + Vector2(-22, 8)]), Color(col, pulse))
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -9), c + Vector2(9, 5), c + Vector2(-9, 5)]), Color(col, pulse))
 	elif tr < 0:
-		draw_colored_polygon(PackedVector2Array([c + Vector2(0, 22), c + Vector2(22, -8), c + Vector2(-22, -8)]), Color(col, pulse))
-	else:
-		draw_rect(Rect2(c + Vector2(-18, -4), Vector2(36, 8)), Color(0.7, 0.75, 0.9, 0.6))
-	# Nitro: vodorovný pruh.
-	var nx := p.position.x + 14.0
-	var ny := p.position.y + 104.0
-	var nw := p.size.x - 28.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(0, 9), c + Vector2(9, -5), c + Vector2(-9, -5)]), Color(col, pulse))
+	# Tachometr (270°, otevřený dole): rysky, oblouk podle rychlosti a ručka.
+	var g := p.position + Vector2(224, 62)
+	var a0 := deg_to_rad(135.0)
+	var sweep := deg_to_rad(270.0)
+	var k_spd := clampf(_speed_shown / MAX_GAUGE_KMH, 0.0, 1.0)
+	draw_arc(g, 42.0, a0, a0 + sweep, 48, Color(1, 1, 1, 0.12), 4.0, true)
+	draw_arc(g, 42.0, a0, a0 + sweep * k_spd, 48, Color(UiKit.NEON_CYAN, 0.95), 4.0, true)
+	for i in 10:
+		var d := Vector2.from_angle(a0 + sweep * float(i) / 9.0)
+		draw_line(g + d * 46.0, g + d * 53.0, Color(0.75, 0.85, 1.0, 0.6), 2.0, true)
+	var nd := Vector2.from_angle(a0 + sweep * k_spd)
+	draw_line(g - nd * 6.0, g + nd * 36.0, Color(1.0, 0.45, 0.2), 3.0, true)
+	draw_circle(g, 5.0, Color(0.9, 0.95, 1.0))
+	# Nitro: zkosený pruh s přechodem fialová → tyrkysová.
+	var nx := p.position.x + 80.0
+	var ny := p.position.y + 108.0
+	var nw := p.size.x - 80.0 - 22.0
+	var nh := 14.0
 	var k := clampf(nitro, 0.0, 1.0)
 	var ncol := PURPLE.lerp(Color(0.4, 1.0, 1.0), k)
-	draw_rect(Rect2(nx, ny, nw, 14), Color(0.02, 0.02, 0.05, 0.7))
-	draw_rect(Rect2(nx + 2, ny + 2, (nw - 4) * k, 10), ncol)
-	draw_rect(Rect2(nx, ny, nw, 14), Color(0.6, 0.65, 0.9, 0.7), false, 1.5)
-	_text(Vector2(nx + 4, ny - 4), "NITRO", 13, ncol)
+	_text(Vector2(p.position.x + 20.0, ny + 12.0), "NITRO", 15, ncol)
+	var sl := 6.0  # sklon konců
+	draw_colored_polygon(PackedVector2Array([Vector2(nx, ny + nh), Vector2(nx + sl, ny),
+		Vector2(nx + nw + sl, ny), Vector2(nx + nw, ny + nh)]), Color(0.02, 0.03, 0.07, 0.8))
+	if k > 0.01:
+		var fw := nw * k
+		draw_polygon(PackedVector2Array([Vector2(nx + 1.0, ny + nh - 1.0), Vector2(nx + sl + 1.0, ny + 1.0),
+			Vector2(nx + fw + sl - 1.0, ny + 1.0), Vector2(nx + fw - 1.0, ny + nh - 1.0)]),
+			PackedColorArray([PURPLE, PURPLE, ncol, ncol]))
+	draw_polyline(PackedVector2Array([Vector2(nx, ny + nh), Vector2(nx + sl, ny), Vector2(nx + nw + sl, ny),
+		Vector2(nx + nw, ny + nh), Vector2(nx, ny + nh)]), Color(UiKit.NEON_MAGENTA, 0.85), 1.5, true)
 
 
 ## Barevný lem obrazovky: zelený = zrychluje, červený = brzdí, oranžový blikající = mimo trať,

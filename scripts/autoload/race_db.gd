@@ -60,7 +60,7 @@ func fetch_online(track_id: String) -> void:
 		if data is Dictionary and data.get("rows") is Array:
 			online[track_id] = {"rows": data["rows"], "total": int(data.get("total", 0))}
 			online_updated.emit(track_id))
-	if http.request("%s?track=%s&limit=10" % [API_URL, track_id]) != OK:
+	if http.request("%s?track=%s&limit=50" % [API_URL, track_id]) != OK:
 		http.queue_free()
 
 

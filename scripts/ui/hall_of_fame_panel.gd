@@ -62,7 +62,7 @@ func refresh() -> void:
 	for c in _rows.get_children():
 		c.queue_free()
 	var is_online := RaceDb.online.has(id)
-	var top: Array = RaceDb.online[id]["rows"] if is_online else RaceDb.top(id, 10)
+	var top: Array = _best_per_player(RaceDb.online[id]["rows"] if is_online else RaceDb.top(id, 1000))
 	var total: int = RaceDb.online[id]["total"] if is_online else RaceDb.count(id)
 	_stats.text = ("Online" if is_online else "Offline") + "   ·   Dojetých jízd: %d" % total + ("   ·   Rekord: %s" % _fmt(top[0]["time"]) if not top.is_empty() else "")
 	if top.is_empty():
@@ -74,6 +74,21 @@ func refresh() -> void:
 		return
 	for i in top.size():
 		_rows.add_child(_row(i, top[i]))
+
+
+## Každý pilot jen jednou, svým nejlepším časem (řádky jsou seřazené od nejrychlejšího); max. 10 pilotů.
+static func _best_per_player(rows: Array) -> Array:
+	var seen := {}
+	var out: Array = []
+	for r: Dictionary in rows:
+		var n := str(r.get("name", ""))
+		if seen.has(n):
+			continue
+		seen[n] = true
+		out.append(r)
+		if out.size() >= 10:
+			break
+	return out
 
 
 func _row(i: int, e: Dictionary) -> Control:

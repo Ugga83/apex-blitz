@@ -5,8 +5,8 @@ extends RefCounted
 
 const MAX_ENTRIES := 50
 
-## SEZÓNNÍ tabulka (nejlepší časy aktuálního měsíce, společná ze serveru); bez internetu lokální
-## časy tohoto měsíce. Celkové časy za celou dobu jsou v Hall of Fame.
+## SEZÓNNÍ tabulka (nejlepší časy aktuálního týdne, společná ze serveru); bez internetu lokální
+## časy tohoto týdne. Celkové časy za celou dobu jsou v Hall of Fame.
 ## Každý záznam: {"time": float, "date": String, "name": String, "color": String}, od nejrychlejšího.
 var entries: Array = []
 var _track_id := ""
@@ -15,11 +15,18 @@ var from_server := false
 ## Tabulka denní výzvy (žebříček dne ze serveru místo sezóny) a výsledek posledního zápisu.
 var challenge := false
 var challenge_result := {}
+## Tabulka tratě v turnaji (z autoloadu Tournament).
+var tournament := false
 
 
-func _init(track_id: String, p_challenge := false) -> void:
+func _init(track_id: String, p_challenge := false, p_tournament := false) -> void:
 	_track_id = track_id
 	challenge = p_challenge
+	tournament = p_tournament
+	if tournament:
+		Tournament.updated.connect(func() -> void: _reload())
+		_reload()
+		return
 	if challenge:
 		Challenge.updated.connect(func() -> void: _reload())
 		_reload()
@@ -34,16 +41,38 @@ func _init(track_id: String, p_challenge := false) -> void:
 
 ## Sezónní TOP 10 ze serveru, když ji máme; jinak lokální časy tohoto měsíce.
 func _reload() -> void:
+	if tournament:
+		from_server = true
+		entries = Tournament.track_rows(_track_id).slice(0, MAX_ENTRIES)
+		return
 	if challenge:
 		from_server = Challenge.loaded
 		entries = Challenge.rows.slice(0, MAX_ENTRIES) if Challenge.loaded else _challenge_local()
 		return
-	if RaceDb.online_season.has(_track_id):
-		entries = (RaceDb.online_season[_track_id]["rows"] as Array).slice(0, MAX_ENTRIES)
+	# Server s prázdnou sezónou (nová trať, odmítnuté jízdy) nesmí přepsat lokální časy prázdnou tabulkou.
+	if RaceDb.online_season.has(_track_id) and not (RaceDb.online_season[_track_id]["rows"] as Array).is_empty():
+		entries = _merge_unsent((RaceDb.online_season[_track_id]["rows"] as Array).duplicate()).slice(0, MAX_ENTRIES)
 		from_server = true
 	else:
 		from_server = false
 		entries = _local_season()
+
+
+## Vlastní jízdy tohoto měsíce, které server (zatím) nemá – neodeslané, odmítnuté nebo bez spojení – se
+## ukážou v tabulce dál, ať čas po dojetí „nezmizí“ při příchodu serverové tabulky.
+func _merge_unsent(rows: Array) -> Array:
+	for r: Dictionary in _local_season():
+		if str(r["name"]) != GameSettings.pilot_name:
+			continue
+		var found := false
+		for s: Dictionary in rows:
+			if str(s.get("name", "")) == str(r["name"]) and absf(float(s["time"]) - float(r["time"])) < 0.0005:
+				found = true
+				break
+		if not found:
+			rows.append({"time": r["time"], "name": r["name"], "date": r["date"], "color": r["color"], "ts": r["ts"]})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+	return rows
 
 
 ## Bez serveru: jen vlastní dnešní čas výzvy.
@@ -55,24 +84,20 @@ func _challenge_local() -> Array:
 
 
 func _local_season() -> Array:
-	var d := Time.get_datetime_dict_from_system()
-	var start := Time.get_unix_time_from_datetime_dict({"year": d["year"], "month": d["month"], "day": 1,
-		"hour": 0, "minute": 0, "second": 0})
+	# Týdenní trať: jen jízdy tohoto týdne (sezóny); klasická trať nemá sezónu, ukáže všechny časy.
+	var w := Season.parse(_track_id)
+	var start := Season.start_unix(int(w["season"])) if not w.is_empty() else 0
 	return RaceDb.top(_track_id, 1000).filter(func(r: Dictionary) -> bool: return int(r["ts"]) >= start).slice(0, MAX_ENTRIES)
 
 
-## Označení sezóny pro nadpis tabulky, např. "12/2026".
+## Nadpis tabulky: „SEZÓNA 12“ u týdenní tratě, jinak „NEJLEPŠÍ ČASY“.
 func season_label() -> String:
+	if tournament:
+		return "TURNAJ"
 	if challenge:
 		return "VÝZVA DNE"
-	var s := ""
-	if RaceDb.online_season.has(_track_id):
-		s = str(RaceDb.online_season[_track_id].get("season", ""))
-	var p := s.split("-")
-	if p.size() == 2:
-		return "%d/%s" % [p[1].to_int(), p[0]]
-	var d := Time.get_date_dict_from_system()
-	return "%d/%d" % [d["month"], d["year"]]
+	var w := Season.parse(_track_id)
+	return "SEZÓNA %d" % int(w["season"]) if not w.is_empty() else "NEJLEPŠÍ ČASY"
 
 
 ## Index (0-based) vlastní jízdy `time` v zobrazené tabulce, nebo -1.
@@ -85,13 +110,28 @@ func index_of(time: float) -> int:
 
 ## Uloží čas do databáze (volitelně s ghostem jízdy). Vrací pořadí (0 = první místo) nebo -1, pokud se nevešel do TOP 10.
 func add(time: float, ghost := {}) -> int:
+	if tournament:
+		var enc := ""
+		if not ghost.is_empty():
+			enc = GhostCar3D.encode(ghost["pos"], ghost["head"], ghost["prog"])
+		Tournament.submit_run(_track_id, time, enc)
+		return -1  # pořadí přijde se serverovou tabulkou (signál Tournament.updated)
 	if challenge:
 		challenge_result = Challenge.submit(time)
 		entries = _challenge_local()
 		from_server = false
 		return index_of(time)
 	RaceDb.add(_track_id, time, MAX_ENTRIES, ghost)
-	# Do příchodu čerstvé sezónní tabulky (RaceDb ji stáhne po odeslání) ukaž lokální časy měsíce.
-	entries = _local_season()
-	from_server = false
+	# Do příchodu čerstvé sezónní tabulky (RaceDb ji stáhne po odeslání) nech časy ostatních ze serveru
+	# a přidej k nim právě dojetý čas; bez serverových dat ukaž lokální časy měsíce.
+	_reload()
+	if from_server:
+		var dd := Time.get_date_dict_from_system()
+		entries = entries.duplicate()
+		entries.append({"time": time, "name": GameSettings.pilot_name, "date": "%d. %d. %d" % [dd["day"], dd["month"], dd["year"]],
+			"color": GameSettings.color_primary.to_html(false), "ts": Time.get_unix_time_from_system()})
+		entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+		entries = entries.slice(0, MAX_ENTRIES)
+	else:
+		entries = _local_season()
 	return index_of(time)

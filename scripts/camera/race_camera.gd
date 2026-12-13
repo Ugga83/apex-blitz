@@ -77,7 +77,7 @@ func _physics_process(dt: float) -> void:
 
 	var trk := target.track as SplineTrack
 	if trk != null:
-		_ground = lerpf(_ground, trk.get_height(target.get_track_sample().progress), _k(8.0, dt))
+		_ground = lerpf(_ground, trk.get_height(target.get_track_sample().progress) + trk.bank_lift(target.get_track_sample().progress), _k(8.0, dt))
 	_lead = lerpf(_lead, clampf(s.yaw_rate, -3.0, 3.0), _k(4.0, dt))
 	_place()
 
@@ -99,7 +99,7 @@ func snap_to_target() -> void:
 	_dist = distance_slow
 	_height = height_slow
 	var trk := target.track as SplineTrack
-	_ground = trk.get_height(target.get_track_sample().progress) if trk != null else 0.0
+	_ground = (trk.get_height(target.get_track_sample().progress) + trk.bank_lift(target.get_track_sample().progress)) if trk != null else 0.0
 	fov = fov_slow
 	_shake = 0.0
 	h_offset = 0.0

@@ -4,6 +4,8 @@ extends CanvasLayer
 ## Zastaví strom (get_tree().paused); samo běží vždy.
 
 signal restart_requested
+## Zápas v turnaji: restart neexistuje a opuštění jízdy se počítá jako prohra.
+var duel := false
 signal menu_requested
 
 var _root: Control
@@ -38,14 +40,17 @@ func _ready() -> void:
 	var resume := UiKit.button("▶  Pokračovat", 26, Vector2(0, 60))
 	resume.pressed.connect(close)
 	box.add_child(resume)
-	var restart := UiKit.button("↻  Restart", 24)
-	restart.pressed.connect(func() -> void:
-		close()
-		restart_requested.emit())
-	box.add_child(restart)
+	if not duel:
+		var restart := UiKit.button("↻  Restart", 24)
+		restart.pressed.connect(func() -> void:
+			close()
+			restart_requested.emit())
+		box.add_child(restart)
 	var settings := UiKit.button("Nastavení", 24)
 	settings.pressed.connect(_show_settings.bind(true))
 	box.add_child(settings)
+	if duel:
+		box.add_child(UiKit.label("Opuštěním jízdy ji prohraješ.", 18, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_CENTER))
 	var menu := UiKit.button("Hlavní menu", 24)
 	menu.pressed.connect(func() -> void:
 		get_tree().paused = false

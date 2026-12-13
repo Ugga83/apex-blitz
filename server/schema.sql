@@ -70,3 +70,62 @@ CREATE TABLE IF NOT EXISTS challenge (
   PRIMARY KEY (day, pkey)
 );
 CREATE INDEX IF NOT EXISTS idx_challenge_time ON challenge (day, time);
+
+CREATE TABLE IF NOT EXISTS season_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  season TEXT NOT NULL,         -- YYYY-MM
+  track TEXT NOT NULL,
+  pkey TEXT NOT NULL,
+  name TEXT NOT NULL,
+  time REAL NOT NULL,
+  color TEXT NOT NULL,
+  date TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_season_runs ON season_runs (season, track, time);
+-- Soukromé asynchronní turnaje (pozvánkový kód): každý hráč odjede svůj čas na každé trati v okně,
+-- tabulka „každý s každým“ se počítá z těchto časů (viz tournament.js).
+CREATE TABLE IF NOT EXISTS tournaments (
+  id TEXT PRIMARY KEY,          -- pozvánkový kód, 6 znaků
+  name TEXT NOT NULL,
+  owner TEXT NOT NULL,          -- users.id zakladatele
+  tracks TEXT NOT NULL,         -- JSON pole id tratí
+  max_players INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  end_ts INTEGER NOT NULL       -- do kdy se jezdí (unix s)
+);
+CREATE TABLE IF NOT EXISTS tournament_players (
+  tid TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  joined INTEGER NOT NULL,
+  PRIMARY KEY (tid, user_id)
+);
+CREATE TABLE IF NOT EXISTS tournament_runs (
+  tid TEXT NOT NULL,
+  track TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  time REAL NOT NULL,           -- nejlepší čas hráče na trati v turnaji
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (tid, track, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tplayers_user ON tournament_players (user_id);
+-- a počítadlo her na tratích (podklad pro budoucí turnaje o nejhranější tratě).
+-- Pozn.: sloupec `season` v tabulkách `season` a `season_runs` je nově "W0012" (číslo týdne) místo "YYYY-MM".
+CREATE TABLE IF NOT EXISTS season_results (
+  season TEXT NOT NULL,         -- W0012
+  pkey TEXT NOT NULL,
+  name TEXT NOT NULL,
+  score REAL NOT NULL,          -- průměr bodů ze 7 tratí (0–100)
+  place INTEGER NOT NULL,
+  total INTEGER NOT NULL,       -- kolik hráčů sezónu jelo
+  tracks INTEGER NOT NULL,      -- kolik ze 7 tratí hráč odjel
+  PRIMARY KEY (season, pkey)
+);
+CREATE INDEX IF NOT EXISTS idx_season_results_pkey ON season_results (pkey, season);
+CREATE TABLE IF NOT EXISTS track_plays (
+  track TEXT PRIMARY KEY,
+  plays INTEGER NOT NULL DEFAULT 0,     -- kolikrát se trať rozjela (POST /api/play)
+  finishes INTEGER NOT NULL DEFAULT 0,  -- kolik dojetých jízd server přijal (POST /api/times)
+  last_ts INTEGER NOT NULL DEFAULT 0
+);
+

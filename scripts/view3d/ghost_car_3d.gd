@@ -71,10 +71,11 @@ func show_at(f: float) -> void:
 	var o := lerpf(progress[a], progress[b], t)
 	var p := pos[a].lerp(pos[b], t)
 	var h := lerp_angle(heading[a], heading[b], t)
-	var y := track.get_height(o)
+	var y := track.get_height(o) + track.bank_dy_at(o, p)
 	var dh := track.get_height(o + 30.0) - track.get_height(o - 30.0)
 	position = Vector3(p.x * PX_TO_M, y, p.y * PX_TO_M)
-	basis = Basis(Vector3.UP, -h) * Basis(Vector3(0, 0, 1), atan2(dh, 6.0))
+	basis = Basis(Vector3.UP, -h) * Basis(Vector3(0, 0, 1), atan2(dh, 6.0)) \
+		* Basis(Vector3(1, 0, 0), track.get_bank(o))
 	visible = true
 
 

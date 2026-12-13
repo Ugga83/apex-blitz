@@ -1,5 +1,7 @@
+import { handleTournament } from "./tournament.js";
+import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, WEEKLY_MIN_LEN } from "./season.js";
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
-const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run"]);
+const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run", "frost_run", "skybridge_run", "jungle_run", "orbital_run", "grid_run"]);
 const KEEP = 100;
 // Denní výzva: trať a modifikátor plynou z čísla dne (stejný vzorec má klient, viz Challenge v hře).
 const CH_TRACKS = ["canyon_run", "undersea_run", "neon_run"];
@@ -9,6 +11,58 @@ const challengeOf = (day) => {
   const n = dayNum(day);
   return { track: CH_TRACKS[n % CH_TRACKS.length], mod: CH_MODS[Math.floor(n / CH_TRACKS.length) % CH_MODS.length] };
 };
+// Délky tratí (px, 10 px = 1 m) a nejvyšší věrohodná rychlost (px/s, i s nitrem) pro kontrolu času.
+const TRACK_LEN = { canyon_run: 22000, undersea_run: 26000, neon_run: 24000, frost_run: 24000, skybridge_run: 28881, jungle_run: 30181, orbital_run: 27220, grid_run: 30601 };
+const MAX_V = 1500;
+// Týdenní sezóna (číslo z data v Praze) a platnost tratě: klasická, nebo týdenní trať právě běžící sezóny.
+const currentSeason = () => seasonOfDay(dayNum(dayOf(Date.now())));
+const isTrack = (t) => TRACKS.has(t) || (() => { const w = weeklyOf(t); return !!w && w.season === currentSeason(); })();
+const TICKS = 60;
+// Ověření jízdy: čas nesmí být rychlejší než fyzikální strop; je-li přiložen duch, musí sedět délka, dráha i rychlosti.
+function checkRun(track, time, ghost) {
+  const len = TRACK_LEN[track] ?? WEEKLY_MIN_LEN;
+  if (time < len / MAX_V) return "too_fast";
+  if (!ghost) return null;
+  const sep = ghost.indexOf(":");
+  const stride = parseInt(ghost.slice(0, sep), 10);
+  let bytes;
+  try { bytes = Uint8Array.from(atob(ghost.slice(sep + 1)), (c) => c.charCodeAt(0)); } catch { return "ghost"; }
+  if (!(stride >= 1) || bytes.length < 32 || bytes.length % 16 !== 0) return "ghost";
+  const f = new Float32Array(bytes.buffer, 0, bytes.length / 4);
+  const n = f.length / 4;
+  const dtFrame = stride / TICKS;
+  let prevP = f[3];
+  for (let k = 1; k < n; k++) {
+    const dt = k === n - 1 ? Math.max(dtFrame * 0.05, dtFrame) : dtFrame; // poslední snímek může být kratší
+    const x = f[k * 4], y = f[k * 4 + 1], pr = f[k * 4 + 3];
+    if (![x, y, pr].every(Number.isFinite)) return "ghost";
+    const dp = pr - prevP;
+    if (dp < -50 || dp > MAX_V * dt * 1.1) return "ghost_speed";
+    const dx = x - f[(k - 1) * 4], dy = y - f[(k - 1) * 4 + 1];
+    if (Math.hypot(dx, dy) > MAX_V * dt * 1.2) return "ghost_speed";
+    prevP = pr;
+  }
+  const dur = (n - 1) * dtFrame;
+  if (dur < time - Math.max(2, time * 0.04) - dtFrame || dur > time + Math.max(2, time * 0.04) + dtFrame) return "ghost_time";
+  if (f[(n - 1) * 4 + 3] < len * 0.96 || f[3] > len * 0.02) return "ghost_dist";
+  return null;
+}
+// Uzavře výsledky skončených sezón (jednou, líně): pořadí podle průměru bodů, uloží se do season_results.
+async function finalizeSeasons(env, cur) {
+  const { results: todo } = await env.DB.prepare(
+    "SELECT DISTINCT season FROM season WHERE season LIKE 'W%' AND season < ? AND season NOT IN (SELECT DISTINCT season FROM season_results)"
+  ).bind(seasonKey(cur)).all();
+  for (const t of todo) {
+    const { results } = await env.DB.prepare(
+      "SELECT track, pkey, name, time FROM season WHERE season = ? ORDER BY time ASC LIMIT 20000"
+    ).bind(t.season).all();
+    const board = computeBoard(results);
+    const stmts = board.map((r) => env.DB.prepare(
+      "INSERT OR IGNORE INTO season_results (season, pkey, name, score, place, total, tracks) VALUES (?,?,?,?,?,?,?)"
+    ).bind(t.season, r.pkey, r.name, r.score, r.place, board.length, r.tracks));
+    for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  }
+}
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -210,6 +264,9 @@ export default {
       }
       return json({ error: "method" }, 405);
     }
+    if (url.pathname.startsWith("/api/tournament")) {
+      return handleTournament(req, env, url, { json, user: userFrom, checkRun, cleanGhost, TRACKS });
+    }
     if (url.pathname === "/api/beaten" && req.method === "GET") {
       // Kdo tě od `since` (unix s) předjel v sezónní tabulce: rychlejší čas zapsaný po tvém.
       const u = await userFrom(req, env);
@@ -221,31 +278,61 @@ export default {
         "FROM season s JOIN season me ON me.season = s.season AND me.track = s.track AND me.pkey = ?1 " +
         "WHERE s.season = ?2 AND s.pkey != ?1 AND s.time < me.time AND s.ts > me.ts AND s.ts > ?3 " +
         "ORDER BY s.ts DESC LIMIT 30"
-      ).bind(pkey, dayOf(Date.now()).slice(0, 7), since).all();
+      ).bind(pkey, seasonKey(currentSeason()), since).all();
       const seen = new Set();
       const rows = results.filter((r) => (seen.has(r.track) ? false : seen.add(r.track)));
       return json({ rows });
     }
     if (url.pathname === "/api/badges" && req.method === "GET") {
-      // Sezónní odznaky za uplynulé měsíce: TOP 3 = zlato, TOP 10 = stříbro, TOP 25 (nebo 10 %) = bronz.
+      // Výsledky uplynulých sezón hráče (umístění podle průměru bodů ze 7 tratí) a odznak za ně.
       const u = await userFrom(req, env);
       if (!u) return json({ error: "auth" }, 401);
+      await finalizeSeasons(env, currentSeason());
       const { results } = await env.DB.prepare(
-        "SELECT me.season AS season, me.track AS track, " +
-        "(SELECT COUNT(*) FROM season s WHERE s.season = me.season AND s.track = me.track AND s.time < me.time) + 1 AS rank, " +
-        "(SELECT COUNT(*) FROM season s WHERE s.season = me.season AND s.track = me.track) AS total " +
-        "FROM season me WHERE me.pkey = ? AND me.season < ? ORDER BY me.season DESC LIMIT 60"
-      ).bind("u:" + u.id, dayOf(Date.now()).slice(0, 7)).all();
+        "SELECT season, place, total, score, tracks FROM season_results WHERE pkey = ? ORDER BY season DESC LIMIT 60"
+      ).bind("u:" + u.id).all();
       const rows = results.map((r) => ({
-        ...r,
-        tier: r.rank <= 3 ? 1 : r.rank <= 10 ? 2 : r.rank <= Math.max(25, Math.ceil(r.total * 0.1)) ? 3 : 0,
-      })).filter((r) => r.tier > 0);
+        season: seasonNumOfKey(r.season), rank: r.place, total: r.total, score: Math.round(r.score * 10) / 10, tracks: r.tracks,
+        tier: tierOf(r.place, r.total, r.tracks),
+      }));
       return json({ rows });
+    }
+    if (url.pathname === "/api/season/board" && req.method === "GET") {
+      // Průběžné pořadí aktuální sezóny: průměr bodů ze všech 7 tratí; `me` = řádek tazatele (token, nebo ?name=).
+      const cur = currentSeason();
+      const { results } = await env.DB.prepare(
+        "SELECT track, pkey, name, time FROM season WHERE season = ? ORDER BY time ASC LIMIT 20000"
+      ).bind(seasonKey(cur)).all();
+      const board = computeBoard(results);
+      const u = await userFrom(req, env);
+      const myKey = u ? "u:" + u.id : "n:" + cleanName(url.searchParams.get("name")).toLowerCase();
+      const row = (r) => ({ rank: r.place, name: r.name, score: Math.round(r.score * 10) / 10, tracks: r.tracks, me: r.pkey === myKey });
+      const me = board.find((r) => r.pkey === myKey);
+      return json({ season: cur, players: board.length, rows: board.slice(0, 20).map(row), me: me ? row(me) : null });
+    }
+    if (url.pathname === "/api/play" && req.method === "POST") {
+      // Počítadlo her: trať se rozjela (podklad pro turnaje o nejhranější tratě).
+      let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
+      const track = String(b.track || "");
+      if (!isTrack(track)) return json({ error: "track" }, 400);
+      await env.DB.prepare(
+        "INSERT INTO track_plays (track, plays, finishes, last_ts) VALUES (?,1,0,?) " +
+        "ON CONFLICT(track) DO UPDATE SET plays = plays + 1, last_ts = excluded.last_ts"
+      ).bind(track, Math.floor(Date.now() / 1000)).run();
+      return json({ ok: true });
+    }
+    if (url.pathname === "/api/plays" && req.method === "GET") {
+      // Nejhranější tratě (počet rozjetí a dojetí).
+      const limit = Math.min(parseInt(url.searchParams.get("limit") || "20", 10) || 20, 100);
+      const { results } = await env.DB.prepare(
+        "SELECT track, plays, finishes FROM track_plays ORDER BY plays DESC, finishes DESC LIMIT ?"
+      ).bind(limit).all();
+      return json({ rows: results });
     }
     if (url.pathname === "/api/podium" && req.method === "GET") {
       // Tři nejlepší piloti předchozího závodního dne.
       const track = url.searchParams.get("track") || "";
-      if (!TRACKS.has(track)) return json({ error: "track" }, 400);
+      if (!isTrack(track)) return json({ error: "track" }, 400);
       const day = shiftDay(dayOf(Date.now()), -1);
       const { results } = await env.DB.prepare(
         "SELECT name, time, color FROM daily WHERE day = ? AND track = ? ORDER BY time ASC LIMIT 3"
@@ -256,7 +343,7 @@ export default {
     if (url.pathname === "/api/ghost" && req.method === "GET") {
       // kind=yesterday: nejrychlejší duch včerejšího dne; kind=record: nejrychlejší duch vůbec.
       const track = url.searchParams.get("track") || "";
-      if (!TRACKS.has(track)) return json({ error: "track" }, 400);
+      if (!isTrack(track)) return json({ error: "track" }, 400);
       const kind = url.searchParams.get("kind") === "record" ? "record" : "yesterday";
       let row = kind === "record"
         ? await env.DB.prepare("SELECT name, time, color, ghost FROM record_ghost WHERE track = ?").bind(track).first()
@@ -275,15 +362,23 @@ export default {
 
     if (req.method === "GET") {
       const track = url.searchParams.get("track") || "";
-      if (!TRACKS.has(track)) return json({ error: "track" }, 400);
+      if (!isTrack(track)) return json({ error: "track" }, 400);
       const limit = Math.min(parseInt(url.searchParams.get("limit") || "10", 10) || 10, 50);
       if (url.searchParams.get("season")) {
-        // Sezóna = kalendářní měsíc (Praha); nejlepší čas každého hráče.
-        const season = dayOf(Date.now()).slice(0, 7);
+        // Sezóna = týden (Praha), trať nese číslo své sezóny; klasická trať sezónu nemá, ukáže se jí celková tabulka.
+        const wk = weeklyOf(track);
+        if (!wk) {
+          const { results } = await env.DB.prepare(
+            "SELECT name, time, color, date, ts FROM times WHERE track = ? ORDER BY time ASC LIMIT ?"
+          ).bind(track, limit).all();
+          const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM times WHERE track = ?").bind(track).first("n");
+          return json({ rows: results, total, season: "" });
+        }
+        const season = seasonKey(wk.season);
         const { results } = await env.DB.prepare(
-          "SELECT name, time, color, date, ts FROM season WHERE season = ? AND track = ? ORDER BY time ASC LIMIT ?"
+          "SELECT name, time, color, date, ts FROM season_runs WHERE season = ? AND track = ? ORDER BY time ASC, ts ASC LIMIT ?"
         ).bind(season, track, limit).all();
-        const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM season WHERE season = ? AND track = ?").bind(season, track).first("n");
+        const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM season_runs WHERE season = ? AND track = ?").bind(season, track).first("n");
         return json({ rows: results, total, season });
       }
       const { results } = await env.DB.prepare(
@@ -302,8 +397,11 @@ export default {
       const name = (user ? user.name : cleanName(b.name)) || "Pilot";
       const color = /^[0-9a-fA-F]{6}$/.test(String(b.color || "")) ? String(b.color).toLowerCase() : "e10600";
       const date = String(b.date || "").slice(0, 16);
-      if (!TRACKS.has(track) || !Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
+      if (!isTrack(track) || !Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
       if (!user && await nameTaken(env, name, "")) return json({ error: "name_taken" }, 409);
+      const ghost = cleanGhost(b.ghost);
+      const bad = checkRun(track, time, ghost);
+      if (bad) return json({ error: "rejected", reason: bad }, 422);
       const ts = Math.floor(Date.now() / 1000);
       await env.DB.prepare("INSERT INTO times (track, name, time, color, date, ts, user_id) VALUES (?,?,?,?,?,?,?)")
         .bind(track, name, time, color, date, ts, user ? user.id : null).run();
@@ -315,17 +413,36 @@ export default {
       // Denní tabulka: nejlepší čas hráče za závodní den (+ duch jízdy). Slouží pro stupně vítězů z předchozího dne.
       const today = dayOf(Date.now());
       const pkey = user ? "u:" + user.id : "n:" + name.toLowerCase();
-      const ghost = cleanGhost(b.ghost);
       await env.DB.prepare(
         "INSERT INTO daily (day, track, pkey, name, time, color, ts, ghost) VALUES (?,?,?,?,?,?,?,?) " +
         "ON CONFLICT(day, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
         "color = excluded.color, ts = excluded.ts, ghost = excluded.ghost WHERE excluded.time < daily.time"
       ).bind(today, track, pkey, name, time, color, ts, ghost).run();
       await env.DB.prepare(
-        "INSERT INTO season (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?) " +
-        "ON CONFLICT(season, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
-        "color = excluded.color, date = excluded.date, ts = excluded.ts WHERE excluded.time < season.time"
-      ).bind(today.slice(0, 7), track, pkey, name, time, color, date, ts).run();
+        "INSERT INTO track_plays (track, plays, finishes, last_ts) VALUES (?,0,1,?) " +
+        "ON CONFLICT(track) DO UPDATE SET finishes = finishes + 1, last_ts = excluded.last_ts"
+      ).bind(track, ts).run();
+      const wk = weeklyOf(track);
+      if (wk) {
+        const sk = seasonKey(wk.season);
+        await env.DB.prepare(
+          "INSERT INTO season (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?) " +
+          "ON CONFLICT(season, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
+          "color = excluded.color, date = excluded.date, ts = excluded.ts WHERE excluded.time < season.time"
+        ).bind(sk, track, pkey, name, time, color, date, ts).run();
+        await env.DB.prepare(
+          "INSERT INTO season_runs (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?)"
+        ).bind(sk, track, pkey, name, time, color, date, ts).run();
+        await env.DB.prepare(
+          "DELETE FROM season_runs WHERE season = ? AND track = ? AND id NOT IN " +
+          "(SELECT id FROM season_runs WHERE season = ? AND track = ? ORDER BY time ASC LIMIT 500)"
+        ).bind(sk, track, sk, track).run();
+        // Před smazáním starých sezón se uzavřou jejich výsledky (jinak by o umístění hráči přišli).
+        const cur = currentSeason();
+        await finalizeSeasons(env, cur);
+        await env.DB.prepare("DELETE FROM season_runs WHERE season < ?").bind(seasonKey(cur - 8)).run();
+        await env.DB.prepare("DELETE FROM season WHERE season < ?").bind(seasonKey(cur - 12)).run();
+      }
       await env.DB.prepare("DELETE FROM daily WHERE day < ?").bind(shiftDay(today, -8)).run();
       if (ghost) {
         await env.DB.prepare(

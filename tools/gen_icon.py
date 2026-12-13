@@ -40,6 +40,16 @@ def mark(size, scale=1.0):
 	return im.resize((size, size), Image.LANCZOS)
 
 
+def logo(size, frac, dy=0):
+	"""Průhledná vrstva size x size s logem (resources/logo.png) o šířce frac * size, na střed."""
+	src = Image.open(os.path.join(OUT, "resources", "logo.png")).convert("RGBA")
+	w = int(size * frac)
+	h = int(src.height * w / src.width)
+	im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+	im.alpha_composite(src.resize((w, h), Image.LANCZOS), ((size - w) // 2, (size - h) // 2 + dy))
+	return im
+
+
 def save(im, name):
 	im.save(os.path.join(OUT, name))
 	print("OK", name, im.size)
@@ -48,14 +58,14 @@ def save(im, name):
 def main():
 	# hlavní ikona 512 (zaoblená)
 	base = bg(512).convert("RGBA")
-	base.alpha_composite(mark(512))
+	base.alpha_composite(logo(512, 0.92))
 	m = Image.new("L", (512 * S, 512 * S), 0)
 	ImageDraw.Draw(m).rounded_rectangle([0, 0, 512 * S - 1, 512 * S - 1], radius=96 * S, fill=255)
 	base.putalpha(m.resize((512, 512), Image.LANCZOS))
 	save(base, "icon.png")
 	# adaptivní ikona Androidu (432, bezpečná zóna ~66 %)
 	save(bg(432), "icon_adaptive_bg.png")
-	save(mark(432, 0.66), "icon_adaptive_fg.png")
+	save(logo(432, 0.66), "icon_adaptive_fg.png")
 	save(base.resize((192, 192), Image.LANCZOS), "icon_192.png")
 	# úvodní obrazovka 1280x720
 	W, H = 1280, 720
@@ -66,16 +76,10 @@ def main():
 			t = x / W
 			px[x, y] = (int(8 + 22 * (1 - t)), int(8 + 10 * (1 - t)), int(20 + 36 * (1 - t)))
 	sp = sp.convert("RGBA")
-	sp.alpha_composite(mark(420), (W // 2 - 210, 70))
-	d = ImageDraw.Draw(sp)
-	try:
-		f1 = ImageFont.truetype("C:/Windows/Fonts/impact.ttf", 96)
-		f2 = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 30)
-	except OSError:
-		f1 = f2 = ImageFont.load_default()
-	d.text((W // 2, 540), "APEX BLITZ", font=f1, fill=(240, 244, 255), anchor="mm")
-	d.rectangle([W // 2 - 220, 600, W // 2 + 220, 606], fill=ORANGE)
-	d.text((W // 2, 640), "ARKÁDOVÉ FORMULE", font=f2, fill=ORANGE, anchor="mm")
+	lg = Image.open(os.path.join(OUT, "resources", "logo.png")).convert("RGBA")
+	lh = 600
+	lg = lg.resize((int(lg.width * lh / lg.height), lh), Image.LANCZOS)
+	sp.alpha_composite(lg, ((W - lg.width) // 2, (H - lh) // 2))
 	save(sp.convert("RGB"), "splash.png")
 
 

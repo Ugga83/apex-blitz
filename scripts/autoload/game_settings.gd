@@ -22,13 +22,16 @@ var sfx := 0.9
 var haptics := true
 var ghost_on := true
 ## Zvolená závodní trať (id z TrackLayouts.CATALOG).
-var selected_track := "canyon_run"
+var selected_track := Season.track_id(Season.number(), 0)
 ## Kvalita grafiky: 0 nízká, 1 střední, 2 vysoká (škála 3D, glow, korekce barev). Mobil začíná na střední.
 var quality := 0  # napevno nízká (uložená hodnota se ignoruje)
 const QUALITY_NAMES := ["Nízká", "Střední", "Vysoká"]
 ## Vzhled grafiky: filmové barevné ladění (resources/grade_post.gdshader), jediný styl.
 const FILM_STYLE := {"shader": "grade", "outline_px": 0.0, "gmix": 0.4, "ramp": [Color("05283a"), Color("1b6f7d"), Color("a49c8a"), Color("f2a65a"), Color("fff0d2")], "saturation": 1.2, "contrast": 1.12, "grain": 0.05, "vignette": 0.45}
 var pilot_name := "Pilot"
+## Úvodní obrazovka (přihlášení, přezdívka, lakování) proběhla. Nová instalace (bez settings.cfg) = false,
+## existující soubor bez klíče (starší verze hry) = true, ať se stávajícím hráčům neukáže.
+var onboarded := false
 ## Lakování formule: karoserie, doplňky (křídla, prahy) a přilba / koncové desky.
 var color_primary := DEFAULT_PRIMARY
 var color_secondary := DEFAULT_SECONDARY
@@ -39,10 +42,17 @@ var flame := 0
 ## Denní výzva (jen za běhu, neukládá se): trať a modifikátor; prázdný modifikátor = běžná jízda.
 var challenge_track := ""
 var challenge_mod := ""
+## Turnaj (jen za běhu): kód turnaje a trať, kterou hráč právě jede; prázdný kód = žádný turnaj.
+var tournament_id := ""
+var tournament_track := ""
+## Číslo jízdy v sérii zápasu (0–4), -1 = turnaj-časovka bez zápasů.
+var tournament_k := -1
 
 
 ## Trať, která se právě pojede (výzva dne má přednost před výběrem v menu).
 func race_track() -> String:
+	if tournament_id != "":
+		return tournament_track
 	return challenge_track if challenge_mod != "" else selected_track
 
 
@@ -72,14 +82,14 @@ func load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(FILE) != OK:
 		return
+	onboarded = bool(cfg.get_value("game", "onboarded", true))
 	master = clampf(float(cfg.get_value("audio", "master", master)), 0.0, 1.0)
 	music = clampf(float(cfg.get_value("audio", "music", music)), 0.0, 1.0)
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
 	haptics = bool(cfg.get_value("game", "haptics", haptics))
 	ghost_on = bool(cfg.get_value("game", "ghost_on", ghost_on))
 	selected_track = str(cfg.get_value("game", "track", selected_track))
-	if not TrackLayouts.has_layout(selected_track):
-		selected_track = TrackLayouts.DEFAULT_TRACK
+	selected_track = TrackLayouts.sanitize(selected_track)
 	pilot_name = str(cfg.get_value("player", "name", pilot_name)).strip_edges().left(14)
 	if pilot_name.is_empty():
 		pilot_name = "Pilot"
@@ -105,6 +115,7 @@ func save() -> void:
 	cfg.set_value("game", "haptics", haptics)
 	cfg.set_value("game", "ghost_on", ghost_on)
 	cfg.set_value("game", "track", selected_track)
+	cfg.set_value("game", "onboarded", onboarded)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)
 	cfg.set_value("car", "primary", color_primary)

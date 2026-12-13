@@ -16,8 +16,14 @@ const CUT_TL := 1
 const CUT_TR := 2
 const CUT_BR := 4
 const CUT_BL := 8
-## Šířky tlačítek horní řady uprostřed (Pauza, Restart, Duch, Rekordy) a mezera.
-const TOP_ROW_W := [112.0, 128.0, 148.0, 128.0]
+## Šířky tlačítek horní řady uprostřed (Duch, Rekordy) a mezera.
+const TOP_ROW_W := [148.0, 128.0]
+## Pauza a Restart: vpravo nahoře vlevo od panelu rychlosti, uvnitř horního pruhu bez ovládání;
+## větší (snadný stisk) a s velkou mezerou (aby se nestiskly omylem).
+const SIDE_BTN_W := [124.0, 144.0]
+const SIDE_BTN_H := 56.0
+const SIDE_BTN_GAP := 24.0
+const SPEED_PANEL_W := 310.0
 const TOP_ROW_GAP := 8.0
 const TOP_ROW_H := 42.0
 
@@ -185,14 +191,20 @@ static func menu_button(text: String, size := 28, min_size := Vector2(0, 58), pr
 	return b
 
 
-## Levý okraj (px, relativně ke středu) i-tého tlačítka horní řady.
+## Levý okraj (px, relativně k PRAVÉMU okraji obrazovky, záporný) tlačítka 0 = Pauza, 1 = Restart.
+static func side_btn_x(i: int) -> float:
+	var x := -SPEED_PANEL_W - 16.0 - float(SIDE_BTN_W[1])
+	if i == 0:
+		x -= SIDE_BTN_GAP + float(SIDE_BTN_W[0])
+	return x
+
+
+## Levý okraj (px, relativně k PRAVÉMU okraji obrazovky, záporný) i-tého tlačítka řady Duch, Rekordy:
+## navazuje zleva na Pauzu, takže se tlačítka nepřekrývají ani na užším displeji.
 static func top_row_x(i: int) -> float:
-	var total := TOP_ROW_GAP * float(TOP_ROW_W.size() - 1)
-	for w: float in TOP_ROW_W:
-		total += w
-	var x := -total * 0.5
-	for k in i:
-		x += float(TOP_ROW_W[k]) + TOP_ROW_GAP
+	var x := side_btn_x(0) - 16.0
+	for k in range(TOP_ROW_W.size() - 1, i - 1, -1):
+		x -= float(TOP_ROW_W[k]) + (TOP_ROW_GAP if k < TOP_ROW_W.size() - 1 else 0.0)
 	return x
 
 

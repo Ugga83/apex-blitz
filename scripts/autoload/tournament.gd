@@ -1,0 +1,186 @@
+extends Node
+## Soukromé asynchronní turnaje (pozvánkový kód): každý hráč odjede svůj čas na každé trati v okně
+## a server z nich spočítá tabulku „každý s každým“ (viz server/tournament.js). Vyžaduje účet.
+## `current` = poslední načtený turnaj: {id, name, tracks, max_players, end_ts, closed, owner, joined, me,
+## rows: [{id, name, color, points, w, d, l, rank, times{track: čas}, total}], matrix{a: {b: "W"/"L"/"D"/null}}}.
+
+signal updated
+signal mine_updated
+signal failed(message: String)
+
+const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api/tournament"
+const FILE := "user://tournament.cfg"
+
+var current: Dictionary = {}
+var mine: Array = []
+## Kód naposledy otevřeného turnaje (menu ho při návratu ze závodu otevře znovu).
+var last_id := ""
+
+
+func _ready() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(FILE) == OK:
+		last_id = str(cfg.get_value("t", "last", ""))
+
+
+func _save() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("t", "last", last_id)
+	cfg.save(FILE)
+
+
+func _call(method: int, url: String, body: Variant, cb: Callable) -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 15.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, bytes: PackedByteArray) -> void:
+		http.queue_free()
+		var ok := result == HTTPRequest.RESULT_SUCCESS
+		var text := bytes.get_string_from_utf8() if ok else ""
+		cb.call(code if ok else 0, JSON.parse_string(text) if text.begins_with("{") else null))
+	var headers := Account.auth_headers()
+	headers.append("Content-Type: application/json")
+	var payload := "" if body == null else JSON.stringify(body)
+	if http.request(url, headers, method, payload) != OK:
+		http.queue_free()
+		cb.call(0, null)
+
+
+static func error_text(code: int, data: Variant) -> String:
+	var e := str(data.get("error", "")) if data is Dictionary else ""
+	match e:
+		"not_found": return "Turnaj s tímto kódem neexistuje."
+		"full": return "Turnaj je plný."
+		"closed": return "Turnaj už skončil."
+		"auth": return "Přihlas se účtem Google (Nastavení)."
+		"too_many": return "Máš už 5 běžících turnajů."
+		"rejected": return "Server tento čas odmítl."
+		"not_member": return "Nejsi členem turnaje."
+		"not_owner": return "Turnaj může zahájit jen zakladatel."
+		"few_players": return "Na zahájení jsou potřeba aspoň 2 hráči."
+		"bye": return "V tomto kole máš volno."
+		"match_done": return "Zápas už je rozhodnutý."
+		"already_started": return "Tato jízda už začala (restart neexistuje)."
+	return "Server není dostupný." if code == 0 else "Chyba serveru (%d)." % code
+
+
+func _apply(code: int, data: Variant) -> bool:
+	if code == 200 and data is Dictionary and data.has("rows") and data.has("id"):
+		current = data
+		last_id = str(data["id"])
+		_save()
+		updated.emit()
+		return true
+	failed.emit(error_text(code, data))
+	return false
+
+
+func fetch(id: String) -> void:
+	_call(HTTPClient.METHOD_GET, "%s?id=%s" % [BASE, id.uri_encode()], null, _apply)
+
+
+func fetch_mine() -> void:
+	if not Account.logged_in():
+		return
+	_call(HTTPClient.METHOD_GET, BASE + "/mine", null, func(code: int, data: Variant) -> void:
+		if code == 200 and data is Dictionary and data.get("rows") is Array:
+			mine = data["rows"]
+			mine_updated.emit())
+
+
+func create(t_name: String, tracks: Array, max_players: int, days: int) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/create",
+		{"name": t_name, "tracks": tracks, "max_players": max_players, "days": days}, _apply)
+
+
+## Turnaj zápasů každý s každým (5 jízd); `round_days` = délka jednoho kola.
+func create_duel(t_name: String, tracks: Array, max_players: int, round_days: int) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/create", {"name": t_name, "kind": "duel", "tracks": tracks,
+		"max_players": max_players, "round_days": round_days}, _apply)
+
+
+## Zakladatel zahájí turnaj z lobby (rozpis kol se vytvoří na serveru).
+func start_tournament() -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/start", {"id": current.get("id", "")}, _apply)
+
+
+## Zapíše začátek další jízdy v mém zápasu (bez restartu!) a spustí závod na přidělené trati.
+func duel_begin(tree: SceneTree) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/duel/start", {"id": current.get("id", "")}, func(code: int, data: Variant) -> void:
+		if code == 200 and data is Dictionary and data.has("k"):
+			GameSettings.challenge_mod = ""
+			GameSettings.tournament_id = str(current.get("id", ""))
+			GameSettings.tournament_track = str(data["track"])
+			GameSettings.tournament_k = int(data["k"])
+			tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")
+		else:
+			failed.emit(error_text(code, data)))
+
+
+## Odešle čas dojeté jízdy v zápase; server vrátí nový stav turnaje (signál `updated`).
+func duel_submit(k: int, time: float, ghost := "") -> void:
+	var body := {"id": current.get("id", ""), "k": k, "time": time}
+	if ghost != "":
+		body["ghost"] = ghost
+	_call(HTTPClient.METHOD_POST, BASE + "/duel/run", body, _apply)
+
+
+## Můj zápas v aktuálním kole (prázdné = volno / turnaj nezačal).
+func my_match() -> Dictionary:
+	for m: Dictionary in current.get("mine", []):
+		if bool(m.get("current", false)):
+			return m
+	return {}
+
+
+func join(id: String) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/join", {"id": id.strip_edges().to_upper()}, _apply)
+
+
+## Odešle čas jízdy v aktuálním turnaji (server ponechá nejlepší); `ghost` = GhostCar3D.encode.
+func submit_run(track: String, time: float, ghost := "") -> void:
+	if current.is_empty():
+		return
+	var body := {"id": current["id"], "track": track, "time": time}
+	if ghost != "":
+		body["ghost"] = ghost
+	_call(HTTPClient.METHOD_POST, BASE + "/run", body, _apply)
+
+
+func my_row() -> Dictionary:
+	for r: Dictionary in current.get("rows", []):
+		if str(r.get("id", "")) == str(current.get("me", "")):
+			return r
+	return {}
+
+
+## Žebříček jedné tratě v turnaji (od nejrychlejšího) ve formátu tabulky Records.
+func track_rows(track: String) -> Array:
+	var out: Array = []
+	for r: Dictionary in current.get("rows", []):
+		var t: Variant = (r.get("times", {}) as Dictionary).get(track)
+		if t != null:
+			out.append({"name": str(r["name"]), "time": float(t), "color": str(r.get("color", "e10600")), "date": ""})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["time"] < b["time"])
+	return out
+
+
+func seconds_left() -> int:
+	return maxi(int(current.get("end_ts", 0)) - int(Time.get_unix_time_from_system()), 0)
+
+
+static func left_text(sec: int) -> String:
+	if sec <= 0:
+		return "skončil"
+	if sec >= 86400:
+		return "%d d %d h" % [sec / 86400, (sec % 86400) / 3600]
+	return "%d h %02d min" % [sec / 3600, (sec % 3600) / 60]
+
+
+## Spustí závod na trati turnaje (závodní scéna si trať a režim převezme z GameSettings).
+func start_race(tree: SceneTree, track: String) -> void:
+	GameSettings.challenge_mod = ""
+	GameSettings.tournament_id = str(current.get("id", ""))
+	GameSettings.tournament_track = track
+	GameSettings.tournament_k = -1
+	tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")

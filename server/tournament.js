@@ -1,0 +1,200 @@
+import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, STALE_S, MAX_RACES } from "./duel.js";
+
+// Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
+// Dvojice hráčů se porovná na každé trati (rychlejší čas = vítězství na trati); dvojici vyhraje, kdo vyhrál
+// víc tratí (3 body), při shodě remíza (1 bod). Pro 8 hráčů je to 28 dvojic z jediné sady časů.
+
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
+
+// players: [{id, name, color}], runs: [{track, user_id, time}], closed: po skončení se chybějící čas počítá jako prohra.
+export function standings(players, runs, tracks, closed) {
+  const t = {};
+  for (const p of players) t[p.id] = {};
+  for (const r of runs) if (t[r.user_id]) t[r.user_id][r.track] = r.time;
+  const rows = new Map(players.map((p) => [p.id, {
+    id: p.id, name: p.name, color: p.color, points: 0, w: 0, d: 0, l: 0, track_wins: 0,
+    times: t[p.id], total: tracks.every((k) => t[p.id][k] != null) ? tracks.reduce((s, k) => s + t[p.id][k], 0) : null,
+  }]));
+  const matrix = {};
+  for (const p of players) matrix[p.id] = {};
+  for (let i = 0; i < players.length; i++) {
+    for (let j = i + 1; j < players.length; j++) {
+      const a = players[i].id, b = players[j].id;
+      let wa = 0, wb = 0;
+      for (const k of tracks) {
+        const ta = t[a][k], tb = t[b][k];
+        if (ta != null && tb != null) { if (ta < tb) wa++; else if (tb < ta) wb++; }
+        else if (closed && ta != null) wa++;
+        else if (closed && tb != null) wb++;
+        else if (ta != null || tb != null) { /* soupeř ještě nejel: zatím nerozhodnuto */ }
+      }
+      const ra = rows.get(a), rb = rows.get(b);
+      ra.track_wins += wa; rb.track_wins += wb;
+      if (wa + wb === 0) { matrix[a][b] = matrix[b][a] = null; continue; }
+      if (wa > wb) { ra.points += 3; ra.w++; rb.l++; matrix[a][b] = "W"; matrix[b][a] = "L"; }
+      else if (wb > wa) { rb.points += 3; rb.w++; ra.l++; matrix[b][a] = "W"; matrix[a][b] = "L"; }
+      else { ra.points++; rb.points++; ra.d++; rb.d++; matrix[a][b] = matrix[b][a] = "D"; }
+    }
+  }
+  const out = [...rows.values()].sort((x, y) =>
+    y.points - x.points || y.w - x.w || y.track_wins - x.track_wins ||
+    (x.total ?? Infinity) - (y.total ?? Infinity) || x.name.localeCompare(y.name));
+  out.forEach((r, i) => { r.rank = i + 1; });
+  return { rows: out, matrix };
+}
+
+const colorOf = (profile) => {
+  try { const p = JSON.parse(profile || "{}").p; if (/^[0-9a-fA-F]{6}$/.test(p)) return p.toLowerCase(); } catch { /* bez profilu */ }
+  return "e10600";
+};
+
+async function load(env, id) {
+  const t = await env.DB.prepare("SELECT id, name, owner, tracks, max_players, created, end_ts, kind, status, round_days, start_ts FROM tournaments WHERE id = ?").bind(id).first();
+  if (!t) return null;
+  const { results: pl } = await env.DB.prepare(
+    "SELECT u.id AS id, u.name AS name, u.profile AS profile FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ? ORDER BY p.joined ASC"
+  ).bind(id).all();
+  const { results: runs } = await env.DB.prepare("SELECT track, user_id, time FROM tournament_runs WHERE tid = ?").bind(id).all();
+  const players = pl.map((p) => ({ id: p.id, name: p.name, color: colorOf(p.profile) }));
+  const tracks = JSON.parse(t.tracks);
+  const now = Math.floor(Date.now() / 1000);
+  const closed = now >= t.end_ts;
+  if (t.kind === "duel") {
+    const matches = t.status === "running" ? await loadMatches(env, t, now) : [];
+    return { t, players, runs: [], tracks, closed, rows: [], matrix: {}, matches, now };
+  }
+  return { t, players, runs, tracks, closed, ...standings(players, runs, tracks, closed) };
+}
+
+const view = (d, me) => {
+  const base = {
+    id: d.t.id, name: d.t.name, tracks: d.tracks, max_players: d.t.max_players, end_ts: d.t.end_ts, closed: d.closed,
+    owner: d.players.find((p) => p.id === d.t.owner)?.name || "", owner_id: d.t.owner,
+    joined: !!me && d.players.some((p) => p.id === me.id), me: me ? me.id : null, rows: d.rows, matrix: d.matrix,
+  };
+  if (d.t.kind !== "duel") return { ...base, kind: "league" };
+  if (d.t.status !== "running") return { ...base, kind: "duel", status: "open", rounds: roundCount(Math.max(d.players.length, 2)),
+    round_days: d.t.round_days, players: d.players, rows: [], mine: [], results: [] };
+  return duelView({ ...base, players: d.players }, d.t, d.players, d.matches, me, d.now);
+};
+
+// h = { json, user, checkRun, cleanGhost, TRACKS }
+export async function handleTournament(req, env, url, h) {
+  const { json } = h;
+  const path = url.pathname;
+  const user = await h.user(req, env);
+  if (path === "/api/tournament" && req.method === "GET") {
+    const id = (url.searchParams.get("id") || "").toUpperCase();
+    const d = await load(env, id);
+    return d ? json(view(d, user)) : json({ error: "not_found" }, 404);
+  }
+  if (!user) return json({ error: "auth" }, 401);
+  if (path === "/api/tournament/mine" && req.method === "GET") {
+    const { results } = await env.DB.prepare(
+      "SELECT t.id AS id, t.name AS name, t.end_ts AS end_ts, t.tracks AS tracks, t.kind AS kind, t.status AS status, " +
+      "(SELECT COUNT(*) FROM tournament_players x WHERE x.tid = t.id) AS players " +
+      "FROM tournaments t JOIN tournament_players p ON p.tid = t.id WHERE p.user_id = ? ORDER BY t.created DESC LIMIT 20"
+    ).bind(user.id).all();
+    return json({ rows: results.map((r) => ({ ...r, tracks: JSON.parse(r.tracks) })) });
+  }
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  let b;
+  try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
+  const now = Math.floor(Date.now() / 1000);
+
+  if (path === "/api/tournament/create") {
+    const tracks = [...new Set(Array.isArray(b.tracks) ? b.tracks.map(String) : [])].filter((k) => h.TRACKS.has(k)).slice(0, 6);
+    const maxp = Math.max(2, Math.min(16, parseInt(b.max_players, 10) || 8));
+    const duel = b.kind === "duel";
+    const days = Math.max(1, Math.min(30, parseInt(b.days, 10) || 7));
+    const roundDays = Math.max(1, Math.min(7, parseInt(b.round_days, 10) || 2));
+    const name = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 24) || "Turnaj";
+    if (!tracks.length) return json({ error: "tracks" }, 400);
+    const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE owner = ? AND end_ts > ?").bind(user.id, now).first("n");
+    if (own >= 5) return json({ error: "too_many" }, 429);
+    let id = "";
+    for (let i = 0; i < 8; i++) {
+      id = newCode();
+      if (!(await env.DB.prepare("SELECT id FROM tournaments WHERE id = ?").bind(id).first())) break;
+      id = "";
+    }
+    if (!id) return json({ error: "code" }, 500);
+    // Turnaj zápasů je do startu v lobby (end_ts = platnost lobby 14 dní); časovka běží hned.
+    await env.DB.prepare(
+      "INSERT INTO tournaments (id, name, owner, tracks, max_players, created, end_ts, kind, status, round_days) VALUES (?,?,?,?,?,?,?,?,?,?)"
+    ).bind(id, name, user.id, JSON.stringify(tracks), maxp, now, now + (duel ? 14 : days) * 86400,
+      duel ? "duel" : "league", duel ? "open" : "running", roundDays).run();
+    await env.DB.prepare("INSERT INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now).run();
+    return json(view(await load(env, id), user));
+  }
+
+  const id = String(b.id || "").toUpperCase();
+  const d = await load(env, id);
+  if (!d) return json({ error: "not_found" }, 404);
+
+  if (path === "/api/tournament/join") {
+    if (d.players.some((p) => p.id === user.id)) return json(view(d, user));
+    if (d.closed || (d.t.kind === "duel" && d.t.status !== "open")) return json({ error: "closed" }, 409);
+    if (d.players.length >= d.t.max_players) return json({ error: "full" }, 409);
+    await env.DB.prepare("INSERT INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now).run();
+    return json(view(await load(env, id), user));
+  }
+
+  if (path === "/api/tournament/start") {
+    if (d.t.kind !== "duel" || d.t.status !== "open") return json({ error: "closed" }, 409);
+    if (d.t.owner !== user.id) return json({ error: "not_owner" }, 403);
+    if (d.players.length < 2) return json({ error: "few_players" }, 409);
+    await startDuel(env, d.t, d.players, now);
+    return json(view(await load(env, id), user));
+  }
+
+  if (path === "/api/tournament/duel/start") {
+    if (d.t.kind !== "duel" || d.t.status !== "running" || d.closed) return json({ error: "closed" }, 409);
+    const round = currentRound(d.t, now);
+    const mm = myMatch(d.matches, round, user.id);
+    if (!mm) return json({ error: "bye" }, 409);
+    if (mm.m.ev.done || mm.mine.length >= MAX_RACES) return json({ error: "match_done" }, 409);
+    const k = mm.mine.length;
+    const res = await env.DB.prepare("INSERT OR IGNORE INTO duel_runs (tid, round, user_id, k, started) VALUES (?,?,?,?,?)")
+      .bind(id, round, user.id, k, now).run();
+    if (!res.meta.changes) return json({ error: "already_started" }, 409);
+    return json({ k, round, track: trackFor(d.tracks, round, k) });
+  }
+
+  if (path === "/api/tournament/duel/run") {
+    if (d.t.kind !== "duel" || d.t.status !== "running" || d.closed) return json({ error: "closed" }, 409);
+    const round = currentRound(d.t, now);
+    const k = parseInt(b.k, 10);
+    const time = Number(b.time);
+    const row = await env.DB.prepare("SELECT started, time FROM duel_runs WHERE tid = ? AND round = ? AND user_id = ? AND k = ?")
+      .bind(id, round, user.id, k).first();
+    if (!row || row.time != null) return json({ error: "invalid" }, 400);
+    if (now - row.started > STALE_S) return json({ error: "late" }, 409);
+    const track = trackFor(d.tracks, round, k);
+    // Jízda nemůže trvat déle, než uplynulo od jejího startu (počítá se i odpočet), a musí projít kontrolou.
+    if (!Number.isFinite(time) || time < 1 || time > now - row.started + 4) return json({ error: "invalid" }, 400);
+    const bad = h.checkRun(track, time, h.cleanGhost(b.ghost));
+    if (bad) return json({ error: "rejected", reason: bad }, 422);
+    await env.DB.prepare("UPDATE duel_runs SET time = ? WHERE tid = ? AND round = ? AND user_id = ? AND k = ? AND time IS NULL")
+      .bind(time, id, round, user.id, k).run();
+    return json(view(await load(env, id), user));
+  }
+
+  if (path === "/api/tournament/run") {
+    if (d.t.kind === "duel") return json({ error: "invalid" }, 400);
+    const track = String(b.track || "");
+    const time = Number(b.time);
+    if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
+    if (d.closed) return json({ error: "closed" }, 409);
+    if (!d.tracks.includes(track) || !Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
+    const bad = h.checkRun(track, time, h.cleanGhost(b.ghost));
+    if (bad) return json({ error: "rejected", reason: bad }, 422);
+    await env.DB.prepare(
+      "INSERT INTO tournament_runs (tid, track, user_id, time, ts) VALUES (?,?,?,?,?) " +
+      "ON CONFLICT(tid, track, user_id) DO UPDATE SET time = excluded.time, ts = excluded.ts WHERE excluded.time < tournament_runs.time"
+    ).bind(id, track, user.id, time, now).run();
+    return json(view(await load(env, id), user));
+  }
+  return json({ error: "method" }, 405);
+}

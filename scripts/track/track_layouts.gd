@@ -17,7 +17,7 @@ const LAYOUTS := {
 ## Půdorysy, které se kříží samy se sebou (osmička s nadjezdem). Povrch se u nich
 ## hledá okolo posledního známého úseku (viz SplineTrack.sample) a generátor
 ## nehlídá minimální odstup částí trati.
-const CROSSING := ["canyon_city"]
+const CROSSING := ["canyon_city", "frost_run"]
 
 ## Otevřené tratě start → cíl: prvních `count` bodů z uzavřeného půdorysu `src`
 ## (zbytek smyčky chybí, takže start a cíl jsou daleko od sebe).
@@ -25,7 +25,15 @@ const OPEN_ARCS := {
 	"canyon_run": {"src": "canyon", "count": 40},
 	"undersea_run": {"src": "undersea", "count": 40},
 	# Noční trať: tentýž půdorys od opačné strany smyčky (`from` = index prvního bodu).
-	"neon_run": {"src": "canyon", "from": 20, "count": 40},
+	"neon_run": {"src": "canyon", "from": 20, "count": 40, "fix": "neon"},
+	# Zasněžený průsmyk: vygenerovaná smyčka s křížením (trať přejíždí sama sebe po nadjezdu).
+	"frost_run": {"gen": "frost"},
+	# Procedurální sprinty: seed je napevno => všichni hráči mají stejnou trať.
+	"skybridge_run": {"gen": "sprint", "seed": 5},
+	"jungle_run": {"gen": "sprint", "seed": 19},
+	"orbital_run": {"gen": "sprint", "seed": 50},
+	"grid_run": {"gen": "sprint", "seed": 2},
+	# Nová: sem {"gen": "sprint", "seed": N} + záznam v CATALOG (length z tools/sprint_browser) + TRACKS/TRACK_LEN ve worker.js.
 }
 
 ## Katalog závodních tratí (výběr v menu, Hall of Fame, HUD). `length` = délka v px
@@ -35,19 +43,86 @@ const CATALOG := [
 	{"id": "canyon_run", "name": "Canyon Run", "desc": "Západ slunce, kaňon a město", "length": 22000.0, "theme": "sunset"},
 	{"id": "undersea_run", "name": "Undersea Run", "desc": "Korálový útes pod hladinou", "length": 26000.0, "theme": "sea"},
 	{"id": "neon_run", "name": "Neon Run", "desc": "Noční město plné neonů", "length": 24000.0, "theme": "night"},
+	{"id": "frost_run", "name": "Frost Run", "desc": "Zasněžený průsmyk s nadjezdem", "length": 24000.0, "theme": "snow"},
+	{"id": "skybridge_run", "name": "Sky Bridge", "desc": "Dálnice nad mraky", "length": 28881.0, "theme": "sky"},
+	{"id": "jungle_run", "name": "Jungle Falls", "desc": "Prales, vodopády a mlha", "length": 30181.0, "theme": "jungle"},
+	{"id": "orbital_run", "name": "Orbital Loop", "desc": "Trať u vesmírné stanice", "length": 27220.0, "theme": "space"},
+	{"id": "grid_run", "name": "Grid Tunnel", "desc": "Synthwave mřížka", "length": 30601.0, "theme": "grid"},
 ]
 const DEFAULT_TRACK := "canyon_run"
 
+## Délky týdenních tratí (px), počítají se z generátoru při prvním použití.
+static var _len_cache := {}
 
+
+## Tratě aktuální sezóny (7 ks) – to, co se hraje a vybírá v menu.
+static func weekly(n := -1) -> Array:
+	var s := Season.number() if n < 0 else n
+	var out: Array = []
+	for i in Season.TRACKS:
+		out.append(_weekly_info(s, i))
+	return out
+
+
+static func _weekly_info(n: int, i: int) -> Dictionary:
+	return {"id": Season.track_id(n, i), "name": Season.name_of(n, i), "desc": "", "length": 0.0,
+		"theme": Season.theme_of(n, i), "weekly": true, "season": n, "index": i}
+
+
+## Tratě, které se hrají v menu (aktuální týdenní sada).
 static func catalog() -> Array:
+	return weekly()
+
+
+## Ručně vydané tratě (denní výzva, turnaje, Hall of Fame).
+static func classic() -> Array:
 	return CATALOG
 
 
+## Hall of Fame: týdenní tratě a za nimi klasické.
+static func hof_list() -> Array:
+	var out := weekly()
+	out.append_array(CATALOG)
+	return out
+
+
+static func is_weekly(id: String) -> bool:
+	return not Season.parse(id).is_empty()
+
+
+## První trať aktuální sezóny.
+static func default_track() -> String:
+	return Season.track_id(Season.number(), 0)
+
+
+## Vybraná trať se hraje jen z aktuální sezóny: trať z minulého týdne se nahradí tratí téhož pořadí z té současné,
+## klasická (nebo neznámá) trať první týdenní. Klasické tratě zůstávají jen pro denní výzvu, turnaje a Hall of Fame.
+static func sanitize(id: String) -> String:
+	var w := Season.parse(id)
+	if w.is_empty():
+		return default_track()
+	return id if int(w["season"]) == Season.number() else Season.track_id(Season.number(), int(w["index"]))
+
+
 static func info(id: String) -> Dictionary:
+	var w := Season.parse(id)
+	if not w.is_empty():
+		return _weekly_info(int(w["season"]), int(w["index"]))
 	for t: Dictionary in CATALOG:
 		if t["id"] == id:
 			return t
 	return CATALOG[0]
+
+
+## Délka tratě v px (týdenní se vygeneruje a zapamatuje).
+static func length_of(id: String) -> float:
+	var w := Season.parse(id)
+	if w.is_empty():
+		return float(info(id)["length"])
+	if not _len_cache.has(id):
+		var g := SprintTrackGen.generate(Season.seed_of(int(w["season"]), int(w["index"])), gen_opts(id))
+		_len_cache[id] = float(g["length"]) if g["ok"] else 28000.0
+	return _len_cache[id]
 
 
 static func ids() -> PackedStringArray:
@@ -58,16 +133,32 @@ static func ids() -> PackedStringArray:
 
 
 static func has_layout(id: String) -> bool:
-	return LAYOUTS.has(id) or id in CROSSING or OPEN_ARCS.has(id)
+	return LAYOUTS.has(id) or id in CROSSING or OPEN_ARCS.has(id) or is_weekly(id)
 
 
 static func allows_crossing(id: String) -> bool:
 	return id in CROSSING
 
 
+## Seed procedurálního sprintu pro dané id, jinak -1.
+static func sprint_seed(id: String) -> int:
+	var w := Season.parse(id)
+	if not w.is_empty():
+		return Season.seed_of(int(w["season"]), int(w["index"]))
+	if OPEN_ARCS.has(id) and OPEN_ARCS[id].get("gen", "") == "sprint":
+		return int(OPEN_ARCS[id]["seed"])
+	return -1
+
+
+## Volby generátoru sprintu pro id tratě (týdenní trať dostane archetyp podle poměru typů v týdnu).
+static func gen_opts(id: String) -> Dictionary:
+	var w := Season.parse(id)
+	return Season.gen_opts(int(w["season"]), int(w["index"])) if not w.is_empty() else {}
+
+
 ## Otevřená trať (start → cíl), ne smyčka.
 static func is_open(id: String) -> bool:
-	return OPEN_ARCS.has(id)
+	return OPEN_ARCS.has(id) or is_weekly(id)
 
 
 ## Osmička (Bernoulliho lemniskáta) s lehkým vlněním, aby nebyla příliš pravidelná.
@@ -85,19 +176,68 @@ static func _canyon_city() -> PackedVector2Array:
 	return out
 
 
+## Půdorys Frost Run: prodloužená cykloida (trochoida) s jednou smyčkou uprostřed, ramena k startu a cíli
+## jsou navíc zvlněná (S-zatáčky). Trať se zhruba ve 33 % a 67 % délky kříží; první průjezd je nadjezd,
+## druhý podjezd (viz SplineTrack._detect_crossing). Zvlnění nesmí vést ramena k sobě ani ke smyčce.
+static func _frost() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := 110
+	var d := 3.0
+	var span := 3.8
+	var amp := 0.7
+	var k := 3.0
+	var t0 := 1.6
+	for i in n:
+		var t := -span + 2.0 * span * float(i) / float(n - 1)
+		var u := clampf((absf(t) - t0) / 1.2, 0.0, 1.0)
+		var w := u * u * (3.0 - 2.0 * u)
+		var wave := amp * w * sin(k * (absf(t) - t0))
+		out.append(Vector2(t - d * sin(t), -(1.0 - d * cos(t)) + wave) * 1000.0)
+	return out
+
+
 ## Body půdorysu vycentrované na těžiště (stále v pixelech obrázku, bez škálování).
 static func get_points(id: String) -> PackedVector2Array:
 	if id == "canyon_city":
 		return _center(_canyon_city())
 	if OPEN_ARCS.has(id):
 		var arc: Dictionary = OPEN_ARCS[id]
+		if arc.get("gen", "") == "frost":
+			return _center(_frost())
 		var all: Array = LAYOUTS[arc["src"]]
 		var from: int = arc.get("from", 0)
 		var part: Array = []
 		for i in int(arc["count"]):
 			part.append(all[(from + i) % all.size()])
-		return _center(PackedVector2Array(part))
+		var pts := _center(PackedVector2Array(part))
+		return _neon_fix(pts) if arc.get("fix", "") == "neon" else pts
 	return _center(PackedVector2Array(LAYOUTS[id]))
+
+
+## Neon Run: ostré obrátky (R ~ 37 m) na ~72 % trati nahradí půlkruh o R ~ 100 m a vracející rameno
+## odsune o ~30 jednotek dál, aby se do něj vešel. Body (po vycentrování) 27–31 = půlkruh, 32–39 plynule dosunuté.
+static func _neon_fix(pts: PackedVector2Array) -> PackedVector2Array:
+	var out := pts.duplicate()
+	var c := Vector2(-150.0, 40.0)
+	var r := 47.0
+	var k := 27
+	for deg in [30.0, 60.0, 90.0, 120.0, 150.0]:
+		var a := deg_to_rad(deg)
+		out[k] = c + Vector2(-sin(a), -cos(a)) * r
+		k += 1
+	# Start: pravý úhel (R ~ 25 jednotek) nahrazen pozvolným obloukem.
+	var st := [Vector2(105.0, 92.0), Vector2(140.0, 92.0), Vector2(172.0, 84.0), Vector2(190.0, 58.0), Vector2(190.0, 36.0)]
+	for i in st.size():
+		out[i] = st[i]
+	out[22] = Vector2(-87.0, -29.0)
+	out[23] = Vector2(-104.0, -17.0)
+	out[24] = Vector2(-122.0, -9.0)
+	out[25] = Vector2(-140.0, -7.0)
+	out[26] = Vector2(-158.0, -8.0)
+	var dys := [30.0, 30.0, 28.0, 24.0, 18.0, 12.0, 6.0, 0.0]
+	for i in dys.size():
+		out[32 + i] = pts[32 + i] + Vector2(0.0, dys[i])
+	return out
 
 
 static func _center(pts: PackedVector2Array) -> PackedVector2Array:

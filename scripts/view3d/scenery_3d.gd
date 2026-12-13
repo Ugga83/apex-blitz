@@ -152,6 +152,43 @@ static func cactus(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator) -
 		obox(st, base + Vector3(sd * 0.75, y, 0), t, n, 0.25, h * 0.3, 0.25, 0.85, g * 0.8, g)
 
 
+## Jehličnan: kmen a čtyři ustupující patra „větví“ (komolé jehlany) s bílým sněhem na špičkách.
+static func pine(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var trunk := Color(0.22, 0.14, 0.1)
+	obox(st, base, t, n, height * 0.07, height * 0.22, height * 0.07, 0.9, trunk * 0.8, trunk)
+	var green := Color(0.07, 0.24, 0.17) * rng.randf_range(0.8, 1.25)
+	var snow := Color(0.93, 0.96, 1.0)
+	var y := height * 0.14
+	var w := height * 0.5
+	for i in 4:
+		var h := height * 0.26
+		var yy := yaw + i * 0.5
+		obox(st, base + Vector3.UP * y, Vector3(cos(yy), 0.0, sin(yy)), Vector3(-sin(yy), 0.0, cos(yy)),
+			w, h, w, 0.12, green, green.lerp(snow, 0.55 + 0.1 * i))
+		y += h * 0.7
+		w *= 0.72
+
+
+## Textura sněhu s jemným šumem (dlaždicová).
+static func make_snow_texture() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.03
+	noise.fractal_octaves = 3
+	var img := noise.get_seamless_image(128, 128)
+	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
+	var a := Color(0.96, 0.98, 1.0)
+	var b := Color(0.74, 0.82, 0.93)
+	for y in 128:
+		for x in 128:
+			out.set_pixel(x, y, a.lerp(b, img.get_pixel(x, y).r))
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)
+
+
 ## Textura písku s jemným šumem (dlaždicová).
 static func make_sand_texture() -> ImageTexture:
 	var noise := FastNoiseLite.new()
@@ -367,3 +404,150 @@ static func make_boost_texture(p: Dictionary) -> ImageTexture:
 			img.set_pixel(x, y, col)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+## Strom deštného pralesa: kmen a tři široké ustupující koruny.
+static func jungle_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var trunk := Color(0.28, 0.2, 0.12)
+	obox(st, base, t, n, height * 0.09, height * 0.7, height * 0.09, 0.7, trunk * 0.7, trunk)
+	var leaf := Color(0.1, 0.38, 0.14) * rng.randf_range(0.8, 1.3)
+	var y := height * 0.5
+	var w := height * 0.7
+	for i in 3:
+		var h := height * 0.22
+		obox(st, base + Vector3.UP * y, t, n, w, h, w, 0.55, leaf * 0.7, leaf.lerp(Color(0.5, 0.8, 0.3), 0.3 + 0.15 * i))
+		y += h * 0.8
+		w *= 0.7
+
+
+## Textura mřížky (dlaždicová): tmavý podklad se svítícími čarami.
+static func make_grid_texture() -> ImageTexture:
+	var img := Image.create(128, 128, true, Image.FORMAT_RGB8)
+	img.fill(Color(0.02, 0.02, 0.06))
+	var line := Color(0.15, 0.6, 1.0)
+	for k in 128:
+		for g in 4:
+			for w in 3:
+				img.set_pixel(k, g * 32 + w, line)
+				img.set_pixel(g * 32 + w, k, line)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## Textura lávového pole (dlaždicová): černý čedič se žhavými prasklinami (hrany šumu = žhavá láva).
+static func make_lava_texture() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.03
+	noise.fractal_octaves = 3
+	var img := noise.get_seamless_image(128, 128)
+	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
+	var rock_a := Color(0.12, 0.09, 0.09)
+	var rock_b := Color(0.22, 0.15, 0.13)
+	var lava := Color(1.0, 0.42, 0.08)
+	for y in 128:
+		for x in 128:
+			var v := img.get_pixel(x, y).r
+			var c := rock_a.lerp(rock_b, v)
+			# Úzký pás kolem hodnoty 0.5 = prasklina se žhavou lávou.
+			var glow := clampf(1.0 - absf(v - 0.5) * 22.0, 0.0, 1.0)
+			out.set_pixel(x, y, c.lerp(lava, glow * 0.85))
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)
+
+
+## Textura trávníku se sakurovými lístky (dlaždicová): světlá tráva, růžové skvrny.
+static func make_petal_texture() -> ImageTexture:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.04
+	noise.fractal_octaves = 3
+	var img := noise.get_seamless_image(128, 128)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
+	var a := Color(0.62, 0.78, 0.5)
+	var b := Color(0.45, 0.64, 0.4)
+	for y in 128:
+		for x in 128:
+			out.set_pixel(x, y, a.lerp(b, img.get_pixel(x, y).r))
+	for i in 160:
+		var px := rng.randi_range(0, 126)
+		var py := rng.randi_range(0, 126)
+		var pc := Color(1.0, 0.72, 0.82).lerp(Color(1.0, 0.9, 0.93), rng.randf())
+		out.set_pixel(px, py, pc)
+		out.set_pixel(px + 1, py, pc)
+	out.generate_mipmaps()
+	return ImageTexture.create_from_image(out)
+
+
+## Strom sakury: tmavý křivý kmen a tři široké růžové koruny.
+static func sakura_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var trunk := Color(0.25, 0.15, 0.13)
+	obox(st, base, t, n, height * 0.1, height * 0.55, height * 0.1, 0.65, trunk * 0.7, trunk)
+	var pink := Color(1.0, 0.62, 0.76) * rng.randf_range(0.88, 1.08)
+	var y := height * 0.4
+	var w := height * 0.95
+	for i in 3:
+		var h := height * 0.24
+		var yy := yaw + i * 0.7
+		var off := Vector3(rng.randf_range(-0.1, 0.1) * w, 0.0, rng.randf_range(-0.1, 0.1) * w)
+		obox(st, base + Vector3.UP * y + off, Vector3(cos(yy), 0.0, sin(yy)), Vector3(-sin(yy), 0.0, cos(yy)),
+			w, h, w, 0.5, pink * 0.82, pink.lerp(Color(1.0, 0.9, 0.94), 0.25 + 0.15 * i))
+		y += h * 0.75
+		w *= 0.68
+
+
+## Brána torii: dva sloupy, dva příčné trámy a zahnutá stříška. `t` = směr trámu, `n` kolmo na něj.
+static func torii(st: SurfaceTool, base: Vector3, t: Vector3, n: Vector3, width: float, height: float) -> void:
+	var red := Color(0.85, 0.12, 0.1)
+	var dark := Color(0.12, 0.08, 0.08)
+	var pw := height * 0.07
+	for sd: float in [-1.0, 1.0]:
+		obox(st, base + t * (sd * width * 0.5), t, n, pw, height, pw, 0.88, red * 0.8, red)
+	# Spodní příčka (nuki) a horní trám (kasagi) s přesahem.
+	obox(st, base + Vector3.UP * height * 0.72, t, n, width, pw * 0.7, pw * 0.7, 1.0, red, red)
+	obox(st, base + Vector3.UP * height * 0.94, t, n, width * 1.3, pw * 0.8, pw * 1.3, 1.0, dark, dark * 1.5)
+
+
+## Zuhelnatělý kmen: tenký špičatý sloup s několika krátkými suky.
+static func charred_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var c := Color(0.1, 0.08, 0.08)
+	obox(st, base, t, n, height * 0.08, height, height * 0.08, 0.15, c * 0.7, c * 1.6)
+	for i in 2:
+		var y := height * rng.randf_range(0.35, 0.7)
+		var sd := 1.0 if i == 0 else -1.0
+		obox(st, base + Vector3.UP * y + t * (sd * height * 0.03), t, n, height * 0.3, height * 0.04, height * 0.04,
+			0.4, c, c * 1.4)
+
+
+## Sopka: široký kužel z několika pater, na vrcholu žhavý kráter (svítící `glow` stavěč).
+static func volcano_cone(st: SurfaceTool, glow: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
+		width: float, height: float) -> void:
+	var yaw := rng.randf() * TAU
+	var t := Vector3(cos(yaw), 0.0, sin(yaw))
+	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
+	var layers := 4
+	var y := 0.0
+	var w := width
+	for i in layers:
+		var h := height / layers
+		var shade := 0.7 + 0.12 * i
+		var cb := Color(0.14, 0.1, 0.1) * shade
+		var ct := Color(0.26, 0.18, 0.16) * shade
+		obox(st, base + Vector3.UP * y, t, n, w, h * 1.05, w, 0.72, cb, ct)
+		y += h
+		w *= 0.72
+	# Žhavý kráter na vrcholu a světlý sloupec výparů nad ním.
+	var lava := Color(1.0, 0.45, 0.1)
+	obox(glow, base + Vector3.UP * (y - height * 0.02), t, n, w * 0.9, height * 0.05, w * 0.9, 1.0, lava, lava * 1.2)
+	obox(glow, base + Vector3.UP * (y + height * 0.03), t, n, w * 0.35, height * 0.25, w * 0.35, 0.3, lava * 0.9, lava * 0.5)

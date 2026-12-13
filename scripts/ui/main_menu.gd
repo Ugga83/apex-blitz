@@ -4,9 +4,11 @@ extends Control
 
 const MenuLogo := preload("res://scripts/ui/menu_logo.gd")
 const RACE_SCENE := "res://scenes/sandbox/physics_sandbox.tscn"
+## Pevná šířka buňky s názvem tratě mezi šipkami.
+const TRACK_CELL_W := 256.0
 
 var _preview: CarPreview
-var _podium: PodiumView
+var _season: SeasonView
 var _pages: Dictionary = {}
 var _current := "main"
 var _t := 0.0
@@ -42,6 +44,8 @@ class LevelBar extends Control:
 func _ready() -> void:
 	theme = UiKit.theme()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Přes noc rozjetá hra: trať z minulé sezóny se vymění za tutéž trať té nové.
+	GameSettings.selected_track = TrackLayouts.sanitize(GameSettings.selected_track)
 	AudioManager.attach_car(null)
 	AudioManager.play_music("menu")
 	get_tree().root.go_back_requested.connect(_on_back)
@@ -51,13 +55,13 @@ func _ready() -> void:
 	_preview.offset_left = 520
 	add_child(_preview)
 
-	_podium = PodiumView.new()
-	_podium.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_podium.offset_left = -404
-	_podium.offset_right = -24
-	_podium.offset_top = 24
-	_podium.offset_bottom = 274
-	add_child(_podium)
+	_season = SeasonView.new()
+	_season.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_season.offset_left = -404
+	_season.offset_right = -24
+	_season.offset_top = 24
+	_season.offset_bottom = 274
+	add_child(_season)
 
 	_beaten_btn = Button.new()
 	UiKit.hud_button(_beaten_btn, 16)
@@ -84,13 +88,31 @@ func _ready() -> void:
 	var hof := HallOfFamePanel.new()
 	hof.back_pressed.connect(_show.bind("main"))
 	_pages["hof"] = hof
+	var tp := TournamentPanel.new()
+	tp.back_pressed.connect(func() -> void:
+		GameSettings.tournament_id = ""
+		_show("main"))
+	_pages["tournament"] = tp
+	var profile := ProfilePanel.new()
+	profile.back_pressed.connect(_show.bind("main"))
+	_pages["profile"] = profile
+	var intro := OnboardingPanel.new()
+	intro.colors_changed.connect(_preview.set_colors)
+	intro.finished.connect(func() -> void:
+		_update_version()
+		_show("main"))
+	_pages["intro"] = intro
 	for k: String in _pages:
 		var p: Control = _pages[k]
 		p.position = Vector2(48, 0)
 		add_child(p)
 	_update_beaten()
 	Progress.check_beaten()
-	_show("main")
+	_show("main" if GameSettings.onboarded else "intro")
+	# Návrat ze závodu v turnaji: rovnou otevři jeho tabulku.
+	if GameSettings.tournament_id != "":
+		(_pages["tournament"] as TournamentPanel).open(GameSettings.tournament_id)
+		_show("tournament")
 
 
 func _build_main() -> Control:
@@ -106,12 +128,18 @@ func _build_main() -> Control:
 	var prev := UiKit.menu_button("‹", 30, Vector2(64, 58))
 	prev.pressed.connect(_change_track.bind(-1))
 	pick.add_child(prev)
+	# Pevná šířka (šipky se nehýbou podle délky názvu), dlouhý text se ořízne.
 	var tbox := VBoxContainer.new()
-	tbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tbox.custom_minimum_size = Vector2(TRACK_CELL_W, 0)
+	tbox.size_flags_horizontal = Control.SIZE_FILL
 	tbox.add_theme_constant_override("separation", 0)
-	_track_label = UiKit.label("", 32, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	_track_label = UiKit.label("", 30, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	_track_label.clip_text = true
+	_track_label.custom_minimum_size = Vector2(TRACK_CELL_W, 0)
 	tbox.add_child(_track_label)
 	_track_desc = UiKit.label("", 18, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+	_track_desc.clip_text = true
+	_track_desc.custom_minimum_size = Vector2(TRACK_CELL_W, 0)
 	tbox.add_child(_track_desc)
 	pick.add_child(tbox)
 	var next := UiKit.menu_button("›", 30, Vector2(64, 58))
@@ -128,6 +156,21 @@ func _build_main() -> Control:
 	_challenge_btn.pressed.connect(func() -> void: Challenge.start(get_tree()))
 	box.add_child(_challenge_btn)
 	_update_challenge()
+	var trow := HBoxContainer.new()
+	trow.add_theme_constant_override("separation", 8)
+	var tourn := UiKit.menu_button("TURNAJ", 20, Vector2(0, 54))
+	tourn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tourn.pressed.connect(func() -> void:
+		(_pages["tournament"] as TournamentPanel).open(Tournament.last_id if GameSettings.tournament_id != "" else "")
+		_show("tournament"))
+	trow.add_child(tourn)
+	var prof := UiKit.menu_button("PROFIL", 20, Vector2(0, 54))
+	prof.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prof.pressed.connect(func() -> void:
+		(_pages["profile"] as ProfilePanel).open()
+		_show("profile"))
+	trow.add_child(prof)
+	box.add_child(trow)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var garage := UiKit.menu_button("Garáž", 20, Vector2(0, 54))
@@ -197,21 +240,20 @@ func _update_beaten() -> void:
 func _on_beaten_pressed() -> void:
 	var b: Dictionary = Progress.beaten[0] if not Progress.beaten.is_empty() else {}
 	if b.has("track") and TrackLayouts.has_layout(str(b["track"])):
-		GameSettings.selected_track = str(b["track"])
+		GameSettings.selected_track = TrackLayouts.sanitize(str(b["track"]))
 		GameSettings.save()
 		_update_track_label()
-		_podium.refresh()
 	Progress.dismiss_beaten()
 
 
 func _show(page: String) -> void:
 	_current = page
 	queue_redraw()
-	_podium.visible = page == "main"
+	_season.visible = page == "main"
 	if _beaten_btn != null:
 		_beaten_btn.visible = page == "main" and not Progress.beaten.is_empty()
 	if page == "main":
-		_podium.refresh()
+		_season.refresh()
 	for k: String in _pages:
 		(_pages[k] as Control).visible = k == page
 	# Zarovnání do výšky okna (panely se roztáhnou na obsah, střed svisle).
@@ -287,13 +329,13 @@ func _change_track(dir: int) -> void:
 	GameSettings.selected_track = cat[posmod(i + dir, cat.size())]["id"]
 	GameSettings.save()
 	_update_track_label()
-	_podium.refresh()
 
 
 func _update_track_label() -> void:
 	var info := TrackLayouts.info(GameSettings.selected_track)
 	_track_label.text = str(info["name"])
-	_track_desc.text = "%s  ·  %.1f km" % [info["desc"], float(info["length"]) / 10000.0]
+	# Pod názvem jen pořadí v sezóně (3 / 7) a získaná medaile (bez popisu a délky).
+	_track_desc.text = "%d / %d" % [int(info.get("index", 0)) + 1, Season.TRACKS]
 	var m := Progress.best_medal(str(info["id"]))
 	if m > 0:
 		_track_desc.text += "  ·  %s" % Progress.MEDAL_NAMES[m]
@@ -301,15 +343,16 @@ func _update_track_label() -> void:
 
 func _play() -> void:
 	GameSettings.challenge_mod = ""
+	GameSettings.tournament_id = ""
 	get_tree().change_scene_to_file(RACE_SCENE)
 
 
 func _on_back() -> void:
-	if _current != "main":
+	if _current != "main" and _current != "intro":
 		_show("main")
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed(&"pause") and _current != "main":
+	if event.is_action_pressed(&"pause") and _current != "main" and _current != "intro":
 		_show("main")
 		get_viewport().set_input_as_handled()

@@ -6,6 +6,7 @@ extends Control
 signal restart_requested
 signal menu_requested
 signal pause_requested
+signal next_requested
 
 const FONT_COLOR := Color(0.96, 0.97, 1.0)
 const ACCENT := Color(0.35, 0.75, 1.0)
@@ -30,7 +31,15 @@ var finish_time := 0.0
 var best_time := INF
 ## Denní výzva: název modifikátoru ("" = běžná jízda). Cíl další medaile (0 = žádný) a jeho čas.
 var mod_name := ""
+## Štítek řádku s modifikátorem: VÝZVA nebo TURNAJ.
+var mod_label := "VÝZVA"
+## Zápas v turnaji: žádný restart, po jízdě se ukazuje stav zápasu (`duel_info`: viz Tournament.my_match,
+## plus "wait" = čekám na server, "can_next" = je další jízda).
+var duel := false
+var duel_info: Dictionary = {}
 var target_medal := 0
+## Časy medailí na trati [bronz, stříbro, zlato] (0 = rekord tratě zatím neznáme).
+var medal_times: Array = [0.0, 0.0, 0.0]
 var target_time := 0.0
 ## Odměna za dojetou jízdu (viz Progress.award_race): XP, medaile, úroveň.
 var reward: Dictionary = {}
@@ -68,40 +77,40 @@ var _sector_col := Color.WHITE
 var _flash_t := 0.0
 var _flash_k := 0.0
 var _flash_col := Color.WHITE
+var _sb_result: StyleBoxFlat
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_font = UiKit.number_font()
 	_sb_cyan = UiKit.hud_box(UiKit.NEON_CYAN)
-	_again = Button.new()
-	_again.text = "Znovu"
-	_again.focus_mode = Control.FOCUS_NONE
-	_again.add_theme_font_size_override("font_size", 26)
-	_again.size = Vector2(220, 56)
+	_sb_result = UiKit.hud_box(Color(UiKit.NEON_CYAN, 0.85), Color(0.08, 0.1, 0.16, 0.94), 20, UiKit.CUT_TL | UiKit.CUT_BR, 0.4)
+	_again = UiKit.menu_button("ZNOVU", 26, Vector2(240, 60), true)
+	_again.size = Vector2(240, 60)
 	_again.visible = false
-	_again.pressed.connect(func() -> void: restart_requested.emit())
+	_again.pressed.connect(func() -> void:
+		if duel:
+			next_requested.emit()
+		else:
+			restart_requested.emit())
 	add_child(_again)
 	_rec_btn = Button.new()
 	_rec_btn.text = "REKORDY"
 	UiKit.hud_button(_rec_btn)
-	_rec_btn.size = Vector2(UiKit.TOP_ROW_W[3], UiKit.TOP_ROW_H)
+	_rec_btn.size = Vector2(UiKit.TOP_ROW_W[1], UiKit.TOP_ROW_H)
 	_rec_btn.pressed.connect(func() -> void: _show_table = not _show_table)
 	add_child(_rec_btn)
 	# Návrat do hlavního menu z výsledkové obrazovky.
-	_menu_btn = Button.new()
-	_menu_btn.text = "Menu"
-	_menu_btn.focus_mode = Control.FOCUS_NONE
-	_menu_btn.add_theme_font_size_override("font_size", 22)
-	_menu_btn.size = Vector2(220, 48)
+	_menu_btn = UiKit.menu_button("MENU", 22, Vector2(240, 52))
+	_menu_btn.size = Vector2(240, 52)
 	_menu_btn.visible = false
 	_menu_btn.pressed.connect(func() -> void: menu_requested.emit())
 	add_child(_menu_btn)
 	# Pauza (vlevo od středu, mimo zóny ovládání: horní pruh displeje se ignoruje).
 	_pause_btn = Button.new()
 	_pause_btn.text = "II  PAUZA"
-	UiKit.hud_button(_pause_btn)
-	_pause_btn.size = Vector2(UiKit.TOP_ROW_W[0], UiKit.TOP_ROW_H)
+	UiKit.hud_button(_pause_btn, 22)
+	_pause_btn.size = Vector2(UiKit.SIDE_BTN_W[0], UiKit.SIDE_BTN_H)
 	_pause_btn.pressed.connect(func() -> void: pause_requested.emit())
 	add_child(_pause_btn)
 
@@ -114,15 +123,16 @@ func _process(dt: float) -> void:
 		_prev_speed = car.state.speed
 		_t += dt
 	# Tlačítko Znovu je v cílovém výsledku (okamžitě po průjezdu cílem).
-	_again.visible = finished
-	_again.position = size * 0.5 + Vector2(-110, 168)
-	_rec_btn.visible = not finished
+	_again.visible = finished and (not duel or bool(duel_info.get("can_next", false)))
+	_again.text = "DALŠÍ JÍZDA" if duel else "ZNOVU"
+	_again.position = size * 0.5 + Vector2(-120, 168)
+	_rec_btn.visible = not finished and not duel
 	_pause_btn.visible = not finished
-	_pause_btn.position = Vector2(size.x * 0.5 + UiKit.top_row_x(0), 10)
+	_pause_btn.position = Vector2(size.x + UiKit.side_btn_x(0), 12)
 	_menu_btn.visible = finished
-	_menu_btn.position = size * 0.5 + Vector2(-110, 232)
-	# Horní řada uprostřed: Pauza, Restart, Duch (ty jsou v DebugHud), Rekordy.
-	_rec_btn.position = Vector2(size.x * 0.5 + UiKit.top_row_x(3), 10)
+	_menu_btn.position = size * 0.5 + Vector2(-120, 240)
+	# Horní řada uprostřed: Duch (v DebugHud), Rekordy; Pauza a Restart jsou vpravo u panelu rychlosti.
+	_rec_btn.position = Vector2(size.x + UiKit.top_row_x(1), 10)
 	if _prev_countdown > 0.0 and countdown <= 0.0:
 		_go_t = 0.9
 	_prev_countdown = countdown
@@ -237,45 +247,47 @@ static func _fmt(t: float) -> String:
 	return "%d:%05.2f" % [int(t / 60.0), fmod(t, 60.0)]
 
 
-## Panel trati: délka a nejlepší čas (duch) této tratě, každý řádek s ikonou.
+## Panel trati: můj nejlepší čas, soupeř (rekordman) a časy medailí (nebo modifikátor výzvy).
 func _draw_run_panel() -> void:
-	var extra := mod_name != "" or target_medal > 0
-	var h := 86.0 + (32.0 if rival_name != "" else 0.0) + (32.0 if extra else 0.0)
-	var r := Rect2(14, 112, 276, h)
+	var show_medals := mod_name == "" and medal_times.size() == 3 and float(medal_times[0]) > 0.0
+	var rows := 1 + (1 if rival_name != "" else 0) + (3 if show_medals else 0) + (1 if mod_name != "" else 0)
+	var r := Rect2(14, 112, 276, 20.0 + 34.0 * rows)
 	draw_style_box(_sb_cyan, r)
 	var dim := Color(0.7, 0.78, 0.95)
-	# Řádek 1: délka tratě (ikona cesty se dvěma body).
-	var y1 := r.position.y + 34.0
-	_icon_route(Vector2(r.position.x + 28.0, y1 - 7.0), UiKit.NEON_CYAN)
-	_text(Vector2(r.position.x + 50.0, y1), "DÉLKA TRATĚ", 17, dim)
-	_text(Vector2(r.position.x + 120.0, y1), "%.2f km" % (track_length_m / 1000.0), 20, FONT_COLOR,
-		HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
-	# Řádek 2: duch (stopky).
-	var y2 := y1 + 34.0
-	_icon_stopwatch(Vector2(r.position.x + 28.0, y2 - 7.0), GHOST_COLOR)
-	var best_txt := "--:--.--" if best_time == INF else _fmt(best_time)
-	_text(Vector2(r.position.x + 50.0, y2), "DUCH", 17, dim)
-	_text(Vector2(r.position.x + 120.0, y2), best_txt, 20, GHOST_COLOR,
+	var y := r.position.y + 34.0
+	# Můj nejlepší čas (z mého ducha).
+	_icon_stopwatch(Vector2(r.position.x + 28.0, y - 7.0), GHOST_COLOR)
+	_text(Vector2(r.position.x + 50.0, y), "MŮJ ČAS", 17, dim)
+	_text(Vector2(r.position.x + 120.0, y), "--:--.--" if best_time == INF else _fmt(best_time), 20, GHOST_COLOR,
 		HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
 	if rival_name != "":
-		var y3 := y2 + 32.0
-		_icon_stopwatch(Vector2(r.position.x + 28.0, y3 - 7.0), RIVAL_COLOR)
-		_text(Vector2(r.position.x + 50.0, y3), rival_name.to_upper().left(9), 17, RIVAL_COLOR)
-		_text(Vector2(r.position.x + 120.0, y3), _fmt(rival_time), 20, RIVAL_COLOR,
+		y += 34.0
+		_icon_stopwatch(Vector2(r.position.x + 28.0, y - 7.0), RIVAL_COLOR)
+		_text(Vector2(r.position.x + 50.0, y), rival_name.to_upper().left(9), 17, RIVAL_COLOR)
+		_text(Vector2(r.position.x + 120.0, y), _fmt(rival_time), 20, RIVAL_COLOR,
 			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
-	if extra:
-		var y4 := y2 + (32.0 if rival_name != "" else 0.0) + 32.0
-		if mod_name != "":
-			_icon_medal(Vector2(r.position.x + 28.0, y4 - 7.0), 7.0, ORANGE)
-			_text(Vector2(r.position.x + 50.0, y4), "VÝZVA", 17, dim)
-			_text(Vector2(r.position.x + 110.0, y4), mod_name.to_upper(), 20, ORANGE,
-				HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 126.0)
-		else:
-			var mc: Color = Progress.MEDAL_COLORS[target_medal]
-			_icon_medal(Vector2(r.position.x + 28.0, y4 - 7.0), 7.0, mc)
-			_text(Vector2(r.position.x + 50.0, y4), String(Progress.MEDAL_NAMES[target_medal]).to_upper(), 17, dim)
-			_text(Vector2(r.position.x + 120.0, y4), _fmt(target_time), 20, mc,
-				HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0)
+	if mod_name != "":
+		y += 34.0
+		_icon_medal(Vector2(r.position.x + 28.0, y - 7.0), 7.0, ORANGE)
+		_text(Vector2(r.position.x + 50.0, y), mod_label, 17, dim)
+		_text(Vector2(r.position.x + 110.0, y), mod_name.to_upper(), 20, ORANGE,
+			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 126.0)
+	elif show_medals:
+		# Zlato, stříbro, bronz: čas medaile; získaná má fajfku, další cíl svítí naplno.
+		for m in [3, 2, 1]:
+			y += 34.0
+			var mt := float(medal_times[m - 1])
+			var have := best_time != INF and best_time <= mt
+			var mc: Color = Progress.MEDAL_COLORS[m]
+			var a := 1.0 if (m == target_medal or have) else 0.55
+			_icon_medal(Vector2(r.position.x + 28.0, y - 7.0), 7.0, Color(mc, a))
+			_text(Vector2(r.position.x + 50.0, y), String(Progress.MEDAL_NAMES[m]).to_upper(), 17, Color(dim, a))
+			_text(Vector2(r.position.x + 120.0, y), _fmt(mt), 20, Color(mc, a),
+				HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 136.0 - (22.0 if have else 0.0))
+			if have:
+				var c := Vector2(r.end.x - 24.0, y - 7.0)
+				draw_polyline(PackedVector2Array([c + Vector2(-6, 0), c + Vector2(-2, 5), c + Vector2(7, -6)]),
+					Color(0.4, 1.0, 0.55), 2.5, true)
 
 
 ## Ikona medaile: kotouč se stuhou.
@@ -406,16 +418,14 @@ func _draw_speed_panel(vp: Vector2) -> void:
 		Vector2(nx + nw, ny + nh), Vector2(nx, ny + nh)]), Color(UiKit.NEON_MAGENTA, 0.85), 1.5, true)
 
 
-## Barevný lem obrazovky: zelený = zrychluje, červený = brzdí, oranžový blikající = mimo trať,
-## fialový = nitro. Plus nápis MIMO TRAŤ.
+## Barevný lem obrazovky: zelený = zrychluje, červený = brzdí, oranžový blikající = mimo trať
+## (bez nápisu), fialový = nitro.
 func _draw_state_fx(vp: Vector2) -> void:
 	if finished or countdown > 0.0:
 		return
 	if car.is_off_track:
 		var a := 0.38 + 0.14 * sin(_t * 14.0)
 		_edge_glow(vp, Color(1.0, 0.3, 0.1, a), 150.0)
-		_text(Vector2(0, vp.y * 0.3), "MIMO TRAŤ", 40, Color(1.0, 0.4, 0.2, 0.7 + 0.3 * sin(_t * 14.0)),
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x)
 		return
 	if car.state.is_braking and car.state.speed > 60.0:
 		_edge_glow(vp, Color(1.0, 0.1, 0.1, 0.34), 120.0)
@@ -458,8 +468,7 @@ func _draw_result(vp: Vector2) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vp), Color(0, 0, 0, 0.45))
 	var c := vp * 0.5
 	var box := Rect2(c - Vector2(220, 300), Vector2(440, 450))
-	draw_rect(box, Color(0.03, 0.03, 0.08, 0.92))
-	draw_rect(box, ACCENT, false, 2.0)
+	draw_style_box(_sb_result, box)
 	_text(c + Vector2(-200, -262), "CÍL!  %s" % _fmt(finish_time), 38, FONT_COLOR,
 		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	if reward.get("world_record", false):
@@ -473,7 +482,38 @@ func _draw_result(vp: Vector2) -> void:
 		_text(c + Vector2(-200, -232), "Nejlepší čas  %s" % _fmt(best_time), 20, GHOST_COLOR,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	_draw_reward(c)
-	_draw_table(Rect2(c - Vector2(190, 92), Vector2(380, 240)), _my_rank())
+	if duel:
+		_draw_duel_result(c)
+	else:
+		_draw_table(Rect2(c - Vector2(190, 92), Vector2(380, 240)), _my_rank())
+
+
+## Stav zápasu po jízdě: soupeř, skóre, výsledek právě dojeté jízdy a co dál.
+func _draw_duel_result(c: Vector2) -> void:
+	var i := duel_info
+	var y := c.y - 60.0
+	if i.is_empty() or i.get("wait", false):
+		_text(Vector2(c.x - 200.0, y + 40.0), "Odesílám čas…", 24, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+		return
+	_text(Vector2(c.x - 200.0, y), "ZÁPAS  vs  %s" % str(i.get("opp_name", "?")).to_upper(), 22, ACCENT,
+		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	var done := bool(i.get("done", false))
+	var ridden := int(i.get("ridden", 0))
+	_glow_text(Vector2(c.x - 200.0, y + 64.0),
+		"%d : %d" % [int(i.get("my", 0)), int(i.get("theirs", 0))] if done else "%d / 5" % ridden, 60, FONT_COLOR,
+		ACCENT, HORIZONTAL_ALIGNMENT_CENTER, 400.0, UiKit.number_font())
+	_text(Vector2(c.x - 200.0, y + 96.0), "vyhrané jízdy" if done else "odjeté jízdy", 17, UiKit.DIM,
+		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	var msg := "Výsledek se ukáže, až oba odjedete všech 5 jízd."
+	var col := UiKit.DIM
+	if done:
+		var res := str(i.get("result", ""))
+		msg = "ZÁPAS VYHRÁN!" if res == "W" else "ZÁPAS PROHRÁN" if res == "L" else "ZÁPAS REMÍZA"
+		col = Color(0.4, 1.0, 0.55) if res == "W" else Color(1.0, 0.4, 0.35) if res == "L" else ORANGE
+	_text(Vector2(c.x - 200.0, y + 136.0), msg, 20, col, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	if not bool(i.get("can_next", false)) and not bool(i.get("done", false)):
+		_text(Vector2(c.x - 200.0, y + 164.0), "Tvůj blok jízd v tomto zápase je odjetý.", 17, UiKit.DIM,
+			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 
 
 ## Odměna v cíli: medaile (nebo kolik chybí k další), XP, pruh úrovně, co se odemklo.
@@ -542,7 +582,7 @@ func _draw_table(r: Rect2, highlight: int) -> void:
 	if _show_table and not finished:
 		draw_rect(r.grow(14), Color(0.03, 0.03, 0.08, 0.92))
 		draw_rect(r.grow(14), ACCENT, false, 2.0)
-	_text(r.position + Vector2(0, 18), (records.season_label() if records.challenge else "SEZÓNA %s" % records.season_label()) if records != null else "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	_text(r.position + Vector2(0, 18), records.season_label() if records != null else "NEJLEPŠÍ ČASY", 18, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	var n := records.entries.size() if records != null else 0
 	if n == 0:
 		_text(r.position + Vector2(0, 80), "Zatím žádná dokončená jízda", 16, Color(0.7, 0.75, 0.9),

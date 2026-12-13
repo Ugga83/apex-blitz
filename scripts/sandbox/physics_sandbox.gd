@@ -14,7 +14,8 @@ const FINISH_EPS := 6.0  # px před koncem křivky: průjezd cílovou čárou
 const COUNTDOWN := 3.0
 const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const BOOST_ACCEL := 450.0  # px/s² navíc po dobu nitra
-const BOOST_TIME := 2.2  # s
+const BOOST_TIME := 2.8  # s (1,6 s plný tah + 1,2 s slábnutí = dřívější 2,2 s)
+const BOOST_FADE := 1.2  # s – tah nitra slábne v posledním úseku
 const DRIFT_BOOST_MIN := 0.7  # s driftu pro mini-turbo
 const SECTORS := 3  # počet sektorů trati (mezičasy po 1/3 délky)
 
@@ -52,6 +53,8 @@ var _target_k := 1.0
 var _records: Records
 ## Denní výzva: aktivní modifikátor ("" = běžná jízda) a čas poslední penalizace.
 var _challenge := false
+var _tournament := false
+var _duel := false
 var _mod := ""
 var _last_pen_ms := 0
 ## Mezičasy: další hranice sektoru a referenční časy (z ducha nejlepší jízdy).
@@ -83,12 +86,12 @@ func _ready() -> void:
 		Engine.max_fps = 60
 	_apply_quality()
 	camera.target = car
-	hud.car = car
 	hud.restart_requested.connect(func() -> void: _restart_pending = true)
 	race_hud.restart_requested.connect(func() -> void: _restart_pending = true)
 	race_hud.menu_requested.connect(_to_menu)
 	race_hud.pause_requested.connect(func() -> void: _pause.open())
 	_pause = PauseMenu.new()
+	_pause.duel = GameSettings.tournament_id != "" and GameSettings.tournament_k >= 0
 	add_child(_pause)
 	_pause.restart_requested.connect(func() -> void: _restart_pending = true)
 	_pause.menu_requested.connect(_to_menu)
@@ -123,9 +126,16 @@ func _ready() -> void:
 	_ghost.setup(track)
 	_mod = GameSettings.challenge_mod
 	_challenge = _mod != ""
+	_tournament = GameSettings.tournament_id != "" and not _challenge
+	_duel = _tournament and GameSettings.tournament_k >= 0
+	if _duel:
+		_ghost_on = false  # v zápase se nejede proti vlastnímu duchovi
 	_record_key = track.track_id if not _challenge else "%s_%s" % [track.track_id, _mod]
+	if _tournament:
+		_record_key = "%s_t%s" % [track.track_id, GameSettings.tournament_id]
 	_ghost_file = "user://ghost_%s.dat" % _record_key.replace("@", "_")
-	_load_ghost()
+	if not _duel:
+		_load_ghost()
 	_update_sector_refs()
 	_ghost.hidden_by_user = not _ghost_on
 	_rival = GhostCar3D.new()
@@ -136,20 +146,25 @@ func _ready() -> void:
 	view.add_child(_target)
 	_target.setup(track, Color(0.8, 0.5, 0.2, 0.16))
 	_target.hidden_by_user = not _ghost_on
-	if not _challenge:
+	if not _challenge and not _tournament:
 		_load_rival("record")
 		Progress.changed.connect(_refresh_target)
-	else:
+	elif _challenge:
 		_apply_modifier()
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
-	_records = Records.new(track.track_id, _challenge)
+	hud.set_duel_mode(_duel)
+	race_hud.duel = _duel
+	race_hud.next_requested.connect(_duel_next)
+	Tournament.updated.connect(_refresh_duel_info)
+	_records = Records.new(track.track_id, _challenge, _tournament)
 	AudioManager.set_ambience(TrackLayouts.info(track.track_id).get("theme", "") == "sea")
 	race_hud.records = _records
 	race_hud.car = car
 	race_hud.track = track
 	race_hud.track_name = TrackLayouts.info(track.track_id)["name"]
-	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else ""
+	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else (("Zápas" if _duel else "Turnaj") if _tournament else "")
+	race_hud.mod_label = "TURNAJ" if _tournament else "VÝZVA"
 	_refresh_target()
 	race_hud.track_length_m = track.get_length() * 0.1
 
@@ -173,10 +188,12 @@ func _load_rival(kind: String) -> void:
 ## Nastaví cíl další medaile: údaj v HUD a (pro bronz a stříbro) cílového ducha, tj. ducha rekordu
 ## zpomaleného tak, aby dojel právě v čase medaile. Pro zlato stačí sám duch rekordu.
 func _refresh_target() -> void:
-	if _challenge or race_hud == null:
+	if _challenge or _tournament or race_hud == null:
 		return
 	var nm := Progress.next_medal(track.track_id, _best_time)
 	race_hud.target_medal = nm
+	race_hud.medal_times = [Progress.medal_time(track.track_id, 1), Progress.medal_time(track.track_id, 2),
+		Progress.medal_time(track.track_id, 3)]
 	race_hud.target_time = Progress.medal_time(track.track_id, nm) if nm > 0 else 0.0
 	_target.visible = false
 	var rt := race_hud.rival_time
@@ -279,7 +296,8 @@ func _physics_process(dt: float) -> void:
 	# Rodič se zpracuje před autem => reset proběhne před dalším krokem simulace.
 	if _restart_pending or Input.is_action_just_pressed(&"restart"):
 		_restart_pending = false
-		_restart()
+		if not _duel:  # v zápase restart neexistuje
+			_restart()
 	if _finished:
 		return
 
@@ -295,6 +313,7 @@ func _physics_process(dt: float) -> void:
 			view.start_lights(4, true)
 			car.frozen = false
 			car.input.enabled = true
+			Progress.count_play(track.track_id)  # počítadlo her tratě (lokálně i na serveru)
 		return
 
 	_elapsed += dt
@@ -358,7 +377,7 @@ func _finish() -> void:
 	car.frozen = true
 	AudioManager.engine_muted = true  # po cíli motor i smyk utichnou
 	var t := _elapsed
-	var new_record := t < _best_time
+	var new_record := t < _best_time and not _duel
 	if new_record:
 		_best_time = t
 		_ghost.set_frames(_rec_pos, _rec_head, _rec_prog)
@@ -367,9 +386,16 @@ func _finish() -> void:
 		AudioManager.sfx("record", -2.0)
 	AudioManager.sfx("finish", 0.0 if new_record else -4.0)
 	AudioManager.sfx("cheer", -6.0 if new_record else -12.0)
-	race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
+	if _duel:
+		race_hud.duel_info = {"wait": true}
+		Tournament.duel_submit(GameSettings.tournament_k, t,
+			GhostCar3D.encode(_rec_pos, _rec_head, _rec_prog))
+	else:
+		race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
 	if _challenge:
 		race_hud.reward = Progress.award_challenge(_records.challenge_result)
+	elif _tournament:
+		race_hud.reward = Progress.award_tournament(12 if _duel else 30)
 	else:
 		race_hud.reward = Progress.award_race(track.track_id, t, new_record)
 		_refresh_target()
@@ -377,6 +403,24 @@ func _finish() -> void:
 	race_hud.best_time = _best_time
 	race_hud.new_record = new_record
 	race_hud.finished = true
+
+
+## Po odeslání jízdy: stav zápasu pro obrazovku v cíli a tlačítko další jízdy.
+func _refresh_duel_info() -> void:
+	if not _duel or not _finished:
+		return
+	var m := Tournament.my_match()
+	if m.is_empty():
+		return
+	var info := m.duplicate()
+	info["can_next"] = m.get("next_k") != null
+	info["ridden"] = GameSettings.tournament_k + 1
+	race_hud.duel_info = info
+
+
+## Další jízda v zápase: server zapíše její začátek (a trať), pak se načte závod znovu.
+func _duel_next() -> void:
+	Tournament.duel_begin(get_tree())
 
 
 func _save_ghost() -> void:
@@ -407,16 +451,20 @@ func _update_boost(dt: float) -> void:
 	var s := car.get_track_sample()
 	var total := track.get_length()
 	var on_asphalt := s.lateral_distance < track.half_width - track.curb_width + 10.0
+	var lat := s.side * s.lateral_distance
 	if on_asphalt:
-		for o in track.boost_offsets:
+		for bi in track.boost_offsets.size():
+			var o: float = track.boost_offsets[bi]
 			var d := absf(fposmod(s.progress - o + total * 0.5, total) - total * 0.5)
-			if d < SplineTrack.BOOST_HALF_PX + 15.0:  # celý pás + náběh podle délky auta
+			if d < SplineTrack.BOOST_HALF_PX + 15.0 and absf(lat - track.boost_lat[bi]) < track.boost_half_w[bi] + 8.0:  # pás + náběh; úzké pásy jen v jejich pruhu
 				if _nitro_time < BOOST_TIME * 0.5:
 					AudioManager.sfx("boost", -4.0)
 				_nitro_time = BOOST_TIME
 	if _nitro_time > 0.0:
 		_nitro_time = maxf(_nitro_time - dt, 0.0)
-		car.boost_push(BOOST_ACCEL * (1.9 if _mod == "turbo" else 1.0), dt)
+		# Konec nitra: tah plynule slábne, ať odpor nad max. rychlostí nesráží auto skokem („náraz“).
+		var fade := smoothstep(0.0, BOOST_FADE, _nitro_time)
+		car.boost_push(BOOST_ACCEL * (1.9 if _mod == "turbo" else 1.0) * fade, dt)
 
 
 func _restart() -> void:
@@ -500,6 +548,8 @@ func _on_wall_hit(impact_speed: float) -> void:
 	Haptics.wall(impact_speed)
 	AudioManager.wall_hit(impact_speed)
 	camera.add_shake(clampf(impact_speed / 500.0, 0.2, 1.0))
+	if view.car_model != null and impact_speed >= 80.0:
+		view.car_model.spark_burst(impact_speed)
 	# Silný náraz na podmořské trati: praskne sklo tubusu (max. jednou za 0,8 s).
 	var now := Time.get_ticks_msec()
 	if impact_speed >= 300.0 and now - _last_crack_ms > 800 and view.car_model != null:

@@ -52,6 +52,8 @@ const DEFAULT_POINTS := [
 @export var open_track := false
 ## Id tratě pro ukládání ducha (user://ghost_<id>.dat) – každá trať má vlastního ducha.
 @export var track_id := "track"
+## layout_id = "sprint": procedurální sprint start -> cíl ze seedu (SprintTrackGen).
+@export var sprint_seed := 1
 ## Kontrolní body ve směru jízdy (uzavřená smyčka, poslední se spojí s prvním).
 @export var control_points := PackedVector2Array(DEFAULT_POINTS):
 	set(v):
@@ -88,12 +90,24 @@ const RUNOFF_COLOR := Color(0.25, 0.45, 0.22)
 var curve := Curve2D.new()
 ## Ujetá vzdálenost, kde je nadjezd (střed vrcholu); -1 = trať se nekříží.
 var bridge_offset := -1.0
+## Profil výšky (m) a klopení (rad) po sprint_hstep px; prázdné = použije se nadjezd/vlnění.
+var height_profile := PackedFloat32Array()
+## Kopce ručních tratí (jen vzhled, přičítají se k nadjezdu); viz SprintTrackGen.hill_profile.
+var hill_profile := PackedFloat32Array()
+var bank_profile := PackedFloat32Array()
+var sprint_hstep := 16.0
+## Úseky "bridge"/"tunnel"/"hill" vygenerované trati (offsety v px), viz SprintTrackGen.
+var sprint_features: Array = []
 ## Offset spodní větve v místě křížení.
 var under_offset := -1.0
 ## Ujeté vzdálenosti (px), kde jsou na trati neonové boost šipky.
 ## Polovina délky zrychlovače (px); 50 px = 10 m dlouhý pás.
 const BOOST_HALF_PX := 50.0
 var boost_offsets := PackedFloat32Array()
+## Příčná poloha středu (px, + = strana normály) a poloviční šířka (px) každého zrychlovače.
+## Celá šířka = lat 0 / half_w = polovina asfaltu; užší pásy leží na „ideální stopě“ nebo v jednom pruhu.
+var boost_lat := PackedFloat32Array()
+var boost_half_w := PackedFloat32Array()
 var _crossing := false
 var _visual_root: Node2D
 var _rebuild_queued := false
@@ -108,7 +122,23 @@ func _ready() -> void:
 		if grass_surface == null:
 			grass_surface = SurfaceParams.grass()
 	var clearance := (half_width + runoff_width) * 2.0 + 100.0
-	if layout_id != "" and not Engine.is_editor_hint():
+	if (layout_id == "sprint" or TrackLayouts.sprint_seed(layout_id) >= 0) and not Engine.is_editor_hint():
+		if layout_id != "sprint":
+			sprint_seed = TrackLayouts.sprint_seed(layout_id)
+		var g := SprintTrackGen.generate(sprint_seed, TrackLayouts.gen_opts(layout_id))
+		if g["ok"]:
+			open_track = true
+			_rebuild_queued = true
+			half_width = g["half_width"]
+			control_points = g["points"]
+			height_profile = g["heights"]
+			bank_profile = g["bank"]
+			sprint_hstep = g["hstep"]
+			sprint_features = g["features"]
+			_crossing = not g["crossing"].is_empty()
+		else:
+			push_warning("Sprint seed %d selhal" % sprint_seed)
+	elif layout_id != "" and not Engine.is_editor_hint():
 		if TrackLayouts.has_layout(layout_id):
 			_crossing = TrackLayouts.allows_crossing(layout_id)
 			if _crossing:
@@ -130,6 +160,18 @@ func _ready() -> void:
 		control_points = TrackGenerator.generate(seed_value, min_corner_radius,
 			min_track_length, clearance, handle_scale)
 	_rebuild()
+	if layout_id != "" and not Engine.is_editor_hint() and sprint_seed_for_layout() < 0 \
+			and TrackLayouts.is_open(layout_id) and layout_id != "sprint":
+		var blocked: Array = []
+		if bridge_offset >= 0.0:
+			blocked.append([bridge_offset - 4200.0, bridge_offset + 4200.0])
+			blocked.append([under_offset - 2600.0, under_offset + 2600.0])
+		hill_profile = SprintTrackGen.hill_profile(get_length(), hash(layout_id), blocked)
+		bank_profile = _auto_bank(blocked)
+
+
+func sprint_seed_for_layout() -> int:
+	return TrackLayouts.sprint_seed(layout_id)
 
 
 func sample(world_pos: Vector2, out: TrackSample) -> void:
@@ -170,15 +212,85 @@ func get_length() -> float:
 ## Výška středové čáry (m) v ujeté vzdálenosti `offset`. Nadjezd = hladký kopec,
 ## mimo něj lehké vlnění. U tratí bez křížení je 0.
 func get_height(offset: float) -> float:
+	if not height_profile.is_empty():
+		return SprintTrackGen.sample_profile(height_profile, sprint_hstep, offset)
+	var hills := 0.0
+	if not hill_profile.is_empty():
+		hills = SprintTrackGen.sample_profile(hill_profile, sprint_hstep, offset)
 	if bridge_offset < 0.0:
-		return 0.0
+		return hills
 	var total := get_length()
 	var d := absf(fposmod(offset - bridge_offset + total * 0.5, total) - total * 0.5)
 	var h := 0.0
 	if d < bridge_half_length:
 		h = bridge_height * 0.5 * (1.0 + cos(PI * d / bridge_half_length))
 	# Vlnění jen nad zem (0..undulation), aby trať nikdy nezajela pod rovinu písku.
-	return h + undulation * 0.5 * (1.0 + sin(TAU * 3.0 * offset / total))
+	return hills + h + undulation * 0.5 * (1.0 + sin(TAU * 3.0 * offset / total))
+
+
+## Klopení (rad) v `offset`; 0 u tratí bez profilu. Zatím jen data (vozidlo/mesh je nepoužívá).
+func get_bank(offset: float) -> float:
+	return SprintTrackGen.sample_profile(bank_profile, sprint_hstep, offset)
+
+
+## Svislý posun povrchu (m) kvůli klopení v místě `world_pos` (px) u ujeté vzdálenosti `o`:
+## vozovka se naklání kolem středové čáry, vnitřní strana zatáčky je níž. Mimo asfalt se posun
+## zastaví na okraji (odjezd zůstává vodorovný). Jen vzhled.
+func bank_dy_at(o: float, world_pos: Vector2) -> float:
+	if bank_profile.is_empty():
+		return 0.0
+	var b := get_bank(o)
+	if absf(b) < 0.0005:
+		return 0.0
+	var xf := curve.sample_baked_with_rotation(clampf(o, 0.0, get_length()))
+	var lat := (world_pos - global_position - xf.origin).dot(xf.y.normalized())
+	return bank_lift(o) - clampf(lat, -half_width, half_width) * 0.1 * sin(b)
+
+
+## Zvednutí osy (m) při klopení, aby nejnižší (vnitřní) okraj vozovky ležel na úrovni get_height, ne pod zemí.
+func bank_lift(o: float) -> float:
+	if bank_profile.is_empty():
+		return 0.0
+	return half_width * 0.1 * absf(sin(get_bank(o)))
+
+
+## Klopení pro ruční tratě (jen vzhled): úměrné křivosti jako u generátoru sprintů (5–15 °,
+## zde 4–12 °), vyhlazené; na nadjezdu a podjezdu (`blocked`) žádné.
+func _auto_bank(blocked: Array) -> PackedFloat32Array:
+	var total := get_length()
+	var hs := sprint_hstep
+	var n := int(total / hs) + 2
+	var head := PackedFloat32Array()
+	head.resize(n)
+	var acc := 0.0
+	var prev := curve.sample_baked_with_rotation(0.0).get_rotation()
+	for i in n:
+		var h := curve.sample_baked_with_rotation(minf(i * hs, total)).get_rotation()
+		acc += wrapf(h - prev, -PI, PI)
+		prev = h
+		head[i] = acc
+	var raw := PackedFloat32Array()
+	raw.resize(n)
+	for i in n:
+		var i0 := maxi(i - 6, 0)
+		var i1 := mini(i + 6, n - 1)
+		var k := (head[i1] - head[i0]) / (float(i1 - i0) * hs)
+		var share := clampf(absf(k) * 1100.0, 0.0, 1.0)
+		raw[i] = signf(k) * deg_to_rad(lerpf(4.0, 12.0, share)) * minf(share * 3.0, 1.0)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var s := 0.0
+		var cnt := 0
+		for q in range(maxi(i - 40, 0), mini(i + 40, n - 1) + 1):
+			s += raw[q]
+			cnt += 1
+		out[i] = s / float(cnt)
+		var o := i * hs
+		for w: Array in blocked:
+			# Plynulé doznění klopení u nadjezdu/podjezdu (dřív skok na 0 uprostřed zatáčky).
+			out[i] *= smoothstep(0.0, 640.0, maxf(float(w[0]) - o, o - float(w[1])))
+	return out
 
 
 ## Nejbližší bod středové čáry. U křížící se trati se hledá jen v okolí posledního
@@ -211,12 +323,117 @@ func _closest_offset(local: Vector2, hint: float) -> float:
 	return best
 
 
-## Boost šipky rovnoměrně po okruhu; nevyhovující místa (zatáčky) se nehlídají.
-func _place_boosts(count := 8) -> void:
+## Zrychlovače podle tvaru trati (deterministicky z id/seedu): na výjezdu ze zatáček celá šířka,
+## u některých zatáček úzký pás na vnitřní stopě (odměna za řezání), na dlouhých rovinkách úzký
+## pás v jednom pruhu (nutí k manévru). Mezi nimi min. 360 m, max. 10 kusů; zbytek trati je bez nitra.
+func _place_boosts() -> void:
+	boost_offsets.clear()
+	boost_lat.clear()
+	boost_half_w.clear()
+	var total := get_length()
+	if total < 4000.0:
+		_place_boosts_uniform()
+		return
+	var a := half_width - curb_width
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s|%d|%d" % [layout_id, sprint_seed, seed_value])
+	var step := 40.0
+	var n := int(total / step)
+	var head := PackedFloat32Array()
+	var prev := curve.sample_baked_with_rotation(0.0).get_rotation()
+	var acc := 0.0
+	for ci in n + 1:
+		var h := curve.sample_baked_with_rotation(minf(ci * step, total)).get_rotation()
+		acc += wrapf(h - prev, -PI, PI)
+		prev = h
+		head.append(acc)
+	var kap := PackedFloat32Array()
+	kap.resize(n + 1)
+	for ci in n + 1:
+		var i0 := maxi(ci - 6, 0)
+		var i1 := mini(ci + 6, n)
+		kap[ci] = (head[i1] - head[i0]) / (float(i1 - i0) * step)
+	# Zatáčky = souvislé úseky s křivostí nad prahem (R < ~330 m), spojené přes mezery do 600 px.
+	var thr := 1.0 / 3300.0
+	var corners: Array = []  # [začátek px, konec px, strana (+1 = ke straně normály)]
+	var i := 0
+	while i <= n:
+		if absf(kap[i]) <= thr:
+			i += 1
+			continue
+		var sd := signf(kap[i])
+		var j := i
+		var gap := 0
+		var k := i
+		while k <= n and gap < 15:
+			if absf(kap[k]) > thr:
+				if signf(kap[k]) != sd:
+					break
+				j = k
+				gap = 0
+			else:
+				gap += 1
+			k += 1
+		if absf(head[j] - head[i]) > 0.35:
+			corners.append([i * step, j * step, sd])
+		i = j + 1
+	var lo := 1500.0
+	var hi := total - 1800.0 if open_track else total
+	var cands: Array = []  # [offset, lat, half_w]
+	for c: Array in corners:
+		var r := rng.randf()
+		if r < 0.45:
+			cands.append([float(c[1]) + 360.0, 0.0, a])
+		elif r < 0.75:
+			cands.append([lerpf(c[0], c[1], 0.7), float(c[2]) * a * 0.5, a * 0.36])
+	cands.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
+	var kept: Array = []
+	var last := lo - 1800.0
+	for c: Array in cands:
+		var o: float = c[0]
+		if o < lo or o > hi or o - last < 1800.0:
+			continue
+		kept.append(c)
+		last = o
+	# Dlouhé rovinky bez zrychlovače: úzký pás v jednom pruhu uprostřed.
+	var filled: Array = []
+	var from := lo
+	for idx in kept.size() + 1:
+		var to: float = kept[idx][0] if idx < kept.size() else hi
+		var gap_len := to - from
+		var parts := 0
+		if gap_len > 9000.0:
+			parts = 2
+		elif gap_len > 5200.0:
+			parts = 1
+		for p in parts:
+			var o := from + gap_len * float(p + 1) / float(parts + 1)
+			var in_corner := absf(kap[clampi(int(o / step), 0, n)]) > thr
+			if in_corner:
+				filled.append([o, 0.0, a])
+			else:
+				filled.append([o, (1.0 if rng.randf() < 0.5 else -1.0) * a * 0.5, a * 0.36])
+		if idx < kept.size():
+			filled.append(kept[idx])
+		from = to
+	for c: Array in filled:
+		if boost_offsets.size() >= 10:
+			break
+		boost_offsets.append(c[0])
+		boost_lat.append(c[1])
+		boost_half_w.append(c[2])
+	if boost_offsets.is_empty():
+		_place_boosts_uniform()
+
+
+## Rezerva pro velmi krátké/rovné tratě: rovnoměrně po okruhu, celá šířka.
+func _place_boosts_uniform(count := 8) -> void:
 	boost_offsets.clear()
 	var total := get_length()
 	for i in count:
 		boost_offsets.append(fposmod(total * (i + 0.5) / count + total * 0.04, total))
+		boost_lat.append(0.0)
+		boost_half_w.append(half_width - curb_width)
 
 
 ## Najde křížení smyčky a určí, která větev je nadjezd.

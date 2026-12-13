@@ -15,6 +15,7 @@ var _max_steer := 0.0
 var _track: SplineTrack
 var _flames: Array[CPUParticles3D] = []
 var _smokes: Array[CPUParticles3D] = []
+var _sparks: CPUParticles3D
 ## 0..1 – síla boostu (zvětší plameny z výfuků); nastavuje sandbox.
 var boost := 0.0
 var _rim_color := Color(0.12, 0.12, 0.14)
@@ -163,9 +164,11 @@ func sync_to_car(dt: float) -> void:
 	var s := car.state
 	var y := 0.0
 	var pitch := 0.0
+	var bank := 0.0
 	if _track != null:
 		var o := car.get_track_sample().progress
-		y = _track.get_height(o)
+		y = _track.get_height(o) + _track.bank_dy_at(o, s.position)
+		bank = _track.get_bank(o)
 		# Sklon vozovky z výškového rozdílu 6 m před/za autem.
 		var dh := _track.get_height(o + 30.0) - _track.get_height(o - 30.0)
 		pitch = atan2(dh, 6.0)
@@ -179,7 +182,7 @@ func sync_to_car(dt: float) -> void:
 		_pitch_dyn = lerpf(_pitch_dyn, clampf(acc * 0.0001, -0.07, 0.05), k)
 	_prev_fs = s.forward_speed
 	basis = Basis(Vector3.UP, -s.heading) * Basis(Vector3(0, 0, 1), pitch + _pitch_dyn) \
-		* Basis(Vector3(1, 0, 0), _roll)
+		* Basis(Vector3(1, 0, 0), _roll + bank)
 	var steer := -s.steer * _max_steer
 	for p in _front_pivots:
 		p.rotation.y = steer
@@ -202,6 +205,9 @@ func sync_to_car(dt: float) -> void:
 func strip_effects() -> void:
 	for n in _flames + _smokes:
 		n.queue_free()
+	if _sparks != null:
+		_sparks.queue_free()
+		_sparks = null
 	_flames.clear()
 	_smokes.clear()
 
@@ -350,6 +356,40 @@ func _build_effects() -> void:
 		sm.initial_velocity_max = 1.6
 		sm.emitting = false
 		_smokes.append(sm)
+	# Jiskry (jednorázový výboj ze středu auta, padají k zemi).
+	_sparks = _particles(Vector3(0, 0.5, 0), Vector3(0, 1, 0), 0.5, 24, 75.0)
+	_sparks.one_shot = true
+	_sparks.explosiveness = 1.0
+	_sparks.emitting = false
+	_sparks.gravity = Vector3(0, -22.0, 0)
+	var sp_mat := StandardMaterial3D.new()
+	sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sp_mat.vertex_color_use_as_albedo = true
+	sp_mat.albedo_texture = _soft_dot()
+	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sp_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	var q3 := QuadMesh.new()
+	q3.size = Vector2(0.12, 0.12)
+	q3.material = sp_mat
+	_sparks.mesh = q3
+	var g3 := Gradient.new()
+	g3.colors = PackedColorArray([Color(1.0, 0.95, 0.7, 1.0), Color(1.0, 0.55, 0.15, 0.8), Color(1.0, 0.3, 0.05, 0.0)])
+	g3.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+	_sparks.color_ramp = g3
+	_sparks.scale_amount_min = 0.7
+	_sparks.scale_amount_max = 1.6
+
+
+## Jiskry při nárazu do zdi; síla podle rychlosti nárazu (px/s).
+func spark_burst(impact_speed: float) -> void:
+	if _sparks == null:
+		return
+	_sparks.amount = clampi(int(impact_speed / 12.0), 8, 40)
+	_sparks.initial_velocity_min = 4.0 + impact_speed / 80.0
+	_sparks.initial_velocity_max = 9.0 + impact_speed / 40.0
+	_sparks.restart()
+	_sparks.emitting = true
 
 
 func _particles(pos: Vector3, dir: Vector3, life: float, amount: int, spread: float) -> CPUParticles3D:

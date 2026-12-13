@@ -168,6 +168,8 @@ func start(tree: SceneTree) -> void:
 		_compute_local()
 	GameSettings.challenge_track = track
 	GameSettings.challenge_mod = mod
+	GameSettings.tournament_id = ""
+	GameSettings.tournament_k = -1
 	tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")
 
 

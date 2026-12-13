@@ -17,13 +17,18 @@ const LOCAL_SUFFIX := "@vb3d"
 signal online_updated(track_id: String)
 ## Vyvolá se po načtení stupňů vítězů předchozího dne.
 signal podium_updated(track_id: String)
-## Vyvolá se po načtení sezónní tabulky (aktuální měsíc).
+## Vyvolá se po načtení sezónní tabulky tratě (aktuální týden).
 signal season_updated(track_id: String)
+## Vyvolá se po načtení průběžného pořadí sezóny (průměr bodů ze všech tratí).
+signal board_updated
 
 ## Poslední načtená společná tabulka: track_id -> {"rows": Array, "total": int}
 var online: Dictionary = {}
-## Sezónní tabulka: track_id -> {"rows": Array, "total": int, "season": String ("YYYY-MM")}
+## Sezónní tabulka tratě: track_id -> {"rows": Array, "total": int, "season": String ("W0012")}
 var online_season: Dictionary = {}
+## Průběžné pořadí sezóny: {"season": int, "rows": [{"rank","name","score","tracks","me"}], "me": {} nebo řádek hráče,
+## "players": int}; prázdné, dokud ho server nevrátí.
+var board: Dictionary = {}
 ## Stupně vítězů předchozího dne: track_id -> {"day": String, "rows": Array (max 3), "players": int}
 var podium: Dictionary = {}
 
@@ -34,6 +39,7 @@ var _migrated: Dictionary = {}
 
 func _ready() -> void:
 	_load()
+	_prune_old_weekly()
 	# Jízdy, které se kvůli výpadku sítě nedostaly na server (typicky mobil), se pošlou dodatečně.
 	get_tree().create_timer(3.0).timeout.connect(_flush_unsent)
 
@@ -64,7 +70,52 @@ func fetch_online(track_id: String) -> void:
 		http.queue_free()
 
 
-## Načte sezónní TOP 10 (nejlepší časy aktuálního měsíce).
+## Smaže duchy tratí z dávných sezón (týdenní tratě se pořád mění, soubory by jinak rostly).
+func _prune_old_weekly() -> void:
+	var d := DirAccess.open("user://")
+	if d == null:
+		return
+	var cur := Season.number()
+	for fn in d.get_files():
+		if fn.begins_with("ghost_w") and fn.ends_with(".dat"):
+			var p := fn.trim_prefix("ghost_w").split("_")
+			if p.size() > 1 and p[0].is_valid_int() and p[0].to_int() < cur - 1:
+				d.remove(fn)
+
+
+## Průběžné pořadí sezóny (průměr bodů ze všech 7 tratí). S účtem pozná server hráče podle tokenu,
+## jinak podle jména pilota.
+func fetch_board() -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("rows") is Array:
+			board = data
+			board_updated.emit())
+	if http.request("%s/season/board?name=%s" % [API_BASE, GameSettings.pilot_name.uri_encode()], Account.auth_headers()) != OK:
+		http.queue_free()
+
+
+## Zapíše na server, že se trať rozjela (počítadlo her; z toho půjde sestavit např. turnaj o nejhranější tratě).
+func log_play(track_id: String) -> void:
+	if is_local_only(track_id):
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 8.0
+	add_child(http)
+	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+		http.queue_free())
+	var headers := PackedStringArray(["Content-Type: application/json"])
+	if http.request(API_BASE + "/play", headers, HTTPClient.METHOD_POST, JSON.stringify({"track": track_id})) != OK:
+		http.queue_free()
+
+
+## Načte sezónní TOP 10 (nejlepší časy aktuálního týdne).
 func fetch_season(track_id: String) -> void:
 	if is_local_only(track_id):
 		return
@@ -164,7 +215,8 @@ func _push_online(row: Dictionary, ghost := "") -> void:
 			row["sent"] = true  # server jízdu odmítl natrvalo, nemá smysl opakovat
 			_save()
 		fetch_online(row["track"])
-		fetch_season(row["track"]))
+		fetch_season(row["track"])
+		fetch_board())
 	var payload := {"track": row["track"], "name": row["name"], "time": row["time"],
 		"color": row["color"], "date": row["date"]}
 	if ghost != "":
@@ -191,8 +243,12 @@ func _load() -> void:
 		_wipe_legacy_times()  # časy ze staré 2D fyziky se jednorázově zahodí
 		return
 	_migrated = parsed.get("migrated", {})
+	var cur := Season.number()
 	for r: Variant in parsed.get("rows", []):
 		if r is Dictionary and r.has("time") and r.has("track"):
+			var w := Season.parse(str(r["track"]))
+			if not w.is_empty() and int(w["season"]) < cur - 8:
+				continue  # časy z dávných týdenních tratí se nedrží
 			_rows.append({
 				"track": str(r["track"]), "name": str(r.get("name", "Pilot")),
 				"time": float(r["time"]), "date": str(r.get("date", "")),

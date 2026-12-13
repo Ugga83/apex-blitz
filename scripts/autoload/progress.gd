@@ -13,8 +13,14 @@ const MAX_LEVEL := 30
 
 const MEDAL_NAMES := ["", "Bronz", "Stříbro", "Zlato"]
 const MEDAL_COLORS := [Color(1, 1, 1), Color("cd7f32"), Color("c9d2dc"), Color("ffd24a")]
-## Medaile se počítá podle rekordu tratě: čas ≤ rekord × tento násobek (index = medaile).
-const MEDAL_RATIO := [0.0, 1.35, 1.17, 1.06]
+## Medaile se počítá z pevného referenčního času tratě: čas ≤ referenční čas × tento násobek (index = medaile).
+## Referenční čas = průjezd autopilota po středové čáře (tools/descent_test.tscn, TRACK=<id>) včetně nitra, bez
+## driftování; lidé jezdí o pár sekund rychleji. Zlato = čas autopilota, stříbro +8 %, bronz +20 %.
+const MEDAL_RATIO := [0.0, 1.2, 1.08, 1.0]
+const MEDAL_BASE := {
+	"canyon_run": 27.3, "undersea_run": 30.9, "neon_run": 29.0, "frost_run": 30.8,
+	"skybridge_run": 35.7, "jungle_run": 35.1, "orbital_run": 32.2, "grid_run": 35.9,
+}
 ## Kolik XP stojí medaile (kumulativně: zlato dá celých 140, i když bronz byl dřív).
 const MEDAL_XP := [0, 20, 60, 140]
 
@@ -53,8 +59,11 @@ var ref_time: Dictionary = {}
 var seen_ts := 0
 ## Upozornění: [{"track","name","time","my_time","ts"}], nejnovější první, max. jedno na trať.
 var beaten: Array = []
-## Sezónní odznaky: [{"season","track","rank","total","tier"}], nejnovější první.
+## Výsledky uplynulých sezón: [{"season","rank","total","score","tracks","tier"}], nejnovější první
+## (tier 1 zlato, 2 stříbro, 3 bronz, 0 = bez odznaku; odznak chce aspoň 4 odjeté tratě ze 7).
 var badges: Array = []
+## Kolikrát se která trať rozjela (lokální počítadlo; stejné počty drží server, tabulka track_plays).
+var plays: Dictionary = {}
 
 
 func _ready() -> void:
@@ -64,7 +73,7 @@ func _ready() -> void:
 	_clamp_cosmetics()
 	# Rekordy tratí (pro medaile) a upozornění si hra stáhne krátce po startu.
 	get_tree().create_timer(2.5).timeout.connect(func() -> void:
-		for t: Dictionary in TrackLayouts.catalog():
+		for t: Dictionary in TrackLayouts.hof_list():
 			if not ref_time.has(str(t["id"])) or str(t["id"]) == GameSettings.selected_track:
 				RaceDb.fetch_online(str(t["id"]))
 		fetch_badges())
@@ -102,9 +111,14 @@ func level_text() -> String:
 
 # ---------------------------------------------------------------- medaile
 
-## Čas potřebný pro medaili (0 = rekord tratě zatím neznáme).
+## Čas potřebný pro medaili (0 = trať neznáme).
 func medal_time(track_id: String, medal: int) -> float:
-	var r: float = float(ref_time.get(track_id, 0.0))
+	# Týdenní trať: odhad autopilota z délky (autopilot jede ~78–85 m/s); jiná neznámá: z rekordu tratě.
+	var r: float
+	if TrackLayouts.is_weekly(track_id):
+		r = TrackLayouts.length_of(track_id) / 820.0
+	else:
+		r = float(MEDAL_BASE.get(track_id, float(ref_time.get(track_id, 0.0)) * 1.1))
 	return r * MEDAL_RATIO[medal] if r > 0.0 and medal >= 1 and medal <= 3 else 0.0
 
 
@@ -189,6 +203,13 @@ func award_challenge(res: Dictionary) -> Dictionary:
 	return out
 
 
+## Odměna za dojetou jízdu v turnaji (malé XP, bez medailí; turnaj má vlastní tabulku).
+func award_tournament(xp_amount := 30) -> Dictionary:
+	var out := _grant([["turnaj", xp_amount]])
+	out["tournament"] = true
+	return out
+
+
 func _grant(parts: Array) -> Dictionary:
 	var total := 0
 	for p: Array in parts:
@@ -214,6 +235,13 @@ func _grant(parts: Array) -> Dictionary:
 # ---------------------------------------------------------------- odemykání kosmetiky
 
 ## Nejlepší sezónní odznak (1 zlato … 3 bronz), 0 = žádný.
+## Zapíše rozjetí tratě (lokálně i na server).
+func count_play(track_id: String) -> void:
+	plays[track_id] = int(plays.get(track_id, 0)) + 1
+	_save()
+	RaceDb.log_play(track_id)
+
+
 func badge_tier() -> int:
 	var best := 0
 	for b: Dictionary in badges:
@@ -338,6 +366,12 @@ func _load() -> void:
 	ref_time = cfg.get_value("p", "ref", {})
 	seen_ts = int(cfg.get_value("p", "seen_ts", 0))
 	badges = cfg.get_value("p", "badges", [])
+	plays = cfg.get_value("p", "plays", {})
+	var cur := Season.number()
+	for k: String in ref_time.keys():
+		var w := Season.parse(k)
+		if not w.is_empty() and int(w["season"]) < cur - 1:
+			ref_time.erase(k)  # rekordy dávných týdenních tratí už nikdo nepotřebuje
 
 
 func _save() -> void:
@@ -347,4 +381,5 @@ func _save() -> void:
 	cfg.set_value("p", "ref", ref_time)
 	cfg.set_value("p", "seen_ts", seen_ts)
 	cfg.set_value("p", "badges", badges)
+	cfg.set_value("p", "plays", plays)
 	cfg.save(FILE)

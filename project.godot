@@ -15,7 +15,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="Apex Blitz"
-config/version="1.2.0"
+config/version="1.3.0"
 run/main_scene="res://scenes/menu/main_menu.tscn"
 config/quit_on_go_back=false
 config/icon="res://icon.png"
@@ -34,6 +34,7 @@ RaceDb="*res://scripts/autoload/race_db.gd"
 Account="*res://scripts/autoload/account.gd"
 Progress="*res://scripts/autoload/progress.gd"
 Challenge="*res://scripts/autoload/challenge.gd"
+Tournament="*res://scripts/autoload/tournament.gd"
 AudioManager="*res://scripts/autoload/audio_manager.gd"
 UpdateChecker="*res://scripts/autoload/update_checker.gd"
 

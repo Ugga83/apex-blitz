@@ -8,3 +8,6 @@ tools/dl_engine/
 tools/engine_synth_backup.wav*
 tools/shot.png*
 tools/shot_car.gd*
+shots/
+server/.wrangler/
+server/node_modules/

@@ -159,6 +159,8 @@ func _push_online(row: Dictionary, ghost := "") -> void:
 			row["sent"] = true
 			_save()
 		elif result == HTTPRequest.RESULT_SUCCESS and code >= 400 and code < 500 and code != 401:
+			if code == 409:
+				Account.report_name_taken(str(row["name"]))  # čas zůstává jen lokálně
 			row["sent"] = true  # server jízdu odmítl natrvalo, nemá smysl opakovat
 			_save()
 		fetch_online(row["track"])

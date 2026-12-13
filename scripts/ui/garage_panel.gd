@@ -31,6 +31,7 @@ var _part_btns: Array[Button] = []
 var _sliders: Array[HSlider] = []
 var _updating := false
 var _name_edit: LineEdit
+var _name_err: Label
 
 
 func _ready() -> void:
@@ -49,6 +50,12 @@ func _ready() -> void:
 	_name_edit.add_theme_font_size_override("font_size", 24)
 	_name_edit.text_changed.connect(_on_name)
 	box.add_child(_name_edit)
+	_name_err = UiKit.label("", 17, UiKit.ORANGE)
+	_name_err.visible = false
+	box.add_child(_name_err)
+	Account.changed.connect(_refresh_name_error)
+	tree_exiting.connect(func() -> void: Account.changed.disconnect(_refresh_name_error))
+	_refresh_name_error()
 
 	# Výběr části auta.
 	var tabs := HBoxContainer.new()
@@ -174,6 +181,14 @@ func _on_slider(_v: float) -> void:
 		return
 	_set_color(_part, Color.from_hsv(_sliders[0].value, _sliders[1].value, _sliders[2].value))
 	_commit()
+
+
+## Hláška o obsazené přezdívce; po odmítnutí serverem se pole vrátí na platné jméno.
+func _refresh_name_error() -> void:
+	_name_err.text = Account.name_error
+	_name_err.visible = Account.name_error != ""
+	if Account.name_error != "" and _name_edit.text != GameSettings.pilot_name:
+		_name_edit.text = GameSettings.pilot_name
 
 
 func _on_name(t: String) -> void:

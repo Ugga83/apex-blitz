@@ -15,6 +15,8 @@ var token := ""
 var user_name := ""
 var email := ""
 var busy := false  ## čeká se na dokončení přihlášení v prohlížeči
+## Hláška pro hráče, když server odmítl přezdívku (už ji má jiný pilot); prázdná = vše v pořádku.
+var name_error := ""
 
 var _state := ""
 var _elapsed := 0.0
@@ -148,6 +150,7 @@ func logout() -> void:
 
 
 func rename(new_name: String) -> void:
+	name_error = ""
 	user_name = new_name
 	_save()
 	queue_push()
@@ -164,7 +167,22 @@ func _push_now() -> void:
 		return
 	var http := HTTPRequest.new()
 	add_child(http)
-	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void: http.queue_free())
+	var sent_name := GameSettings.pilot_name
+	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if code == 409:
+			# Přezdívku už má jiný pilot: vrať jméno, které drží server.
+			var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+			if data is Dictionary and data.get("user") is Dictionary:
+				user_name = str(data["user"].get("name", user_name))
+				GameSettings.pilot_name = user_name
+				GameSettings.save()
+				GameSettings.changed.emit()
+				_save()
+			report_name_taken(sent_name)
+		elif code == 200 and name_error != "":
+			name_error = ""
+			changed.emit())
 	var h := auth_headers()
 	h.append("Content-Type: application/json")
 	var prof := {
@@ -174,6 +192,12 @@ func _push_now() -> void:
 	}
 	http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST,
 		JSON.stringify({"name": GameSettings.pilot_name, "profile": JSON.stringify(prof)}))
+
+
+## Zapíše hlášku o obsazené přezdívce (volá i RaceDb, když server odmítne čas).
+func report_name_taken(taken: String) -> void:
+	name_error = "Přezdívka „%s“ je obsazená, zvol jinou." % taken
+	changed.emit()
 
 
 func _poll() -> void:

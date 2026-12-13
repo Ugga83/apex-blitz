@@ -22,6 +22,20 @@ const GHOST_MAX = 150000;
 const cleanGhost = (g) => (typeof g === "string" && g.length <= GHOST_MAX && /^\d{1,2}:[A-Za-z0-9+/]+={0,2}$/.test(g) ? g : null);
 
 const cleanName = (n) => String(n || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 14);
+// Přezdívky jsou jedinečné mezi účty (bez ohledu na velikost písmen; "Pilot" je výchozí a smí ho mít kdokoli).
+async function nameTaken(env, name, selfId) {
+  if (name.toLowerCase() === "pilot") return false;
+  const r = await env.DB.prepare("SELECT id FROM users WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1").bind(name, selfId || "").first();
+  return !!r;
+}
+// Volná přezdívka: základ, jinak základ + číslo (Jan, Jan2, Jan3, ...).
+async function uniqueName(env, base, selfId) {
+  for (let i = 1; i < 1000; i++) {
+    const cand = i === 1 ? base : base.slice(0, 14 - String(i).length) + i;
+    if (!(await nameTaken(env, cand, selfId))) return cand;
+  }
+  return "Pilot" + randHex(2);
+}
 const randHex = (bytes) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const html = (msg) => new Response(
   `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Apex Blitz</title>` +
@@ -42,7 +56,7 @@ async function sessionFromIdToken(idToken, env) {
   const info = await ir.json();
   if (!ir.ok || info.aud !== env.GOOGLE_CLIENT_ID || !info.sub) return null;
   const now = Math.floor(Date.now() / 1000);
-  const name = cleanName(info.given_name || info.name || String(info.email).split("@")[0]) || "Pilot";
+  const name = await uniqueName(env, cleanName(info.given_name || info.name || String(info.email).split("@")[0]) || "Pilot", info.sub);
   await env.DB.prepare("INSERT INTO users (id, email, name, created_ts) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET email = excluded.email")
     .bind(info.sub, info.email || "", name, now).run();
   const token = randHex(32);
@@ -120,7 +134,8 @@ export default {
       if (req.method === "POST") {
         let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
         const name = cleanName(b.name);
-        if (name) await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, u.id).run();
+        const taken = name ? await nameTaken(env, name, u.id) : false;
+        if (name && !taken) await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, u.id).run();
         let profile = u.profile;
         if (typeof b.profile === "string" && b.profile.length < 300) {
           try {
@@ -131,6 +146,8 @@ export default {
             }
           } catch {}
         }
+        // Obsazená přezdívka: profil se uložil, jméno zůstává původní a hra to hráči oznámí.
+        if (taken) return json({ error: "name_taken", user: { ...u, profile } }, 409);
         return json({ user: { ...u, name: name || u.name, profile } });
       }
       return json({ user: u });
@@ -196,6 +213,7 @@ export default {
       const color = /^[0-9a-fA-F]{6}$/.test(String(b.color || "")) ? String(b.color).toLowerCase() : "e10600";
       const date = String(b.date || "").slice(0, 16);
       if (!TRACKS.has(track) || !Number.isFinite(time) || time < 1 || time > 3600) return json({ error: "invalid" }, 400);
+      if (!user && await nameTaken(env, name, "")) return json({ error: "name_taken" }, 409);
       const ts = Math.floor(Date.now() / 1000);
       await env.DB.prepare("INSERT INTO times (track, name, time, color, date, ts, user_id) VALUES (?,?,?,?,?,?,?)")
         .bind(track, name, time, color, date, ts, user ? user.id : null).run();

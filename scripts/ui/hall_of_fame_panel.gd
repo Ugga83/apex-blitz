@@ -19,7 +19,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
-	box.add_child(UiKit.label("HALL OF FAME", 34, UiKit.ORANGE))
+	box.add_child(UiKit.label("HALL OF FAME", 34, UiKit.ACCENT))
 	_title = UiKit.label("", 22, UiKit.ACCENT)
 	box.add_child(_title)
 	_picker = HBoxContainer.new()

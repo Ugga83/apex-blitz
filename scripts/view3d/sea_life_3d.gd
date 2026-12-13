@@ -16,11 +16,17 @@ var _schools: Array = []
 var _bub_mm: MultiMesh
 var _bubbles: Array = []
 var _rays: Array = []
+## Rybky těsně u vnější strany skla tubusu (plují podél trati sem a tam).
+var _glass_mm: MultiMesh
+var _glass_fish: Array = []
+var _tube_c := PackedVector3Array()  # středy tubusu podél trati
+var _tube_r := 26.0
 
 
 ## school_pts = středy hejn (m), vent_pts = místa, odkud stoupají bubliny (m),
 ## center/radius = střed a poloměr scény (m) pro dráhy rejnoků.
-func setup(school_pts: Array, vent_pts: Array, center: Vector3, radius: float, rng_seed: int) -> void:
+func setup(school_pts: Array, vent_pts: Array, center: Vector3, radius: float, rng_seed: int,
+		tube_centers := PackedVector3Array(), tube_radius := 26.0) -> void:
 	# Pohyb řeší _process (ne fyzikální tik), interpolace by jen hlásila varování.
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	var rng := RandomNumberGenerator.new()
@@ -28,6 +34,10 @@ func setup(school_pts: Array, vent_pts: Array, center: Vector3, radius: float, r
 	_build_fish(school_pts, rng)
 	_build_bubbles(vent_pts, rng)
 	_build_rays(center, radius, rng)
+	_tube_c = tube_centers
+	_tube_r = tube_radius
+	if tube_centers.size() > 4:
+		_build_glass_fish(rng)
 
 
 static func _fish_mesh() -> ArrayMesh:
@@ -95,6 +105,73 @@ func _build_fish(pts: Array, rng: RandomNumberGenerator) -> void:
 	add_child(mi)
 
 
+## Malá hejna těsně za sklem (vně tubusu): každá rybka má svůj úhel kolem tubusu,
+## poloměr nad sklem a rychlost podél trati.
+func _build_glass_fish(rng: RandomNumberGenerator) -> void:
+	var groups := 12
+	var per := 6
+	_glass_mm = MultiMesh.new()
+	_glass_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_glass_mm.use_colors = true
+	_glass_mm.mesh = _fish_mesh()
+	_glass_mm.instance_count = groups * per
+	var n := _tube_c.size()
+	var idx := 0
+	for g in groups:
+		var s0 := rng.randf() * (n - 1)
+		var spd := rng.randf_range(0.35, 0.8) * (1.0 if rng.randf() < 0.5 else -1.0)
+		var ang := rng.randf_range(-0.1, PI + 0.1)
+		var col: Color = FISH_COLORS[g % FISH_COLORS.size()]
+		for j in per:
+			_glass_fish.append({"s": s0 + rng.randf_range(-1.2, 1.2), "v": spd * rng.randf_range(0.9, 1.1),
+				"a": ang + rng.randf_range(-0.25, 0.25), "r": _tube_r + rng.randf_range(3.0, 6.5),
+				"sc": rng.randf_range(0.9, 1.5), "ph": rng.randf() * TAU})
+			_glass_mm.set_instance_color(idx, col.lerp(Color.WHITE, rng.randf_range(0.0, 0.3)))
+			idx += 1
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.6
+	mat.emission_enabled = true
+	mat.emission = Color(0.3, 0.35, 0.4)
+	Comic3D.toon(mat, false)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = _glass_mm
+	mi.material_override = mat
+	mi.extra_cull_margin = 400.0
+	add_child(mi)
+
+
+## Bod na ose tubusu v „indexovém“ parametru s (lineární interpolace).
+func _tube_at(s: float) -> Vector3:
+	var i := clampi(int(floor(s)), 0, _tube_c.size() - 2)
+	return _tube_c[i].lerp(_tube_c[i + 1], clampf(s - i, 0.0, 1.0))
+
+
+func _update_glass_fish() -> void:
+	var n := _tube_c.size()
+	var last := float(n - 1)
+	for k in _glass_fish.size():
+		var f: Dictionary = _glass_fish[k]
+		var x: float = float(f["s"]) + _t * float(f["v"])
+		var s := pingpong(x, last)
+		# Směr: vpřed, dokud je x v první polovině periody 2·last (a naopak).
+		var fwd_sign := 1.0 if fposmod(x, 2.0 * last) < last else -1.0
+		fwd_sign *= signf(float(f["v"]))
+		var c := _tube_at(s)
+		var tg := (_tube_at(minf(s + 0.5, last)) - _tube_at(maxf(s - 0.5, 0.0)))
+		tg.y = 0.0
+		tg = tg.normalized() if tg.length() > 0.001 else Vector3(0, 0, 1)
+		var side := Vector3(-tg.z, 0.0, tg.x)
+		var a: float = float(f["a"]) + sin(_t * 0.5 + float(f["ph"])) * 0.06
+		var r: float = float(f["r"]) + sin(_t * 0.9 + float(f["ph"]) * 2.0) * 0.5
+		var pos := c + side * cos(a) * r + Vector3.UP * (sin(a) * r)
+		var dir := tg * fwd_sign
+		var b := Basis.looking_at(dir, Vector3.UP)
+		b = b * Basis(Vector3.UP, sin(_t * 9.0 + float(f["ph"]) * 20.0) * 0.18)
+		b = b.scaled(Vector3.ONE * float(f["sc"]))
+		_glass_mm.set_instance_transform(k, Transform3D(b, pos))
+
+
 func _build_bubbles(pts: Array, rng: RandomNumberGenerator) -> void:
 	var per := 7
 	_bub_mm = MultiMesh.new()
@@ -136,7 +213,7 @@ func _build_rays(center: Vector3, radius: float, rng: RandomNumberGenerator) -> 
 		add_child(mi)
 		_rays.append({"n": mi, "c": center, "r": radius * rng.randf_range(0.7, 1.4) + 120.0,
 			"w": rng.randf_range(0.03, 0.05) * (1.0 if i % 2 == 0 else -1.0), "a0": rng.randf() * TAU,
-			"y": rng.randf_range(18.0, 34.0)})
+			"y": rng.randf_range(46.0, 62.0)})  # nad tubusem (vrchol ~34 m)
 
 
 func _process(dt: float) -> void:
@@ -164,6 +241,8 @@ func _process(dt: float) -> void:
 		var tr := Transform3D(Basis.from_scale(Vector3.ONE * sc),
 			p + Vector3(sin(_t * 2.0 + float(bu["ph"])) * 0.4, h, cos(_t * 1.7 + float(bu["ph"])) * 0.4))
 		_bub_mm.set_instance_transform(i, tr)
+	if _glass_mm != null:
+		_update_glass_fish()
 	for r: Dictionary in _rays:
 		var a2: float = float(r["a0"]) + _t * float(r["w"])
 		var cc: Vector3 = r["c"]

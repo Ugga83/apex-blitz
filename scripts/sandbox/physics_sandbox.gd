@@ -16,6 +16,7 @@ const MENU_SCENE := "res://scenes/menu/main_menu.tscn"
 const BOOST_ACCEL := 450.0  # px/s² navíc po dobu nitra
 const BOOST_TIME := 2.2  # s
 const DRIFT_BOOST_MIN := 0.7  # s driftu pro mini-turbo
+const SECTORS := 3  # počet sektorů trati (mezičasy po 1/3 délky)
 
 @onready var track: SplineTrack = $Track
 @onready var car: Car = $Car
@@ -46,6 +47,17 @@ var _rec_prog := PackedFloat32Array()
 var _ghost: GhostCar3D
 var _rival: GhostCar3D
 var _records: Records
+## Mezičasy: další hranice sektoru a referenční časy (z ducha nejlepší jízdy).
+var _sector_next := 1
+var _last_crack_ms := 0
+## Adaptivní rozlišení (mobil): při dlouhodobě nízkém FPS se 3D škála postupně snižuje.
+const ADAPT_MIN_SCALE := 0.45
+const ADAPT_FPS := 45.0
+var _adapt_t := 0.0
+var _adapt_frames := 0
+var _adapt_warm := 3.0
+var _adapt_cap := 1.0
+var _sector_ref := PackedFloat32Array()
 
 
 ## Trať se nastaví PŘED _ready() uzlu Track (rodič dostane _enter_tree dřív než děti _ready).
@@ -102,10 +114,9 @@ func _ready() -> void:
 	view.add_child(_ghost)
 	_ghost.setup(track)
 	_record_key = track.track_id
-	if car.vehicle3d != null:
-		_record_key += RaceDb.LOCAL_SUFFIX
 	_ghost_file = "user://ghost_%s.dat" % _record_key.replace("@", "_")
 	_load_ghost()
+	_update_sector_refs()
 	_ghost.hidden_by_user = not _ghost_on
 	_rival = GhostCar3D.new()
 	view.add_child(_rival)
@@ -115,10 +126,11 @@ func _ready() -> void:
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
 	_records = Records.new(_record_key)
+	AudioManager.set_ambience(TrackLayouts.info(track.track_id).get("theme", "") == "sea")
 	race_hud.records = _records
 	race_hud.car = car
 	race_hud.track = track
-	race_hud.track_name = TrackLayouts.info(track.track_id)["name"] + (" · 3D test" if car.vehicle3d != null else "")
+	race_hud.track_name = TrackLayouts.info(track.track_id)["name"]
 	race_hud.track_length_m = track.get_length() * 0.1
 
 	_restart()
@@ -126,8 +138,6 @@ func _ready() -> void:
 
 ## Stáhne soupeřova ducha ze serveru; bez internetu nebo bez záznamu zůstane jen vlastní duch.
 func _load_rival(kind: String) -> void:
-	if car.vehicle3d != null:
-		return  # zkušební 3D fyzika nemá srovnatelné časy soupeře
 	RaceDb.fetch_ghost(track.track_id, kind, func(g: Dictionary) -> void:
 		if not is_inside_tree():
 			return
@@ -166,7 +176,27 @@ func _on_settings_changed() -> void:
 ## Škála 3D rozlišení podle kvality (jen mobil; na PC vždy plné rozlišení).
 func _apply_quality() -> void:
 	if OS.has_feature("mobile"):
-		get_viewport().scaling_3d_scale = [0.6, 0.75, 0.9][GameSettings.quality]
+		get_viewport().scaling_3d_scale = minf([0.6, 0.75, 0.9][GameSettings.quality], _adapt_cap)
+
+
+## Každé ~2 s změří průměrné FPS; pod ADAPT_FPS sníží škálu o 0,07 (nikdy ji nezvyšuje).
+func _process(dt: float) -> void:
+	if not OS.has_feature("mobile") or get_tree().paused:
+		return
+	if _adapt_warm > 0.0:
+		_adapt_warm -= dt  # první sekundy po startu / načtení se neměří
+		return
+	_adapt_t += dt
+	_adapt_frames += 1
+	if _adapt_t < 2.0:
+		return
+	var fps := _adapt_frames / _adapt_t
+	_adapt_t = 0.0
+	_adapt_frames = 0
+	var cur := get_viewport().scaling_3d_scale
+	if fps < ADAPT_FPS and cur > ADAPT_MIN_SCALE + 0.001:
+		_adapt_cap = maxf(cur - 0.07, ADAPT_MIN_SCALE)
+		get_viewport().scaling_3d_scale = _adapt_cap
 
 
 func _apply_comic_style() -> void:
@@ -189,6 +219,7 @@ func _apply_comic_style() -> void:
 func _to_menu() -> void:
 	get_tree().paused = false
 	AudioManager.attach_car(null)
+	AudioManager.set_ambience(false)
 	get_tree().change_scene_to_file(MENU_SCENE)
 
 
@@ -230,8 +261,39 @@ func _physics_process(dt: float) -> void:
 	race_hud.distance_m = maxf(progress, 0.0) * 0.1
 	view.car_model.boost = race_hud.nitro
 
+	_check_sectors(progress)
 	if progress >= track.get_length() - FINISH_EPS:
 		_finish()
+
+
+## Referenční časy hranic sektorů z ducha nejlepší jízdy (čas = index snímku × tik).
+func _update_sector_refs() -> void:
+	_sector_ref = PackedFloat32Array()
+	var pr := _ghost.progress
+	if pr.size() < 2 or _ghost.stride != 1:
+		return
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	var total := track.get_length()
+	for k in range(1, SECTORS):
+		var bound := total * k / SECTORS
+		var t := -1.0
+		for i in pr.size():
+			if pr[i] >= bound:
+				t = (i + 1) * dt
+				break
+		_sector_ref.append(t)
+
+
+## Průjezd hranicí sektoru: mezičas a rozdíl proti nejlepší jízdě.
+func _check_sectors(progress: float) -> void:
+	while _sector_next < SECTORS and progress >= track.get_length() * _sector_next / SECTORS:
+		var idx := _sector_next
+		_sector_next += 1
+		var delta := NAN
+		if idx - 1 < _sector_ref.size() and _sector_ref[idx - 1] > 0.0:
+			delta = _elapsed - _sector_ref[idx - 1]
+		race_hud.show_sector(idx, _elapsed, delta)
+		AudioManager.sfx("sector", -4.0)
 
 
 ## Záznam jízdy (pro ducha) a přehrání ducha nejlepší jízdy ve stejném taktu.
@@ -254,6 +316,8 @@ func _finish() -> void:
 		_best_time = t
 		_ghost.set_frames(_rec_pos, _rec_head, _rec_prog)
 		_save_ghost()
+		_update_sector_refs()
+		AudioManager.sfx("record", -2.0)
 	AudioManager.sfx("finish", 0.0 if new_record else -4.0)
 	AudioManager.sfx("cheer", -6.0 if new_record else -12.0)
 	race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
@@ -312,6 +376,9 @@ func _restart() -> void:
 	car.reset_to(track.get_start_transform())
 	_elapsed = 0.0
 	_finished = false
+	_sector_next = 1
+	view.clear_tube_damage()
+	race_hud.sector_t = 0.0
 	_nitro_time = 0.0
 	_rec_pos = PackedVector2Array()
 	_rec_head = PackedFloat32Array()
@@ -365,3 +432,10 @@ func _on_wall_hit(impact_speed: float) -> void:
 	Haptics.wall(impact_speed)
 	AudioManager.wall_hit(impact_speed)
 	camera.add_shake(clampf(impact_speed / 500.0, 0.2, 1.0))
+	# Silný náraz na podmořské trati: praskne sklo tubusu (max. jednou za 0,8 s).
+	var now := Time.get_ticks_msec()
+	if impact_speed >= 300.0 and now - _last_crack_ms > 800 and view.car_model != null:
+		_last_crack_ms = now
+		view.tube_damage(view.car_model.global_position, impact_speed)
+		if TrackLayouts.info(track.track_id).get("theme", "") == "sea":
+			AudioManager.glass_creak(impact_speed)

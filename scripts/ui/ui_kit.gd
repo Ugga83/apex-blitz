@@ -52,10 +52,12 @@ static func theme() -> Theme:
 		t.set_color("font_hover_color", cls, Color.WHITE)
 		t.set_color("font_pressed_color", cls, ORANGE)
 		t.set_color("font_focus_color", cls, TEXT)
-	t.set_stylebox("normal", "Button", _box(Color(0.08, 0.1, 0.18, 0.95), Color(ACCENT, 0.55), 2))
-	t.set_stylebox("hover", "Button", _box(Color(0.12, 0.16, 0.28, 0.98), ACCENT, 2))
-	t.set_stylebox("pressed", "Button", _box(Color(0.2, 0.12, 0.05, 0.98), ORANGE, 2))
-	t.set_stylebox("focus", "Button", _box(Color(0, 0, 0, 0), ORANGE, 2))
+	# Všechna tlačítka sdílí vzhled hlavního menu: seříznuté rohy, cyan okraj; zvolené = oranžový.
+	t.set_stylebox("normal", "Button", _bevel(Color(NEON_CYAN, 0.5), Color(0.07, 0.1, 0.17, 0.94), 0.22))
+	t.set_stylebox("hover", "Button", _bevel(NEON_CYAN, Color(0.12, 0.2, 0.3, 0.96), 0.5))
+	t.set_stylebox("pressed", "Button", _bevel(ORANGE, Color(0.2, 0.12, 0.05, 0.98), 0.6))
+	t.set_stylebox("hover_pressed", "Button", _bevel(ORANGE, Color(0.24, 0.14, 0.06, 0.98), 0.7))
+	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	t.set_stylebox("disabled", "Button", _box(Color(0.06, 0.06, 0.1, 0.8), Color(0.3, 0.3, 0.4), 1))
 	# Posuvník.
 	t.set_stylebox("slider", "HSlider", _track(Color(0.15, 0.17, 0.26)))
@@ -71,8 +73,8 @@ static func theme() -> Theme:
 	t.set_icon("grabber_disabled", "HSlider", _dot(14, DIM))
 	t.set_constant("center_grabber", "HSlider", 0)
 	# Textové pole.
-	t.set_stylebox("normal", "LineEdit", _box(Color(0.05, 0.06, 0.12), Color(ACCENT, 0.5), 2, 6, 8))
-	t.set_stylebox("focus", "LineEdit", _box(Color(0.05, 0.06, 0.12), ORANGE, 2, 6, 8))
+	t.set_stylebox("normal", "LineEdit", _bevel(Color(NEON_CYAN, 0.5), Color(0.05, 0.06, 0.1, 0.95), 0.0))
+	t.set_stylebox("focus", "LineEdit", _bevel(ORANGE, Color(0.05, 0.06, 0.1, 0.95), 0.4))
 	t.set_color("font_color", "LineEdit", TEXT)
 	t.set_color("caret_color", "LineEdit", ORANGE)
 	_theme = t
@@ -89,6 +91,13 @@ static func _box(bg: Color, border: Color, bw := 2, radius := 8, margin := 10) -
 	sb.content_margin_right = margin + 6
 	sb.content_margin_top = margin
 	sb.content_margin_bottom = margin
+	return sb
+
+
+static func _bevel(border: Color, fill: Color, glow: float) -> StyleBoxFlat:
+	var sb := hud_box(border, fill, 10, CUT_TR | CUT_BR, glow)
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
 	return sb
 
 
@@ -188,7 +197,11 @@ static func top_row_x(i: int) -> float:
 
 
 static func panel_style() -> StyleBoxFlat:
-	var sb := _box(PANEL_BG, Color(ACCENT, 0.6), 2, 12, 18)
+	var sb := hud_box(Color(NEON_CYAN, 0.7), Color(0.1, 0.11, 0.16, 0.93), 22, CUT_TL | CUT_BR, 0.3)
+	sb.content_margin_left = 24.0
+	sb.content_margin_right = 24.0
+	sb.content_margin_top = 20.0
+	sb.content_margin_bottom = 20.0
 	return sb
 
 

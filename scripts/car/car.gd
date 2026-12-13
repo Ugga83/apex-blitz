@@ -40,7 +40,7 @@ var is_off_track := false
 @onready var input: CarInput = $CarInput
 @onready var visual: CarVisual = $CarVisual
 
-## Zkušební 3D fyzika (VehicleBody3D); null = běžná 2D fyzika. Volí se v Nastavení.
+## 3D fyzika auta (VehicleBody3D) – jediná fyzika hry.
 var vehicle3d: Vehicle3D
 var _sample := TrackSample.new()
 var _fallback_surface := SurfaceParams.asphalt()
@@ -53,18 +53,15 @@ const REAR_WHEEL_OFFSETS: Array[Vector2] = [Vector2(-16, -13), Vector2(-16, 13)]
 func _ready() -> void:
 	if tuning == null:
 		tuning = CarTuning.new()
-	if GameSettings.physics_mode == GameSettings.PHYSICS_VEHICLE3D:
-		vehicle3d = Vehicle3D.new(tuning)
-		add_child(vehicle3d)
+	vehicle3d = Vehicle3D.new(tuning)
+	add_child(vehicle3d)
 	state.reset(global_position, global_rotation)
-	if vehicle3d:
-		vehicle3d.place(global_position, global_rotation)
+	vehicle3d.place(global_position, global_rotation)
 	_refresh_sample()
 
 
 func _physics_process(_delta: float) -> void:
-	if vehicle3d:
-		vehicle3d.set_frozen(frozen)
+	vehicle3d.set_frozen(frozen)
 	if frozen:
 		return
 	# Konstantní dt nezávisle na time_scale/lagu => reprodukovatelné kolo.
@@ -79,10 +76,7 @@ func _physics_process(_delta: float) -> void:
 	var prev_surface := _current_surface()
 	var was_drifting := state.is_drifting
 
-	if vehicle3d:
-		vehicle3d.read_into(state)  # stav přepočítalo 3D těleso v minulém kroku
-	else:
-		CarPhysics.step(state, frame, prev_surface, tuning, dt)
+	vehicle3d.read_into(state)  # stav přepočítalo 3D těleso v minulém kroku
 
 	if track != null:
 		var pos_before := state.position
@@ -93,11 +87,10 @@ func _physics_process(_delta: float) -> void:
 		var hit := CarPhysics.resolve_obstacles(state, obstacle_pos, obstacle_radius, tuning)
 		if hit >= tuning.wall_hit_min_speed:
 			obstacle_hit.emit(hit)
-		if vehicle3d and (impact > 0.0 or hit > 0.0 or state.position != pos_before):
+		if (impact > 0.0 or hit > 0.0 or state.position != pos_before):
 			vehicle3d.write_from(state)  # zeď a sloupy zůstávají analytické i ve 3D
 	var surface := _current_surface()
-	if vehicle3d:
-		vehicle3d.drive(state, frame, surface, dt)
+	vehicle3d.drive(state, frame, surface, dt)
 
 	# --- Události pro zbytek hry -------------------------------------------
 	if surface != prev_surface:
@@ -134,9 +127,8 @@ func _physics_process(_delta: float) -> void:
 ## Okamžitý restart (< 1 tik): žádné načítání scény, jen reset stavu.
 func reset_to(xf: Transform2D) -> void:
 	state.reset(xf.origin, xf.get_rotation())
-	if vehicle3d:
-		vehicle3d.place(xf.origin, xf.get_rotation())
-		vehicle3d.set_frozen(frozen)
+	vehicle3d.place(xf.origin, xf.get_rotation())
+	vehicle3d.set_frozen(frozen)
 	_drift_time = 0.0
 	_rumble_timer = 0.0
 	is_off_track = false
@@ -146,12 +138,9 @@ func reset_to(xf: Transform2D) -> void:
 	_refresh_sample()
 
 
-## Přidá tah vpřed (nitro) v px/s² – ve 3D jako síla na těleso, ve 2D přímo do rychlosti.
-func boost_push(accel_px: float, dt: float) -> void:
-	if vehicle3d:
-		vehicle3d.push(accel_px)
-	else:
-		state.velocity += state.forward() * accel_px * dt
+## Přidá tah vpřed (nitro) v px/s² jako sílu na těleso.
+func boost_push(accel_px: float, _dt: float) -> void:
+	vehicle3d.push(accel_px)
 
 
 func get_speed_kmh() -> float:

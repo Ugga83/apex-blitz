@@ -24,6 +24,8 @@ const CROSSING := ["canyon_city"]
 const OPEN_ARCS := {
 	"canyon_run": {"src": "canyon", "count": 40},
 	"undersea_run": {"src": "undersea", "count": 40},
+	# Noční trať: tentýž půdorys od opačné strany smyčky (`from` = index prvního bodu).
+	"neon_run": {"src": "canyon", "from": 20, "count": 40},
 }
 
 ## Katalog závodních tratí (výběr v menu, Hall of Fame, HUD). `length` = délka v px
@@ -32,6 +34,7 @@ const OPEN_ARCS := {
 const CATALOG := [
 	{"id": "canyon_run", "name": "Canyon Run", "desc": "Západ slunce, kaňon a město", "length": 22000.0, "theme": "sunset"},
 	{"id": "undersea_run", "name": "Undersea Run", "desc": "Korálový útes pod hladinou", "length": 26000.0, "theme": "sea"},
+	{"id": "neon_run", "name": "Neon Run", "desc": "Noční město plné neonů", "length": 24000.0, "theme": "night"},
 ]
 const DEFAULT_TRACK := "canyon_run"
 
@@ -88,7 +91,11 @@ static func get_points(id: String) -> PackedVector2Array:
 		return _center(_canyon_city())
 	if OPEN_ARCS.has(id):
 		var arc: Dictionary = OPEN_ARCS[id]
-		var part: Array = LAYOUTS[arc["src"]].slice(0, arc["count"])
+		var all: Array = LAYOUTS[arc["src"]]
+		var from: int = arc.get("from", 0)
+		var part: Array = []
+		for i in int(arc["count"]):
+			part.append(all[(from + i) % all.size()])
 		return _center(PackedVector2Array(part))
 	return _center(PackedVector2Array(LAYOUTS[id]))
 

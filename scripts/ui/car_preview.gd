@@ -43,8 +43,8 @@ func _ready() -> void:
 	var cam := Camera3D.new()
 	cam.fov = 40.0
 	vp.add_child(cam)
-	cam.position = Vector3(7.0, 3.0, 8.6)
-	cam.look_at_from_position(cam.position, Vector3(0, 0.45, 0))
+	cam.position = Vector3(7.0, 4.3, 8.6)
+	cam.look_at_from_position(cam.position, Vector3(0, 1.75, 0))
 
 	# Široký podstavec s fialovým prstencem pod plošinou.
 	var base := MeshInstance3D.new()

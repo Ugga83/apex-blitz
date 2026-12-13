@@ -19,6 +19,8 @@ var _streams := {}
 var _engine: AudioStreamPlayer
 var _skid: AudioStreamPlayer
 var _wind: AudioStreamPlayer
+var _amb: AudioStreamPlayer  # ambient podmoří (jen na tratích s theme "sea")
+var _amb_on := false
 var _car: Car
 var _rpm := 0.0
 var _gear := 0
@@ -31,14 +33,15 @@ var engine_muted := false
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	for n in ["music_race", "music_menu", "engine", "skid", "wall_hit", "curb", "beep",
-			"go", "boost", "finish", "click", "metal_hit", "shift", "wind", "cheer"]:
+			"go", "boost", "finish", "click", "metal_hit", "shift", "wind", "cheer",
+			"sea_hum", "glass_creak", "sector", "record"]:
 		var s := load(AUDIO_DIR + n + ".wav") as AudioStreamWAV
 		if s == null:
 			push_warning("Chybí zvuk %s" % n)
 			continue
 		_streams[n] = s
 	# Smyčky: hudba, motor a smyk.
-	for n in ["music_race", "music_menu", "engine", "skid", "wind"]:
+	for n in ["music_race", "music_menu", "engine", "skid", "wind", "sea_hum"]:
 		_make_loop(n)
 
 	_music_a = _player(GameSettings.BUS_MUSIC)
@@ -51,6 +54,9 @@ func _ready() -> void:
 	_skid.stream = _streams.get("skid")
 	_wind = _player(GameSettings.BUS_SFX)
 	_wind.stream = _streams.get("wind")
+	_amb = _player(GameSettings.BUS_SFX)
+	_amb.stream = _streams.get("sea_hum")
+	_amb.volume_db = -14.0
 
 
 func _player(bus: StringName) -> AudioStreamPlayer:
@@ -120,6 +126,20 @@ func metal_hit(impact_speed: float) -> void:
 	sfx("metal_hit", linear_to_db(k), randf_range(0.9, 1.1))
 
 
+## Zapne/vypne podmořský hukot (volá závodní scéna podle tématu tratě).
+func set_ambience(on: bool) -> void:
+	_amb_on = on
+	if on and not _amb.playing:
+		_amb.play()
+	elif not on:
+		_amb.stop()
+
+
+## Prasknutí skla tubusu při silném nárazu (jen podmoří).
+func glass_creak(impact_speed: float) -> void:
+	sfx("glass_creak", linear_to_db(clampf(impact_speed / 450.0, 0.3, 1.0)) - 4.0, randf_range(0.9, 1.1))
+
+
 func curb(intensity: float) -> void:
 	sfx("curb", linear_to_db(clampf(0.25 + intensity * 0.6, 0.0, 1.0)) - 6.0, randf_range(0.85, 1.15))
 
@@ -144,12 +164,15 @@ func attach_car(c: Car) -> void:
 		_engine.stop()
 		_skid.stop()
 		_wind.stop()
+		_amb.stop()
 
 
 func _process(dt: float) -> void:
 	if not _engine_on or _car == null:
 		return
 	var paused := get_tree().paused or engine_muted
+	if _amb_on:
+		_amb.volume_db = -80.0 if get_tree().paused else -14.0
 	var st := _car.state
 	var ratio := clampf(st.speed / _car.tuning.max_speed, 0.0, 1.3)
 	# Převod podle rychlosti; otáčky = pozice v rámci převodu (po řazení skok dolů).
@@ -166,7 +189,7 @@ func _process(dt: float) -> void:
 	_gear = g
 	_wind.volume_db = -80.0 if paused else linear_to_db(clampf(ratio * ratio, 0.0, 1.0) + 0.001) - 12.0
 	_wind.pitch_scale = 0.8 + 0.5 * ratio
-	var rpm_pitch := lerpf(0.7, 2.0, _rpm)
+	var rpm_pitch := lerpf(0.7, 2.0, _rpm) * (0.92 if _amb_on else 1.0)  # pod vodou o něco hlouběji
 	_engine.pitch_scale = rpm_pitch
 	var loud := 0.55 + 0.45 * _rpm
 	var vol := linear_to_db(loud) - 7.0

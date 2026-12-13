@@ -4,7 +4,7 @@ extends Node
 ## Dřívější tabulky user://records_<trať>.cfg se při prvním použití jednorázově převedou.
 
 const FILE := "user://race_db.json"
-const VERSION := 1
+const VERSION := 2
 ## Kolik nejlepších záznamů se drží na jednu trať.
 const KEEP_PER_TRACK := 50
 ## Společná online tabulka (Cloudflare Worker + D1).
@@ -187,6 +187,9 @@ func _load() -> void:
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	if not (parsed is Dictionary):
 		return
+	if int(parsed.get("version", 0)) < VERSION:
+		_wipe_legacy_times()  # časy ze staré 2D fyziky se jednorázově zahodí
+		return
 	_migrated = parsed.get("migrated", {})
 	for r: Variant in parsed.get("rows", []):
 		if r is Dictionary and r.has("time") and r.has("track"):
@@ -196,6 +199,19 @@ func _load() -> void:
 				"ts": int(r.get("ts", 0)), "color": str(r.get("color", "e10600")),
 				"sent": bool(r.get("sent", true)),
 			})
+
+
+## Smaže lokální časy a duchy ze staré fyziky (server se vyčistil zvlášť).
+func _wipe_legacy_times() -> void:
+	_rows.clear()
+	for t: Dictionary in TrackLayouts.catalog():
+		_migrated[str(t["id"])] = true  # ať se nevrátí ani starý records_<id>.cfg
+	var d := DirAccess.open("user://")
+	if d != null:
+		for fn in d.get_files():
+			if fn.begins_with("ghost_") and fn.ends_with(".dat"):
+				d.remove(fn)
+	_save()
 
 
 func _save() -> void:

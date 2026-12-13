@@ -48,6 +48,17 @@ const THEMES := {
 		"tonemap": Environment.TONE_MAPPER_ACES, "exposure": 1.0, "white": 6.0,
 		"shadows": true, "shadow_dist": 120.0,
 	},
+	"night": {
+		"sky_top": Color(0.02, 0.02, 0.1), "sky_horizon": Color(0.28, 0.1, 0.42),
+		"ground_horizon": Color(0.18, 0.07, 0.3), "ground_bottom": Color(0.03, 0.02, 0.08),
+		"ambient": Color(0.55, 0.45, 0.95), "ambient_energy": 0.55,
+		"fog": Color(0.2, 0.08, 0.34), "fog_density": 0.0006,
+		"sun": Color(0.6, 0.55, 1.0), "sun_energy": 0.7, "sun_rot": Vector3(-25.0, 20.0, 0.0),
+		"ground_tint": Color(0.45, 0.4, 0.6), "halo": false, "lamp": Color(0.85, 0.28, 0.94),
+		"runoff": Color(0.22, 0.2, 0.32), "wall": Color(0.85, 0.28, 0.94),
+		"tonemap": Environment.TONE_MAPPER_ACES, "exposure": 1.0, "white": 6.0,
+		"shadows": false, "shadow_dist": 100.0,
+	},
 	"sea": {
 		"sky_top": Color(0.0, 0.12, 0.3), "sky_horizon": Color(0.05, 0.55, 0.7),
 		"ground_horizon": Color(0.04, 0.4, 0.55), "ground_bottom": Color(0.0, 0.1, 0.2),
@@ -613,13 +624,148 @@ func _build_sea() -> void:
 
 	# Hejna rybek podél trati (střídavě po obou stranách) a bubliny z trhlin ve dně.
 	var schools: Array = []
+	var centerline := PackedVector2Array()
+	var co := 0.0
+	while co <= _total:
+		var cp := _at(co, 0.0, 0.0)
+		centerline.append(Vector2(cp.x, cp.z))
+		co += 100.0
 	for k in 16:
 		var o := _total * (k + rng.randf_range(0.1, 0.9)) / 16.0
 		var side := 1.0 if k % 2 == 0 else -1.0
-		schools.append(_at(o, side * (track.half_width + track.runoff_width + rng.randf_range(120.0, 320.0)), 0.0))
+		# Hejno smí plavat jen VENKU: celá jeho oběžná dráha musí být za tubusem
+		# (i u jiných částí trati, kam se kroutí). Když se nevejde, hledá se dál od trati.
+		var base_lat := track.half_width + track.runoff_width + rng.randf_range(120.0, 320.0)
+		for attempt in 6:
+			var cand := _at(o, side * (base_lat + attempt * 150.0), 0.0)
+			if _orbit_clear(cand, centerline, 40.0):
+				schools.append(cand)
+				break
 	var life := SeaLife3D.new()
 	add_child(life)
-	life.setup(schools, vents, _center, _radius, 4242)
+	life.setup(schools, vents, _center, _radius, 4242, _tube_centers(), TUBE_R)
+
+
+## Středy tubusu podél trati (každých ~8 m) – dráhy rybek u skla.
+func _tube_centers() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var last := -1.0e9
+	for i in _pts.size():
+		if _off[i] - last >= TUBE_STEP:
+			out.append(_p(i, 0.0, TUBE_CY))
+			last = _off[i]
+	return out
+
+
+## Poškození tubusu při nárazu do zdi: prasklina ve skle na straně nárazu a bublinky
+## prosakující ven. `world_pos` = poloha auta ve 3D. Jen na tratích s tubusem.
+func tube_damage(world_pos: Vector3, impact: float) -> void:
+	if not _is_sea() or _pts.size() < 3:
+		return
+	var best := 0
+	var bd := INF
+	var p2 := Vector2(world_pos.x, world_pos.z)
+	for i in range(0, _pts.size(), 2):
+		var q := _p(i, 0.0, 0.0)
+		var d := Vector2(q.x, q.z).distance_squared_to(p2)
+		if d < bd:
+			bd = d
+			best = i
+	var nxt := mini(best + 1, _pts.size() - 1)
+	var prv := maxi(best - 1, 0)
+	var c := _p(best, 0.0, TUBE_CY)
+	var lat := (p2 - Vector2(c.x, c.z)).dot(_nrm[best])
+	var ang := 0.35 if lat >= 0.0 else PI - 0.35
+	var at := _tube_pt(best, ang, TUBE_R - 0.1)
+	var tg := (_p(nxt, 0.0, 0.0) - _p(prv, 0.0, 0.0)).normalized()
+	var out := (at - c).normalized()
+	var up := out.cross(tg).normalized()
+	# Hvězdicovitá prasklina: paprsky s lomem, tenké dvojité proužky (z obou stran vidět).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var scale := clampf(impact / 400.0, 0.6, 1.4)
+	var col := Color(0.85, 1.0, 1.0)
+	for k in rng.randi_range(6, 9):
+		var a := TAU * k / 7.0 + rng.randf_range(-0.3, 0.3)
+		var dir := (tg * cos(a) + up * sin(a)).normalized()
+		var perp := out.cross(dir).normalized()
+		var pt := at
+		var len_total := rng.randf_range(1.5, 4.5) * scale
+		var segs := 3
+		for sgi in segs:
+			var nd := (dir + perp * rng.randf_range(-0.45, 0.45)).normalized()
+			var nxt_pt := pt + nd * (len_total / segs)
+			var w := 0.05 * (1.0 - float(sgi) / segs)
+			Scenery3D.quad(st, pt + perp * w, pt - perp * w, nxt_pt + perp * w * 0.6, nxt_pt - perp * w * 0.6,
+				out, col, col)
+			pt = nxt_pt
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(1, 1, 1, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.add_to_group("tube_crack")
+	add_child(mi)
+	# Nejvýš 12 prasklin najednou, nejstarší mizí.
+	var cracks := get_tree().get_nodes_in_group("tube_crack")
+	if cracks.size() > 12:
+		cracks[0].queue_free()
+	# Bublinky prosakující ven a stoupající vzhůru.
+	var bub := CPUParticles3D.new()
+	bub.position = at + out * 0.3
+	bub.amount = 14
+	bub.lifetime = 2.4
+	bub.one_shot = true
+	bub.explosiveness = 0.15
+	bub.direction = Vector3.UP
+	bub.spread = 35.0
+	bub.initial_velocity_min = 1.0
+	bub.initial_velocity_max = 3.0
+	bub.gravity = Vector3(0, 2.5, 0)
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	sm.radial_segments = 6
+	sm.rings = 3
+	bub.mesh = sm
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.albedo_color = Color(0.75, 0.97, 1.0, 0.5)
+	bub.material_override = bm
+	add_child(bub)
+	bub.emitting = true
+	get_tree().create_timer(3.5).timeout.connect(bub.queue_free)
+
+
+## Smaže praskliny (restart jízdy).
+func clear_tube_damage() -> void:
+	for n in get_tree().get_nodes_in_group("tube_crack"):
+		n.queue_free()
+
+
+## True, když oběžná dráha hejna kolem `c` (max. poloměr ~35 m) nikde nezasáhne
+## do vzdálenosti `min_d` od osy trati (tubus má poloměr TUBE_R) .
+func _orbit_clear(c: Vector3, centerline: PackedVector2Array, min_d: float) -> bool:
+	var reach := 36.0
+	var need := (min_d + reach) * (min_d + reach)
+	var c2 := Vector2(c.x, c.z)
+	for q in centerline:
+		if q.distance_squared_to(c2) < need:
+			# Blízko: ověř skutečné body dráhy.
+			for s in 16:
+				var a := TAU * s / 16.0
+				for rr: float in [reach, 0.0]:
+					var pt := c2 + Vector2(cos(a), sin(a)) * rr
+					if pt.distance_squared_to(q) < min_d * min_d:
+						return false
+	return true
 
 
 ## Bod na obvodu tubusu: index bodu trati, úhel (0 = pravý bok, PI/2 = strop), poloměr (m).

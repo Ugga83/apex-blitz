@@ -441,6 +441,53 @@ def cheer():
     return (voice * 1.5 + clap * 0.8) * env * 0.5
 
 
+def sea_hum():
+    """Podmořský hukot: hluboký šum + pomalu kolísající tón (smyčka 3 s, bezešvá)."""
+    n = int(3.0 * SR)
+    t = tt(n)
+    x = fft_filter(rng.standard_normal(n), lambda f: 1.0 / (1.0 + (f / 160.0) ** 2) * band(f, 25, 2500, 2.0))
+    x = x / np.max(np.abs(x))
+    swell = 0.75 + 0.25 * np.sin(2 * np.pi * (1 / 3.0) * t)
+    tone = np.sin(2 * np.pi * 54 * t) * 0.25 + np.sin(2 * np.pi * 81 * t) * 0.12
+    return (x * 0.55 * swell + tone) * 0.6
+
+
+def glass_creak():
+    """Praskání skla tubusu: ostré lupnutí + krátké vrzání a tříšť."""
+    n = int(0.9 * SR)
+    t = tt(n)
+    snap = rng.standard_normal(n) * np.exp(-t * 90)
+    creak = np.sin(2 * np.pi * (900 + 500 * np.sin(2 * np.pi * 7 * t)) * t) * np.exp(-t * 9) * 0.25
+    shards = (rng.random(n) > 0.997).astype(float)
+    shards = np.convolve(shards, np.exp(-np.arange(300) / 18.0), mode="same") * rng.standard_normal(n)
+    shards *= np.exp(-t * 3.5)
+    ping = fft_filter(rng.standard_normal(n), lambda f: band(f, 2500, 9000, 2.0))
+    ping = ping / np.std(ping) * np.exp(-t * 40) * 0.4
+    return np.tanh(snap * 0.9 + creak + shards * 0.5 + ping) * 0.8
+
+
+def sector():
+    """Průjezd sektorem: krátký dvojitý cinkot."""
+    n = int(0.32 * SR)
+    t = tt(n)
+    a = np.sin(2 * np.pi * 988 * t) * np.exp(-t * 14)
+    b = np.sin(2 * np.pi * 1318 * np.maximum(t - 0.07, 0)) * np.exp(-np.maximum(t - 0.07, 0) * 12) * (t > 0.07)
+    return (a * 0.5 + b * 0.5) * 0.7
+
+
+def record():
+    """Nový nejlepší čas: vzestupná fanfára (dur arpeggio + třpyt)."""
+    n = int(1.3 * SR)
+    t = tt(n)
+    out = np.zeros(n)
+    for i, m in enumerate([72, 76, 79, 84]):
+        ts = np.maximum(t - i * 0.11, 0)
+        e = np.exp(-ts * 3.2) * (t >= i * 0.11)
+        f = midi(m)
+        out += (np.sin(2 * np.pi * f * ts) + 0.35 * np.sin(2 * np.pi * 2 * f * ts)) * e * 0.35
+    return out * 0.8
+
+
 def main():
     save("music_race", music_race())
     save("music_menu", music_menu())
@@ -457,6 +504,10 @@ def main():
     save("shift", shift())
     save("wind", wind())
     save("cheer", cheer())
+    save("sea_hum", sea_hum())
+    save("glass_creak", glass_creak())
+    save("sector", sector())
+    save("record", record())
     print("OK ->", os.path.abspath(OUT))
 
 

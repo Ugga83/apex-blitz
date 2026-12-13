@@ -21,8 +21,8 @@ const PRESETS := [
 ]
 const PARTS := [
 	{"key": "primary", "name": "Karoserie"},
-	{"key": "secondary", "name": "Bílé prvky"},
-	{"key": "helmet", "name": "Oranžové akcenty"},
+	{"key": "secondary", "name": "Doplňky"},
+	{"key": "helmet", "name": "Akcenty"},
 ]
 
 var _part := 0

@@ -50,6 +50,11 @@ var _accel := 0.0
 var _t := 0.0
 var _prev_countdown := 0.0
 var _go_t := 0.0
+## Banner mezičasu sektoru (viz show_sector).
+var sector_t := 0.0
+var _sector_title := ""
+var _sector_delta := ""
+var _sector_col := Color.WHITE
 
 
 func _ready() -> void:
@@ -109,6 +114,7 @@ func _process(dt: float) -> void:
 		_go_t = 0.9
 	_prev_countdown = countdown
 	_go_t = maxf(_go_t - dt, 0.0)
+	sector_t = maxf(sector_t - dt, 0.0)
 	queue_redraw()
 
 
@@ -123,6 +129,8 @@ func _draw() -> void:
 	_draw_speed_panel(vp)
 	if _show_table and not finished:
 		_draw_table(Rect2(vp * 0.5 - Vector2(190, 160), Vector2(380, 340)), -1)
+	if sector_t > 0.0 and not finished:
+		_draw_sector(vp)
 	if countdown > 0.0:
 		_draw_countdown(vp)
 	elif _go_t > 0.0:
@@ -132,6 +140,29 @@ func _draw() -> void:
 
 
 ## Text se zářivým obrysem barvy `glow` (neonový nádech) pod čistým textem.
+## Banner po průjezdu sektorem: mezičas a rozdíl (zelená = rychlejší než nejlepší jízda).
+func show_sector(idx: int, split: float, delta: float) -> void:
+	_sector_title = "SEKTOR %d  ·  %s" % [idx, _fmt(split)]
+	if is_nan(delta):
+		_sector_delta = ""
+		_sector_col = ACCENT
+	else:
+		_sector_delta = "%s%.2f" % ["+" if delta >= 0.0 else "-", absf(delta)]
+		_sector_col = Color(1.0, 0.35, 0.3) if delta > 0.0 else Color(0.35, 1.0, 0.5)
+	sector_t = 2.6
+
+
+func _draw_sector(vp: Vector2) -> void:
+	var a := clampf(sector_t / 0.5, 0.0, 1.0)
+	var cx := vp.x * 0.5
+	var r := Rect2(cx - 150, 74, 300, 78 if _sector_delta != "" else 40)
+	draw_style_box(_sb_cyan, r)
+	_text(Vector2(cx - 140, 100), _sector_title, 22, Color(UiKit.NEON_CYAN, a), HORIZONTAL_ALIGNMENT_CENTER, 280.0)
+	if _sector_delta != "":
+		_glow_text(Vector2(cx - 140, 142), _sector_delta, 40, Color(_sector_col, a), Color(_sector_col, a),
+			HORIZONTAL_ALIGNMENT_CENTER, 280.0, UiKit.number_font())
+
+
 func _glow_text(pos: Vector2, text: String, font_size: int, color: Color, glow: Color,
 		align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0, font: Font = null) -> void:
 	var f := font if font != null else _font

@@ -1,5 +1,5 @@
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
-const TRACKS = new Set(["canyon_run", "undersea_run"]);
+const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run"]);
 const KEEP = 100;
 const CORS = {
   "Access-Control-Allow-Origin": "*",

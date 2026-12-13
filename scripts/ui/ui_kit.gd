@@ -44,7 +44,8 @@ static func theme() -> Theme:
 	if _theme != null:
 		return _theme
 	var t := Theme.new()
-	t.set_default_font_size(22)
+	t.set_default_font(number_font())
+	t.set_default_font_size(24)
 	t.set_color("font_color", "Label", TEXT)
 	for cls in ["Button", "CheckButton", "OptionButton"]:
 		t.set_color("font_color", cls, TEXT)
@@ -145,6 +146,34 @@ static func hud_button(b: Button, font_size := 18) -> void:
 	b.add_theme_stylebox_override("pressed", hud_box(NEON_MAGENTA, Color(0.25, 0.14, 0.3, 0.95), 9, CUT_TL | CUT_BR, 0.55))
 	b.add_theme_stylebox_override("hover_pressed", hud_box(NEON_MAGENTA, Color(0.25, 0.14, 0.3, 0.95), 9, CUT_TL | CUT_BR, 0.55))
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+## Tlačítko hlavního menu: tmavý panel se seříznutými rohy; `primary` = oranžové HRÁT.
+static func menu_button(text: String, size := 28, min_size := Vector2(0, 58), primary := false) -> Button:
+	var b := button(text, size, min_size)
+	b.add_theme_font_override("font", number_font())
+	b.add_theme_font_size_override("font_size", size + 4)
+	var m := 8.0 if primary else 6.0
+	var norm: StyleBoxFlat
+	var hov: StyleBoxFlat
+	var prs: StyleBoxFlat
+	if primary:
+		norm = hud_box(Color(1.0, 0.72, 0.38), Color(0.82, 0.38, 0.08, 0.96), 14, CUT_TL | CUT_BR, 0.6)
+		hov = hud_box(Color(1.0, 0.85, 0.55), Color(0.95, 0.5, 0.12, 0.98), 14, CUT_TL | CUT_BR, 0.8)
+		prs = hud_box(NEON_MAGENTA, Color(0.6, 0.25, 0.1, 0.98), 14, CUT_TL | CUT_BR, 0.7)
+	else:
+		norm = hud_box(Color(NEON_CYAN, 0.5), Color(0.07, 0.1, 0.17, 0.94), 10, CUT_TR | CUT_BR, 0.22)
+		hov = hud_box(NEON_CYAN, Color(0.12, 0.2, 0.3, 0.96), 10, CUT_TR | CUT_BR, 0.5)
+		prs = hud_box(NEON_MAGENTA, Color(0.22, 0.12, 0.3, 0.97), 10, CUT_TR | CUT_BR, 0.55)
+	for sb: StyleBoxFlat in [norm, hov, prs]:
+		sb.content_margin_top = m
+		sb.content_margin_bottom = m
+	b.add_theme_stylebox_override("normal", norm)
+	b.add_theme_stylebox_override("hover", hov)
+	b.add_theme_stylebox_override("pressed", prs)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	return b
 
 
 ## Levý okraj (px, relativně ke středu) i-tého tlačítka horní řady.

@@ -2,6 +2,7 @@ extends Control
 ## Hlavní menu: HRÁT, Garáž (barvy formule + jméno), Hall of Fame, Nastavení.
 ## Vpravo se otáčí 3D náhled formule v aktuálním lakování. Hraje menu hudba.
 
+const MenuLogo := preload("res://scripts/ui/menu_logo.gd")
 const RACE_SCENE := "res://scenes/sandbox/physics_sandbox.tscn"
 
 var _preview: CarPreview
@@ -55,59 +56,56 @@ func _build_main() -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	box.custom_minimum_size = Vector2(400, 0)
-	var logo := VBoxContainer.new()
-	logo.add_theme_constant_override("separation", -26)
-	logo.add_child(UiKit.label("APEX", 84, UiKit.TEXT))
-	logo.add_child(UiKit.label("BLITZ", 84, UiKit.ORANGE))
-	box.add_child(logo)
+	box.add_child(MenuLogo.new())
 	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 14)
+	gap.custom_minimum_size = Vector2(0, 6)
 	box.add_child(gap)
 	var pick := HBoxContainer.new()
 	pick.add_theme_constant_override("separation", 8)
-	var prev := UiKit.button("‹", 28, Vector2(64, 58))
+	var prev := UiKit.menu_button("‹", 30, Vector2(64, 58))
 	prev.pressed.connect(_change_track.bind(-1))
 	pick.add_child(prev)
 	var tbox := VBoxContainer.new()
 	tbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tbox.add_theme_constant_override("separation", 0)
-	_track_label = UiKit.label("", 26, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	_track_label = UiKit.label("", 32, UiKit.TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	tbox.add_child(_track_label)
-	_track_desc = UiKit.label("", 15, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+	_track_desc = UiKit.label("", 18, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER)
 	tbox.add_child(_track_desc)
 	pick.add_child(tbox)
-	var next := UiKit.button("›", 28, Vector2(64, 58))
+	var next := UiKit.menu_button("›", 30, Vector2(64, 58))
 	next.pressed.connect(_change_track.bind(1))
 	pick.add_child(next)
 	box.add_child(pick)
 	_update_track_label()
-	var play := UiKit.button("▶   HRÁT", 32, Vector2(0, 70))
+	var play := UiKit.menu_button("▶   HRÁT", 34, Vector2(0, 72), true)
 	play.pressed.connect(_play)
 	box.add_child(play)
-	var garage := UiKit.button("Garáž", 26, Vector2(0, 58))
+	var garage := UiKit.menu_button("Garáž", 26, Vector2(0, 56))
 	garage.pressed.connect(_show.bind("garage"))
 	box.add_child(garage)
-	var hof := UiKit.button("Hall of Fame", 26, Vector2(0, 58))
+	var hof := UiKit.menu_button("Hall of Fame", 26, Vector2(0, 56))
 	hof.pressed.connect(func() -> void:
 		(_pages["hof"] as HallOfFamePanel).select_current()
 		(_pages["hof"] as HallOfFamePanel).refresh()
 		_show("hof"))
 	box.add_child(hof)
-	var settings := UiKit.button("Nastavení", 26, Vector2(0, 58))
+	var settings := UiKit.menu_button("Nastavení", 26, Vector2(0, 56))
 	settings.pressed.connect(_show.bind("settings"))
 	box.add_child(settings)
 	if not OS.has_feature("web") and not OS.has_feature("mobile"):
-		var quit := UiKit.button("Konec", 22, Vector2(0, 50))
+		var quit := UiKit.menu_button("Konec", 22, Vector2(0, 48))
 		quit.pressed.connect(func() -> void: get_tree().quit())
 		box.add_child(quit)
 	var ver := UiKit.label("v%s  ·  pilot: %s" % [ProjectSettings.get_setting("application/config/version", ""),
-		GameSettings.pilot_name], 16, UiKit.DIM)
+		GameSettings.pilot_name], 18, UiKit.DIM)
 	box.add_child(ver)
 	return box
 
 
 func _show(page: String) -> void:
 	_current = page
+	queue_redraw()
 	_podium.visible = page == "main"
 	if page == "main":
 		_podium.refresh()
@@ -126,30 +124,58 @@ func _layout() -> void:
 func _process(dt: float) -> void:
 	_t += dt
 	_layout()
-	queue_redraw()
 
 
 func _draw() -> void:
-	# Pozadí: západ slunce (stejná paleta jako trať) + jemné horizontální čáry.
-	var steps := 24
-	var top := Color(0.08, 0.1, 0.25)
-	var mid := Color(0.55, 0.22, 0.4)
-	var low := Color(1.0, 0.5, 0.25)
+	# Pozadí: poušť při západu slunce (nebe, slunce, tři vrstvy mesas, písek); kreslí se jen
+	# při změně velikosti/stránky, ne každý snímek.
+	var steps := 28
+	var hz := size.y * 0.6
+	var top := Color(0.24, 0.3, 0.52)
+	var mid := Color(0.9, 0.5, 0.4)
+	var low := Color(1.0, 0.7, 0.4)
 	for i in steps:
 		var f := float(i) / (steps - 1)
-		var c := top.lerp(mid, smoothstep(0.0, 0.7, f)).lerp(low, smoothstep(0.65, 1.0, f))
-		draw_rect(Rect2(0, size.y * i / steps, size.x, size.y / steps + 1.0), c)
-	var horizon := size.y * 0.74
-	draw_circle(Vector2(size.x * 0.8, horizon - 150), 120.0, Color(1.0, 0.82, 0.45, 0.85))
-	draw_rect(Rect2(0, horizon, size.x, size.y - horizon), Color(0.05, 0.03, 0.09))
-	for k in 9:
-		var y := horizon + pow(float(k + (_t * 0.8 - floorf(_t * 0.8))) / 9.0, 2.0) * (size.y - horizon)
-		draw_line(Vector2(0, y), Vector2(size.x, y), Color(0.9, 0.3, 0.7, 0.35), 2.0)
-	for k in 13:
-		var x := lerpf(-size.x * 0.6, size.x * 1.6, k / 12.0)
-		draw_line(Vector2(size.x * 0.5, horizon), Vector2(x, size.y), Color(0.9, 0.3, 0.7, 0.3), 2.0)
-	# Přední tmavý závoj pod panely, aby byl text čitelný.
-	draw_rect(Rect2(0, 0, 520, size.y), Color(0, 0, 0, 0.3))
+		var c := top.lerp(mid, smoothstep(0.0, 0.75, f)).lerp(low, smoothstep(0.7, 1.0, f))
+		draw_rect(Rect2(0, hz * i / steps, size.x, hz / steps + 1.0), c)
+	var sun := Vector2(size.x * 0.62, hz - size.y * 0.09)
+	for k in 6:
+		draw_circle(sun, size.y * (0.34 - k * 0.05), Color(1.0, 0.8, 0.5, 0.1 + k * 0.05))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var layers := [
+		[Color(0.86, 0.55, 0.4), 0.0, 0.05, 0.13, 0.0],
+		[Color(0.78, 0.4, 0.24), 0.02, 0.08, 0.2, 0.0],
+		[Color(0.55, 0.24, 0.15), 0.05, 0.16, 0.34, 0.62],
+	]
+	for L: Array in layers:
+		var x := -80.0
+		var base := hz + size.y * float(L[1])
+		while x < size.x + 80.0:
+			var w := rng.randf_range(160.0, 360.0)
+			var h := size.y * rng.randf_range(float(L[2]), float(L[3]))
+			if x / size.x >= float(L[4]):
+				draw_colored_polygon(PackedVector2Array([
+					Vector2(x, base), Vector2(x + w * 0.1, base - h * 0.62), Vector2(x + w * 0.16, base - h * 0.64),
+					Vector2(x + w * 0.22, base - h), Vector2(x + w * 0.78, base - h),
+					Vector2(x + w * 0.84, base - h * 0.7), Vector2(x + w * 0.94, base - h * 0.68),
+					Vector2(x + w, base)]), L[0])
+			x += w * rng.randf_range(0.6, 0.95)
+	var sand_top := hz + size.y * 0.04
+	for i in 12:
+		var f := float(i) / 11.0
+		draw_rect(Rect2(0, sand_top + (size.y - sand_top) * i / 12.0, size.x,
+			(size.y - sand_top) / 12.0 + 1.0), Color(0.82, 0.52, 0.3).lerp(Color(0.3, 0.17, 0.16), f))
+	if _current == "main":
+		# Zkosený tmavý panel vlevo (seříznutý roh nahoře, fialový roh dole).
+		var pw := 560.0
+		var pts := PackedVector2Array([Vector2(0, 0), Vector2(pw - 50.0, 0), Vector2(pw, 50.0),
+			Vector2(pw, size.y - 56.0), Vector2(pw - 42.0, size.y), Vector2(0, size.y)])
+		draw_colored_polygon(pts, Color(0.1, 0.11, 0.16, 0.93))
+		draw_polyline(PackedVector2Array([pts[1], pts[2], pts[3]]), Color(0.45, 0.5, 0.62, 0.7), 2.0)
+		draw_line(pts[3], pts[4], UiKit.NEON_MAGENTA, 3.0)
+	else:
+		draw_rect(Rect2(0, 0, 520, size.y), Color(0, 0, 0, 0.3))
 
 
 func _change_track(dir: int) -> void:

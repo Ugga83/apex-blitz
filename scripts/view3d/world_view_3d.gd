@@ -161,7 +161,7 @@ func _build_environment() -> void:
 	sun.rotation_degrees = th["sun_rot"]  # nízké slunce / měsíc
 	sun.light_color = th["sun"]
 	sun.light_energy = th["sun_energy"]
-	if th["shadows"]:
+	if th["shadows"] and GameSettings.quality >= 1:  # stíny jsou na mobilu nejdražší; na nízké kvalitě pryč
 		# Jediné okno stínu (ORTHOGONAL), menší atlas: nízké slunce dává dlouhé stíny
 		# sloupů, bran a kaňonu; vyšší bias kvůli ostrému úhlu dopadu na vozovku.
 		RenderingServer.directional_shadow_atlas_set_size(2048, true)
@@ -328,19 +328,15 @@ func _build_track() -> void:
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
 
-	asph_st.generate_tangents()
 	var asph_tex := Scenery3D.make_asphalt_textures()
 	var asph_mat := StandardMaterial3D.new()
 	asph_mat.vertex_color_use_as_albedo = true
 	asph_mat.albedo_texture = asph_tex[0]
-	asph_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	asph_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	# Světlejší (hrubší) zrno, stopy pneumatik jsou tmavší = lesklejší (roughness z téhož kanálu).
 	asph_mat.roughness = 1.0
 	asph_mat.roughness_texture = asph_tex[0]
 	asph_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	asph_mat.normal_enabled = true
-	asph_mat.normal_texture = asph_tex[1]
-	asph_mat.normal_scale = 0.12
 	asph_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var ai := MeshInstance3D.new()
 	ai.mesh = asph_st.commit()
@@ -401,8 +397,8 @@ func _build_canyon_and_city() -> void:
 
 	# Skály: kruh okolo trati, hustší na „západní“ polovině (kaňon vlevo).
 	var r0 := _radius + 160.0
-	for i in 90:
-		var ang := TAU * i / 90.0 + rng.randf_range(-0.03, 0.03)
+	for i in 60:
+		var ang := TAU * i / 60.0 + rng.randf_range(-0.03, 0.03)
 		var west := 0.5 + 0.5 * cos(ang - PI)  # 1 = západ, 0 = východ
 		var dist := r0 + rng.randf_range(0.0, 380.0) + (1.0 - west) * 500.0
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
@@ -411,7 +407,7 @@ func _build_canyon_and_city() -> void:
 		Scenery3D.rock(rocks, pos, rng, w, hgt)
 
 	# Město: východní polovina, za kaňonem a částečně mezi skalami.
-	for i in 420:
+	for i in 240:
 		var ang := TAU + rng.randf_range(-1.9, 1.9)  # kolem východu
 		var dist := r0 + 380.0 + rng.randf_range(0.0, 1000.0)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
@@ -451,7 +447,7 @@ func _build_canyon_and_city() -> void:
 	var span := _radius * 2.6
 	var placed := 0
 	var tries := 0
-	while placed < 260 and tries < 4000:
+	while placed < 150 and tries < 4000:
 		tries += 1
 		var q := Vector3(lo3.x + rng.randf() * span, 0.0, lo3.z + rng.randf() * span)
 		var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
@@ -468,7 +464,7 @@ func _build_canyon_and_city() -> void:
 		placed += 1
 
 	# Vzdálené vícepatrové dálnice mezi věžáky.
-	for k in 5:
+	for k in 3:
 		var ang := PI + rng.randf_range(-1.3, 1.3) + PI
 		var dist := r0 + 600.0 + rng.randf_range(0.0, 500.0)
 		var mid := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
@@ -480,7 +476,7 @@ func _build_canyon_and_city() -> void:
 		for s: float in [-1.0, 1.0]:
 			Scenery3D.obox(neon, mid + Vector3.UP * (lvl + 3.0) + perp * s * 7.0, dir, perp, 700.0,
 				0.4, 0.6, 1.0, NEON_BLUE, NEON_BLUE)
-		for q in range(-3, 4):
+		for q in range(-3, 4, 2):
 			Scenery3D.obox(towers, mid + dir * (q * 100.0), dir, perp, 6.0, lvl, 6.0, 1.0,
 				Scenery3D.CONCRETE, Scenery3D.CONCRETE)
 
@@ -540,8 +536,8 @@ func _build_sea() -> void:
 
 	# Vzdálené skalní věže a útesy dokola, na patě porostlé obřími korály.
 	var r0 := _radius + 160.0
-	for i in 70:
-		var ang := TAU * i / 70.0 + rng.randf_range(-0.04, 0.04)
+	for i in 48:
+		var ang := TAU * i / 48.0 + rng.randf_range(-0.04, 0.04)
 		var dist := r0 + rng.randf_range(0.0, 900.0)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
 		var w := rng.randf_range(50.0, 170.0)
@@ -552,7 +548,7 @@ func _build_sea() -> void:
 			Scenery3D.coral_branch(reef, glow, q, rng, CORAL_COLORS[rng.randi() % CORAL_COLORS.size()],
 				rng.randf_range(10.0, 26.0))
 	# Lesy řas v dálce.
-	for i in 90:
+	for i in 50:
 		var ang2 := rng.randf() * TAU
 		var dist2 := r0 + rng.randf_range(100.0, 1100.0)
 		Scenery3D.kelp(reef, _center + Vector3(cos(ang2), 0.0, sin(ang2)) * dist2, rng, rng.randf_range(20.0, 45.0))
@@ -563,7 +559,7 @@ func _build_sea() -> void:
 	var placed := 0
 	var tries := 0
 	var vents: Array = []
-	while placed < 620 and tries < 9000:
+	while placed < 380 and tries < 9000:
 		tries += 1
 		var q2 := Vector3(lo3.x + rng.randf() * span, 0.0, lo3.z + rng.randf() * span)
 		var p2 := Vector2(q2.x, q2.z) / PX_TO_M - _origin
@@ -707,7 +703,7 @@ func _build_sea_tube(solid: SurfaceTool, neon: SurfaceTool) -> void:
 func _build_light_shafts(rng: RandomNumberGenerator) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 18:
+	for i in 7:
 		var ang := rng.randf() * TAU
 		var dist := rng.randf() * (_radius + 300.0)
 		var base := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
@@ -792,8 +788,8 @@ func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 			var sm := SphereMesh.new()
 			sm.radius = 0.72
 			sm.height = 1.44
-			sm.radial_segments = 14
-			sm.rings = 7
+			sm.radial_segments = 8
+			sm.rings = 4
 			lamp.mesh = sm
 			lamp.position = ctr + Vector3.UP * -0.3 - t0 * 1.15 + n0 * (float(k) - 1.5) * 2.0
 			lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

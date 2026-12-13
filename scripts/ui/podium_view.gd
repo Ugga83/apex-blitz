@@ -45,14 +45,15 @@ func _apply() -> void:
 
 
 func _draw() -> void:
-	var font := get_theme_default_font()
-	draw_style_box(UiKit.panel_style(), Rect2(Vector2.ZERO, size))
-	draw_string(font, Vector2(20, 38), "STUPNĚ VÍTĚZŮ", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, UiKit.ORANGE)
+	var font := UiKit.number_font()
+	draw_style_box(UiKit.hud_box(UiKit.NEON_CYAN, UiKit.HUD_FILL, 18, UiKit.CUT_TL | UiKit.CUT_BR, 0.3),
+		Rect2(Vector2.ZERO, size))
+	draw_string(font, Vector2(20, 42), "STUPNĚ VÍTĚZŮ", HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color(1.0, 0.62, 0.2))
 	var sub := "včerejší závodní den"
 	var parts := _day.split("-")
 	if parts.size() == 3:
-		sub = "%s   ·   včera, %d. %d.   ·   pilotů: %d" % [TrackLayouts.info(GameSettings.selected_track)["name"], parts[2].to_int(), parts[1].to_int(), _players]
-	draw_string(font, Vector2(20, 62), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UiKit.DIM)
+		sub = "%s  ·  včera, %d. %d.  ·  pilotů: %d" % [TrackLayouts.info(GameSettings.selected_track)["name"], parts[2].to_int(), parts[1].to_int(), _players]
+	draw_string(font, Vector2(20, 70), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiKit.DIM)
 
 	if _rows.is_empty():
 		var msg := "Včera ještě nikdo nezávodil.\nDojeď trať a zítra stojíš na stupních ty!" if _loaded else "Načítám výsledky…"
@@ -74,19 +75,21 @@ func _draw() -> void:
 		var col: Color = MEDALS[place]
 		var step := Rect2(x, base_y - h, STEP_W, h)
 		var has: bool = place < _rows.size()
-		draw_rect(step, Color(col, 0.9 if has else 0.18))
-		draw_rect(Rect2(step.position, Vector2(STEP_W, 4)), Color(1, 1, 1, 0.35 if has else 0.1))
+		draw_rect(step, Color(col, 0.95 if has else 0.18))
+		draw_rect(Rect2(step.position, Vector2(STEP_W, 5)), Color(1, 1, 1, 0.45 if has else 0.1))
+		draw_rect(Rect2(step.position + Vector2(0, h * 0.5), Vector2(STEP_W, h * 0.5)), Color(0, 0, 0, 0.12))
+		draw_rect(step, Color(1, 1, 1, 0.5 if has else 0.1), false, 2.0)
 		draw_string(font, Vector2(x, base_y - h * 0.5 + 16), str(place + 1), HORIZONTAL_ALIGNMENT_CENTER,
-			STEP_W, 44, Color(0.05, 0.05, 0.1, 0.85))
+			STEP_W, 56, Color(0.05, 0.05, 0.1, 0.85))
 		if not has:
 			continue
 		var r: Dictionary = _rows[place]
 		var sw := Rect2(x + 2, step.position.y - 50, 14, 14)
 		draw_rect(sw, Color.html("#" + str(r.get("color", "e10600"))))
 		draw_string(font, Vector2(x + 22, step.position.y - 38), str(r["name"]), HORIZONTAL_ALIGNMENT_LEFT,
-			STEP_W - 22.0, 18, UiKit.TEXT)
+			STEP_W - 22.0, 24, UiKit.TEXT)
 		draw_string(font, Vector2(x + 2, step.position.y - 12), _fmt(float(r["time"])), HORIZONTAL_ALIGNMENT_LEFT,
-			STEP_W, 20, col)
+			STEP_W, 28, col)
 
 
 static func _fmt(t: float) -> String:

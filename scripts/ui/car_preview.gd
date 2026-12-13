@@ -16,7 +16,7 @@ func _ready() -> void:
 	var vp := SubViewport.new()
 	vp.own_world_3d = true
 	vp.transparent_bg = true
-	vp.msaa_3d = Viewport.MSAA_4X
+	vp.msaa_3d = Viewport.MSAA_2X
 	add_child(vp)
 
 	var env := Environment.new()
@@ -43,9 +43,35 @@ func _ready() -> void:
 	var cam := Camera3D.new()
 	cam.fov = 40.0
 	vp.add_child(cam)
-	cam.position = Vector3(6.6, 2.8, 8.0)
+	cam.position = Vector3(7.0, 3.0, 8.6)
 	cam.look_at_from_position(cam.position, Vector3(0, 0.45, 0))
 
+	# Široký podstavec s fialovým prstencem pod plošinou.
+	var base := MeshInstance3D.new()
+	var bc := CylinderMesh.new()
+	bc.top_radius = 3.8
+	bc.bottom_radius = 4.0
+	bc.height = 0.4
+	base.mesh = bc
+	var bm := StandardMaterial3D.new()
+	bm.albedo_color = Color(0.13, 0.14, 0.19)
+	bm.metallic = 0.5
+	bm.roughness = 0.5
+	base.material_override = bm
+	base.position.y = -0.32
+	vp.add_child(base)
+	var pring := MeshInstance3D.new()
+	var ptor := TorusMesh.new()
+	ptor.inner_radius = 3.75
+	ptor.outer_radius = 3.9
+	pring.mesh = ptor
+	var prm := StandardMaterial3D.new()
+	prm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	prm.albedo_color = Color(1.3, 0.35, 1.6)
+	pring.material_override = prm
+	pring.scale.y = 0.35
+	pring.position.y = -0.4
+	vp.add_child(pring)
 	# Plošina s neonovým prstencem.
 	var plate := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()

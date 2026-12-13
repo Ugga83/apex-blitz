@@ -1,6 +1,6 @@
 # Apex Blitz (projekt Formule)
 
-Arkádová závodní hra (formule) v **Godotu 4.7**, renderer GL Compatibility, GDScript. Komunikace s uživatelem česky.
+Arkádová závodní hra (formule) v **Godotu 4.8**, renderer GL Compatibility, GDScript. Komunikace s uživatelem česky.
 Hlavní scéna: `res://scenes/menu/main_menu.tscn`, závod: `scenes/sandbox/physics_sandbox.tscn`.
 
 ## Architektura
@@ -38,9 +38,9 @@ Hlavní scéna: `res://scenes/menu/main_menu.tscn`, závod: `scenes/sandbox/phys
 - Nové `.wav` se naimportují až po otevření projektu v editoru Godotu.
 
 ## Pravidla práce
-- **Export APK: `gradle_build/use_gradle_build=false`** (export_presets.cfg) – s gradle buildem se nativní knihovna ukládá nekomprimovaná a APK má 77 MB místo ~27 MB. Export: `Godot_v4.7.2-stable_win64_console.exe --headless --path . --export-release Android build/apex-blitz.apk`.
+- **Export APK: `gradle_build/use_gradle_build=false`** (export_presets.cfg) – s gradle buildem se nativní knihovna ukládá nekomprimovaná a APK má 77 MB místo ~27 MB. Export: `Godot_v4.8-stable_win64_console.exe --headless --path . --export-release Android build/apex-blitz.apk` (4.8 vyžaduje v Android SDK `cmdline-tools/latest`, je nainstalované; po exportu zkontroluj `git diff project.godot` – Godot ho někdy přepisuje).
 - Odsazení tabulátory, soubory mají CRLF (git varuje u LF) – při úpravách skriptem zachovat konce řádků.
-- Godot není v PATH; v `Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe` jde projekt spustit headless (`--headless --path . [scéna]`, test mimo editor přes dočasnou scénu v `tools/`, `--script` neviděl autoloady). Po přidání `class_name` jednou `--headless --editor --quit`. Pocit z ovládání a grafiku stejně ověřit v editoru/na zařízení.
+- Godot není v PATH; `Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe` (verze projektu, i na export) – projekt jde spustit headless (`--headless --path . [scéna]`, test mimo editor přes dočasnou scénu v `tools/`, `--script` neviděl autoloady). Po přidání `class_name` jednou `--headless --editor --quit`. Pocit z ovládání a grafiku stejně ověřit v editoru/na zařízení.
 - **Tento soubor aktualizuj po každé změně architektury, zvuků, grafiky nebo pravidel.**
 
 ## Stav / nápady

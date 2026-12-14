@@ -1,3 +1,4 @@
+import { weeklyOf } from "./season.js";
 import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, STALE_S, MAX_RACES } from "./duel.js";
 
 // Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
@@ -104,7 +105,7 @@ export async function handleTournament(req, env, url, h) {
   const now = Math.floor(Date.now() / 1000);
 
   if (path === "/api/tournament/create") {
-    const tracks = [...new Set(Array.isArray(b.tracks) ? b.tracks.map(String) : [])].filter((k) => h.TRACKS.has(k)).slice(0, 6);
+    const tracks = [...new Set(Array.isArray(b.tracks) ? b.tracks.map(String) : [])].filter((k) => h.TRACKS.has(k) || (weeklyOf(k)?.season <= 400)).slice(0, 16);
     const maxp = Math.max(2, Math.min(16, parseInt(b.max_players, 10) || 8));
     const duel = b.kind === "duel";
     const days = Math.max(1, Math.min(30, parseInt(b.days, 10) || 7));

@@ -260,7 +260,7 @@ func award_race(track_id: String, t: float, new_pb: bool, clean := false) -> Dic
 	# Medaile jde jen podle času; rekord světa je zvláštní údaj a bonus XP, medaili nepřepisuje.
 	var medal := medal_for(track_id, t)
 	if world_record:
-		parts.append(["rekord světa", XP_WORLD_RECORD])
+		parts.append(["světový rekord", XP_WORLD_RECORD])
 	var new_medal := maxi(medal, old_medal)
 	if new_medal > old_medal:
 		medals[track_id] = new_medal

@@ -698,8 +698,21 @@ func _build_snow() -> void:
 	for i in 44:
 		var ang := TAU * i / 44.0 + rng.randf_range(-0.05, 0.05)
 		var dist := r0 + rng.randf_range(0.0, 650.0)
-		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
-		Scenery3D.rock_c(peaks, pos, rng, rng.randf_range(120.0, 320.0), rng.randf_range(90.0, 330.0),
+		var pw := rng.randf_range(120.0, 320.0)
+		var ph := rng.randf_range(90.0, 330.0)
+		# Hora nesmí zasahovat do trati (konec trati může ležet blízko prstence): odsuň ji dál.
+		var dir3 := Vector3(cos(ang), 0.0, sin(ang))
+		var pos := _center + dir3 * dist
+		for _n in 60:
+			var pp := Vector2(pos.x, pos.z) / PX_TO_M - _origin
+			var dmin := INF
+			for k in range(0, _pts.size(), 2):
+				dmin = minf(dmin, _pts[k].distance_squared_to(pp))
+			if sqrt(dmin) * PX_TO_M > pw * 1.1 + 80.0:
+				break
+			dist += 60.0
+			pos = _center + dir3 * dist
+		Scenery3D.rock_c(peaks, pos, rng, pw, ph,
 			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0))
 	# Stromy a kameny podél trati (nikdy na ní ani v dosahu zdí).
 	var lo := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)

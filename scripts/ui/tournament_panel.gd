@@ -16,7 +16,6 @@ var _code_edit: LineEdit
 var _name_edit: LineEdit
 var _players := 8
 var _days_i := 1
-var _picked: Dictionary = {}
 var _show_matrix := false
 ## Formát nového turnaje: "duel" = zápasy každý s každým po 5 jízdách, "league" = časovka.
 var _format := "duel"
@@ -32,8 +31,14 @@ func _ready() -> void:
 	outer.add_child(UiKit.label("TURNAJ", 34, UiKit.ACCENT))
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 8)
-	_box.custom_minimum_size = Vector2(620, 380)
-	outer.add_child(_box)
+	_box.custom_minimum_size = Vector2(620, 0)
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Formulář (osm tratí) se do obrazovky nevejde: obsah jde posouvat.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(640, clampf(get_viewport_rect().size.y - 300.0, 300.0, 620.0))
+	scroll.add_child(_box)
+	outer.add_child(scroll)
 	_status = UiKit.label("", 18, UiKit.ORANGE)
 	outer.add_child(_status)
 	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 54))
@@ -44,8 +49,6 @@ func _ready() -> void:
 		if _mode == "list":
 			_rebuild())
 	Tournament.failed.connect(func(m: String) -> void: _status.text = m)
-	for t: Dictionary in TrackLayouts.classic():
-		_picked[str(t["id"])] = true
 	_rebuild()
 
 
@@ -149,6 +152,24 @@ func _build_list() -> void:
 
 # ---------------------------------------------------------------- založení
 
+## Náhodné procedurální tratě (id `w<sezóna>_<0–6>` ze sezón 1–400). Trať je jen předpis
+## (seed), nic se neukládá, takže po turnaji není co mazat; v turnaji zůstanou jen časy.
+func _random_tracks(count: int) -> Array:
+	var out: Array = []
+	while out.size() < count:
+		var id := Season.track_id(randi_range(1, 400), randi() % Season.TRACKS)
+		if not out.has(id):
+			out.append(id)
+	return out
+
+
+## Zápasy: jedna trať na kolo (kol je n−1, u lichého počtu n); časovka: trať na hráče.
+func _track_count() -> int:
+	if _format == "duel":
+		return _players if _players % 2 == 1 else _players - 1
+	return _players
+
+
 func _build_create() -> void:
 	var fmt := UiKit.menu_button("", 20, Vector2(0, 50))
 	var ftext := func() -> void:
@@ -197,24 +218,13 @@ func _build_create() -> void:
 			_days_i = (_days_i + 1) % DAYS.size()
 		dtext.call())
 	_box.add_child(days)
-	_box.add_child(UiKit.label("TRATĚ", 20, UiKit.ACCENT))
-	for t: Dictionary in TrackLayouts.classic():
-		var id := str(t["id"])
-		var cb := CheckBox.new()
-		cb.text = str(t["name"])
-		cb.button_pressed = bool(_picked.get(id, true))
-		cb.add_theme_font_size_override("font_size", 22)
-		cb.toggled.connect(func(on: bool) -> void: _picked[id] = on)
-		_box.add_child(cb)
+	var note := UiKit.label("Tratě se vygenerují náhodně (jedna na každé kolo; zápas = 5 jízd na jedné trati).", 18, UiKit.DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(600, 0)
+	_box.add_child(note)
 	var go := UiKit.menu_button("VYTVOŘIT", 24, Vector2(0, 56), true)
 	go.pressed.connect(func() -> void:
-		var tracks: Array = []
-		for k: String in _picked:
-			if _picked[k]:
-				tracks.append(k)
-		if tracks.is_empty():
-			_status.text = "Vyber aspoň jednu trať."
-			return
+		var tracks := _random_tracks(_track_count())
 		_status.text = "Zakládám…"
 		if _format == "duel":
 			Tournament.create_duel(_name_edit.text.strip_edges(), tracks, _players, ROUND_DAYS[_round_i])

@@ -27,7 +27,8 @@ export function schedule(ids) {
 }
 
 // Trať k-té jízdy v kole r (stejná pro všechny zápasy kola).
-export const trackFor = (tracks, round, k) => tracks[(round + k) % tracks.length];
+// Zápas = všech 5 jízd na jedné trati; každé kolo (soupeř) má svou trať.
+export const trackFor = (tracks, round, k) => tracks[round % tracks.length];
 
 // Stav jízdy k: none | pending | dnf | time.
 function state(rows, k, now) {

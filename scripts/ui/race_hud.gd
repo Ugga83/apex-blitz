@@ -472,7 +472,7 @@ func _draw_result(vp: Vector2) -> void:
 	_text(c + Vector2(-200, -262), "CÍL!  %s" % _fmt(finish_time), 38, FONT_COLOR,
 		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	if reward.get("world_record", false):
-		_text(c + Vector2(-200, -232), "REKORD SVĚTA!", 20, Progress.MEDAL_COLORS[3], HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+		_text(c + Vector2(-200, -232), "SVĚTOVÝ REKORD!", 20, Progress.MEDAL_COLORS[3], HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	elif new_record:
 		_text(c + Vector2(-200, -232), "NOVÝ OSOBNÍ REKORD!", 20, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	elif _my_rank() >= 0:

@@ -72,21 +72,7 @@ func _merge_unsent(rows: Array) -> Array:
 		if not found:
 			rows.append({"time": r["time"], "name": r["name"], "date": r["date"], "color": r["color"], "ts": r["ts"]})
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
-	return _best_per_pilot(rows)
-
-
-## Tabulka drží jen nejlepší čas každého pilota (server to tak dělá), jinak by pomalejší jízda
-## na chvíli přibyla a po příchodu serverové tabulky zase zmizela.
-func _best_per_pilot(rows: Array) -> Array:
-	var seen := false
-	var out: Array = []
-	for r: Dictionary in rows:  # seřazeno od nejrychlejšího
-		if str(r.get("name", "")) == GameSettings.pilot_name:
-			if seen:
-				continue
-			seen = true
-		out.append(r)
-	return out
+	return rows
 
 
 ## Bez serveru: jen vlastní dnešní čas výzvy.
@@ -145,7 +131,7 @@ func add(time: float, ghost := {}) -> int:
 		entries.append({"time": time, "name": GameSettings.pilot_name, "date": "%d. %d. %d" % [dd["day"], dd["month"], dd["year"]],
 			"color": GameSettings.color_primary.to_html(false), "ts": Time.get_unix_time_from_system()})
 		entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
-		entries = _best_per_pilot(entries).slice(0, MAX_ENTRIES)
+		entries = entries.slice(0, MAX_ENTRIES)
 	else:
 		entries = _local_season()
 	return index_of(time)

@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-EPOCH_DAY = 20794  # musí odpovídat Season.EPOCH_DAY
+EPOCH_DAY = 20801  # musí odpovídat Season.EPOCH_DAY
 
 root = Path(__file__).resolve().parent.parent
 args = [a for a in sys.argv[1:] if not a.startswith("--")]

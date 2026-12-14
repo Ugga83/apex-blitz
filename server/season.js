@@ -1,6 +1,6 @@
 // Týdenní sezóny: stejná čísla a vzorce jako v klientu (scripts/track/season.gd).
 // Sezóna začíná každé pondělí o půlnoci (Praha), má 7 tratí "w<sezóna>_<index>" (index 0–6).
-export const EPOCH_DAY = 20794; // pondělí 7. 12. 2026 (dny od 1. 1. 1970)
+export const EPOCH_DAY = 20801; // pondělí 14. 12. 2026 (dny od 1. 1. 1970)
 export const SEASON_DAYS = 7;
 export const SEASON_TRACKS = 7;
 // Nejkratší možná týdenní trať v px (generátor dává 24 221–32 001 px); server délku nezná, kontroluje se tímto spodním odhadem.

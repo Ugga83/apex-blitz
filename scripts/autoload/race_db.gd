@@ -39,6 +39,9 @@ var podium: Dictionary = {}
 ## Záznam: {"track": String, "name": String, "time": float, "date": String, "ts": int, "color": String}
 var _rows: Array = []
 var _migrated: Dictionary = {}
+## Jednorázové vynulování týdenních časů a duchů (sezóny se přečíslovaly od 1.5.5).
+const WEEKLY_EPOCH := 1
+var _weekly_epoch := WEEKLY_EPOCH  # nový soubor = už vynulováno
 
 
 func _ready() -> void:
@@ -292,18 +295,28 @@ func _load() -> void:
 		_wipe_legacy_times()  # časy ze staré 2D fyziky se jednorázově zahodí
 		return
 	_migrated = parsed.get("migrated", {})
+	_weekly_epoch = int(parsed.get("weekly_epoch", 0))
+	var wipe_weekly := _weekly_epoch < WEEKLY_EPOCH
 	var cur := Season.number()
 	for r: Variant in parsed.get("rows", []):
 		if r is Dictionary and r.has("time") and r.has("track"):
 			var w := Season.parse(str(r["track"]))
-			if not w.is_empty() and int(w["season"]) < cur - 8:
-				continue  # časy z dávných týdenních tratí se nedrží
+			if not w.is_empty() and (wipe_weekly or int(w["season"]) < cur - 8):
+				continue  # časy z dávných (nebo vynulovaných) týdenních tratí se nedrží
 			_rows.append({
 				"track": str(r["track"]), "name": str(r.get("name", "Pilot")),
 				"time": float(r["time"]), "date": str(r.get("date", "")),
 				"ts": int(r.get("ts", 0)), "color": str(r.get("color", "e10600")),
 				"sent": bool(r.get("sent", true)),
 			})
+	if wipe_weekly:
+		_weekly_epoch = WEEKLY_EPOCH
+		var d := DirAccess.open("user://")
+		if d != null:
+			for fn in d.get_files():
+				if fn.begins_with("ghost_w") and fn.ends_with(".dat"):
+					d.remove(fn)
+		_save()
 
 
 ## Smaže lokální časy a duchy ze staré fyziky (server se vyčistil zvlášť).
@@ -324,7 +337,7 @@ func _save() -> void:
 	if f == null:
 		push_warning("RaceDb: nelze zapsat %s" % FILE)
 		return
-	f.store_string(JSON.stringify({"version": VERSION, "migrated": _migrated, "rows": _rows.map(func(r: Dictionary) -> Dictionary:
+	f.store_string(JSON.stringify({"version": VERSION, "weekly_epoch": _weekly_epoch, "migrated": _migrated, "rows": _rows.map(func(r: Dictionary) -> Dictionary:
 		var c := r.duplicate()
 		c.erase("pushing")
 		return c)}))

@@ -5,8 +5,8 @@ extends RefCounted
 ## konstanty EPOCH_DAY a SEASON_DAYS) se shodnou bez další komunikace a fungují i offline.
 ## Trať sezóny má id "w<sezóna>_<index>" (index 0–6), např. "w12_3" = 4. trať 12. sezóny.
 
-## Číslo dne (dny od 1. 1. 1970, kalendář v Praze) pondělí, kdy začala 1. sezóna (7. 12. 2026).
-const EPOCH_DAY := 20794
+## Číslo dne (dny od 1. 1. 1970, kalendář v Praze) pondělí, kdy začala 1. sezóna (14. 12. 2026; 7. 12. byl zkušební týden, vynulováno).
+const EPOCH_DAY := 20801
 const DAYS := 7
 const TRACKS := 7
 ## Seedy procedurálních sprintů (SprintTrackGen) začínají tady, ať se nekryjí s ručně vydanými tratěmi.

@@ -32,6 +32,7 @@ var pilot_name := "Pilot"
 ## Úvodní obrazovka (přihlášení, přezdívka, lakování) proběhla. Nová instalace (bez settings.cfg) = false,
 ## existující soubor bez klíče (starší verze hry) = true, ať se stávajícím hráčům neukáže.
 var onboarded := false
+var push_enabled := true  ## upozornění (předjetí, přátelé, pozvánky do turnaje)
 ## Lakování formule: karoserie, doplňky (křídla, prahy) a přilba / koncové desky.
 var color_primary := DEFAULT_PRIMARY
 var color_secondary := DEFAULT_SECONDARY
@@ -83,6 +84,7 @@ func load_settings() -> void:
 	if cfg.load(FILE) != OK:
 		return
 	onboarded = bool(cfg.get_value("game", "onboarded", true))
+	push_enabled = bool(cfg.get_value("game", "push_enabled", true))
 	master = clampf(float(cfg.get_value("audio", "master", master)), 0.0, 1.0)
 	music = clampf(float(cfg.get_value("audio", "music", music)), 0.0, 1.0)
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
@@ -116,6 +118,7 @@ func save() -> void:
 	cfg.set_value("game", "ghost_on", ghost_on)
 	cfg.set_value("game", "track", selected_track)
 	cfg.set_value("game", "onboarded", onboarded)
+	cfg.set_value("game", "push_enabled", push_enabled)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)
 	cfg.set_value("car", "primary", color_primary)

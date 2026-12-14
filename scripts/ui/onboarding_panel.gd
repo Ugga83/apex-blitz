@@ -53,6 +53,8 @@ func _ready() -> void:
 	_name_edit.custom_minimum_size = Vector2(0, 50)
 	_name_edit.add_theme_font_size_override("font_size", 26)
 	_name_edit.text_changed.connect(_on_name)
+	_name_edit.text_submitted.connect(func(_t: String) -> void: _commit_name())
+	_name_edit.focus_exited.connect(_commit_name)
 	_style_page.add_child(_name_edit)
 	_name_err = UiKit.label("", 17, UiKit.ORANGE)
 	_name_err.visible = false
@@ -144,7 +146,11 @@ func _on_name(t: String) -> void:
 	var n := t.strip_edges()
 	GameSettings.pilot_name = n if not n.is_empty() else "Pilot"
 	GameSettings.save()
-	if Account.logged_in():
+
+
+## Jméno se na server odešle až po dopsání, ne po každém znaku (změna jde jednou za týden).
+func _commit_name() -> void:
+	if Account.logged_in() and Account.can_rename() and GameSettings.pilot_name != Account.user_name:
 		Account.rename(GameSettings.pilot_name)
 
 
@@ -168,6 +174,7 @@ func _commit() -> void:
 
 
 func _finish() -> void:
+	_commit_name()
 	GameSettings.onboarded = true
 	GameSettings.save()
 	Account.queue_push()

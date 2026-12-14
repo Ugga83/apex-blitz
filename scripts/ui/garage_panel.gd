@@ -38,6 +38,7 @@ var _flame_btns: Array[Button] = []
 var _style_hint: Label
 var _name_edit: LineEdit
 var _name_err: Label
+var _name_hint: Label
 
 
 func _ready() -> void:
@@ -55,7 +56,11 @@ func _ready() -> void:
 	_name_edit.custom_minimum_size = Vector2(0, 46)
 	_name_edit.add_theme_font_size_override("font_size", 24)
 	_name_edit.text_changed.connect(_on_name)
+	_name_edit.text_submitted.connect(func(_t: String) -> void: _commit_name())
+	_name_edit.focus_exited.connect(_commit_name)
 	box.add_child(_name_edit)
+	_name_hint = UiKit.label("", 15, UiKit.DIM)
+	box.add_child(_name_hint)
 	_name_err = UiKit.label("", 17, UiKit.ORANGE)
 	_name_err.visible = false
 	box.add_child(_name_err)
@@ -275,6 +280,10 @@ func _on_slider(_v: float) -> void:
 
 ## Hláška o obsazené přezdívce; po odmítnutí serverem se pole vrátí na platné jméno.
 func _refresh_name_error() -> void:
+	var locked := Account.logged_in() and not Account.can_rename()
+	_name_edit.editable = not locked
+	_name_hint.text = "Přezdívku jde měnit jednou za týden (další změna za %s)." % Account.cooldown_text() if locked else \
+		("Přezdívku jde po změně měnit až za týden. Tvoje ID: %s" % Account.public_id if Account.logged_in() else "")
 	_name_err.text = Account.name_error
 	_name_err.visible = Account.name_error != ""
 	if Account.name_error != "" and _name_edit.text != GameSettings.pilot_name:
@@ -285,7 +294,11 @@ func _on_name(t: String) -> void:
 	var n := t.strip_edges()
 	GameSettings.pilot_name = n if not n.is_empty() else "Pilot"
 	GameSettings.save()
-	if Account.logged_in():
+
+
+## Jméno se na server odešle až po dopsání (Enter nebo opuštění pole), ne po každém znaku.
+func _commit_name() -> void:
+	if Account.logged_in() and Account.can_rename() and GameSettings.pilot_name != Account.user_name:
 		Account.rename(GameSettings.pilot_name)
 
 

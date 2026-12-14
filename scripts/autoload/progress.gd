@@ -145,6 +145,8 @@ func _on_rank(track_id: String) -> void:
 	var old := best_medal(track_id)
 	if m > old:
 		medals[track_id] = m
+		if old == 0:
+			Achievements.add_count("medals")
 		_grant([[String(MEDAL_NAMES[m]).to_lower(), MEDAL_XP[m] - MEDAL_XP[old]]])
 	rank_changed.emit(track_id)
 
@@ -264,6 +266,8 @@ func award_race(track_id: String, t: float, new_pb: bool, clean := false) -> Dic
 	var new_medal := maxi(medal, old_medal)
 	if new_medal > old_medal:
 		medals[track_id] = new_medal
+		if old_medal == 0:
+			Achievements.add_count("medals")
 		parts.append([String(MEDAL_NAMES[new_medal]).to_lower(), MEDAL_XP[new_medal] - MEDAL_XP[old_medal]])
 	var out := _grant(parts)
 	out["medal"] = medal
@@ -296,11 +300,9 @@ func award_challenge(res: Dictionary) -> Dictionary:
 	return out
 
 
-## Odměna za dojetou jízdu v turnaji (malé XP, bez medailí; turnaj má vlastní tabulku).
-func award_tournament(xp_amount := 30) -> Dictionary:
-	var out := _grant([["turnaj", xp_amount]])
-	out["tournament"] = true
-	return out
+## XP navíc mimo jízdu (úspěchy): `parts` = [[důvod, XP], ...].
+func grant_bonus(parts: Array) -> void:
+	_grant(parts)
 
 
 func _grant(parts: Array) -> Dictionary:

@@ -11,6 +11,9 @@ const ROUND_DAYS := [1, 2, 3]
 
 var _box: VBoxContainer
 var _status: Label
+var _invite_open := false
+var _invite_sel: Dictionary = {}
+var _confirm_start := false
 var _mode := "list"
 var _code_edit: LineEdit
 var _name_edit: LineEdit
@@ -49,6 +52,7 @@ func _ready() -> void:
 		if _mode == "list":
 			_rebuild())
 	Tournament.failed.connect(func(m: String) -> void: _status.text = m)
+	Friends.message.connect(func(m: String) -> void: _status.text = m)
 	_rebuild()
 
 
@@ -247,14 +251,14 @@ func _build_detail() -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	head.add_child(UiKit.label(str(d.get("name", "")), 26, UiKit.TEXT))
-	var code := UiKit.label("KÓD  %s" % str(d.get("id", "")), 22, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_RIGHT)
-	code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(code)
+	head.add_child(_code_button(str(d.get("id", ""))))
 	_box.add_child(head)
 	var rows: Array = d.get("rows", [])
 	_box.add_child(UiKit.label("%d / %d hráčů   ·   %s" % [rows.size(), int(d.get("max_players", 0)),
 		"skončil" if d.get("closed", false) else "zbývá %s" % Tournament.left_text(Tournament.seconds_left())],
 		17, UiKit.DIM))
+	if d.get("joined", false) and not d.get("closed", false):
+		_box.add_child(_invite_section({"id": d.get("id", ""), "players": rows}))
 	if not d.get("joined", false):
 		var join := UiKit.menu_button("PŘIPOJIT SE", 24, Vector2(0, 54), true)
 		join.pressed.connect(func() -> void: Tournament.join(str(d["id"])))
@@ -341,15 +345,27 @@ func _matrix(rows: Array, matrix: Dictionary) -> Control:
 	return g
 
 
+## Kód turnaje jako tlačítko: klepnutím se zkopíruje do schránky i s pozvánkou.
+func _code_button(id: String) -> Button:
+	var btn := UiKit.menu_button("KÓD  %s   ⧉" % id, 20, Vector2(0, 44), false)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	btn.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set("Připoj se k mému turnaji v Apex Blitz! Kód: %s" % id)
+		btn.text = "ZKOPÍROVÁNO"
+		get_tree().create_timer(1.5).timeout.connect(func() -> void:
+			if is_instance_valid(btn):
+				btn.text = "KÓD  %s   ⧉" % id))
+	return btn
+
+
 # ---------------------------------------------------------------- turnaj zápasů
 
 func _build_duel(d: Dictionary) -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 14)
 	head.add_child(UiKit.label(str(d.get("name", "")), 26, UiKit.TEXT))
-	var code := UiKit.label("KÓD  %s" % str(d.get("id", "")), 22, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_RIGHT)
-	code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(code)
+	head.add_child(_code_button(str(d.get("id", ""))))
 	_box.add_child(head)
 	if str(d.get("status", "")) != "running":
 		_build_lobby(d)
@@ -393,17 +409,87 @@ func _build_lobby(d: Dictionary) -> void:
 		join.pressed.connect(func() -> void: Tournament.join(str(d["id"])))
 		_box.add_child(join)
 	elif str(d.get("owner_id", "")) == str(d.get("me", "")):
-		var go := UiKit.menu_button("ZAHÁJIT TURNAJ  (%d hráčů)" % players.size(), 22, Vector2(0, 56), true)
+		var maxp := int(d.get("max_players", 0))
+		var go := UiKit.menu_button("ZAHÁJIT TURNAJ  (%d z %d hráčů)" % [players.size(), maxp], 22, Vector2(0, 56), true)
 		go.disabled = players.size() < 2
 		go.pressed.connect(func() -> void:
+			if players.size() < maxp and not _confirm_start:
+				_confirm_start = true  # ještě nejsou všichni: nejdřív potvrzení
+				_rebuild()
+				return
+			_confirm_start = false
 			_status.text = "Zahajuji…"
 			Tournament.start_tournament())
-		_box.add_child(go)
+		if _confirm_start and players.size() < maxp:
+			var warn := UiKit.label("Zahájit s %d z %d hráčů? Pozvánky se zruší a nikdo se už nepřipojí." % [players.size(), maxp], 18, UiKit.ORANGE)
+			warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_box.add_child(warn)
+			go.text = "ANO, ZAHÁJIT"
+			var no := UiKit.button("Ještě počkám", 18, Vector2(0, 40))
+			no.pressed.connect(func() -> void:
+				_confirm_start = false
+				_rebuild())
+			_box.add_child(go)
+			_box.add_child(no)
+		else:
+			_box.add_child(go)
 	else:
 		_box.add_child(UiKit.label("Čeká se, až zakladatel turnaj zahájí.", 20, UiKit.ORANGE))
+	if d.get("joined", false):
+		_box.add_child(_invite_section(d))
 	var refresh := UiKit.button("Obnovit", 18, Vector2(0, 40))
 	refresh.pressed.connect(func() -> void: Tournament.fetch(str(d["id"])))
 	_box.add_child(refresh)
+
+
+## Pozvání přátel z friendlistu: tlačítko otevře výběr, pozvánky přijdou přátelům do menu.
+func _invite_section(d: Dictionary) -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var in_ids: Array = []
+	for p: Dictionary in d.get("players", []):
+		in_ids.append(str(p.get("name", "")))
+	var open := UiKit.menu_button("POZVAT PŘÁTELE", 20, Vector2(0, 48))
+	open.pressed.connect(func() -> void:
+		_invite_open = not _invite_open
+		Friends.refresh()
+		_rebuild())
+	v.add_child(open)
+	if not _invite_open:
+		return v
+	if not Account.logged_in() or Friends.friends.is_empty():
+		v.add_child(UiKit.label("Zatím nemáš žádné přátele. Přidej je v menu PŘÁTELÉ podle jejich ID.", 17, UiKit.DIM))
+		return v
+	var n := 0
+	for f: Dictionary in Friends.friends:
+		if in_ids.has(str(f["name"])):
+			continue  # už v turnaji
+		var pid := str(f["pid"])
+		var cb := CheckBox.new()
+		cb.text = "%s  ·  úroveň %d" % [str(f["name"]), Progress.level(int(f.get("xp", 0)))]
+		cb.add_theme_font_size_override("font_size", 20)
+		cb.button_pressed = bool(_invite_sel.get(pid, false))
+		cb.toggled.connect(func(on: bool) -> void: _invite_sel[pid] = on)
+		v.add_child(cb)
+		n += 1
+	if n == 0:
+		v.add_child(UiKit.label("Všichni tvoji přátelé už v turnaji jsou.", 17, UiKit.DIM))
+		return v
+	var send := UiKit.menu_button("ODESLAT POZVÁNKY", 20, Vector2(0, 48), true)
+	send.pressed.connect(func() -> void:
+		var pids: Array = []
+		for k: String in _invite_sel:
+			if _invite_sel[k]:
+				pids.append(k)
+		if pids.is_empty():
+			_status.text = "Vyber aspoň jednoho přítele."
+			return
+		Friends.invite(str(d["id"]), pids)
+		_invite_sel.clear()
+		_invite_open = false
+		_rebuild())
+	v.add_child(send)
+	return v
 
 
 func _my_match_card(d: Dictionary) -> Control:

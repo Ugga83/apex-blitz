@@ -14,6 +14,10 @@ const TIMEOUT_SECONDS := 300.0
 var token := ""
 var user_name := ""
 var email := ""
+## Veřejné ID účtu (AB12-CD34): podle něj se přidávají přátelé, přezdívka se smí měnit.
+var public_id := ""
+## Kdy nejdřív jde přezdívku změnit (unix s, 0 = kdykoli).
+var name_next_ts := 0
 var busy := false  ## čeká se na dokončení přihlášení v prohlížeči
 ## Hláška pro hráče, když server odmítl přezdívku (už ji má jiný pilot); prázdná = vše v pořádku.
 var name_error := ""
@@ -22,6 +26,7 @@ var _state := ""
 var _elapsed := 0.0
 var _timer: Timer
 var _push_timer: Timer
+var _push_token := ""  ## token zařízení pro push (Firebase), plugin ApexPush
 
 
 func _ready() -> void:
@@ -30,6 +35,8 @@ func _ready() -> void:
 		token = str(cfg.get_value("account", "token", ""))
 		user_name = str(cfg.get_value("account", "name", ""))
 		email = str(cfg.get_value("account", "email", ""))
+		public_id = str(cfg.get_value("account", "public_id", ""))
+		name_next_ts = int(cfg.get_value("account", "name_next_ts", 0))
 	_timer = Timer.new()
 	_timer.wait_time = POLL_SECONDS
 	_timer.timeout.connect(_poll)
@@ -138,6 +145,7 @@ func cancel() -> void:
 
 func logout() -> void:
 	if logged_in():
+		_unregister_push()
 		var http := HTTPRequest.new()
 		add_child(http)
 		http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void: http.queue_free())
@@ -145,8 +153,14 @@ func logout() -> void:
 	token = ""
 	user_name = ""
 	email = ""
+	public_id = ""
+	name_next_ts = 0
 	_save()
 	changed.emit()
+
+
+func can_rename() -> bool:
+	return name_next_ts <= int(Time.get_unix_time_from_system())
 
 
 func rename(new_name: String) -> void:
@@ -167,7 +181,7 @@ func _push_now() -> void:
 		return
 	var http := HTTPRequest.new()
 	add_child(http)
-	var sent_name := GameSettings.pilot_name
+	var sent_name := user_name  # jen potvrzené jméno (rozepsané se neposílá)
 	http.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 		http.queue_free()
 		if code == 409:
@@ -179,7 +193,13 @@ func _push_now() -> void:
 				GameSettings.save()
 				GameSettings.changed.emit()
 				_save()
-			report_name_taken(sent_name)
+			if data is Dictionary and data.get("error") == "name_cooldown":
+				name_next_ts = int(data.get("next_ts", 0))
+				_save()
+				name_error = "Přezdívku jde měnit jednou za týden, další změna za %s." % cooldown_text()
+				changed.emit()
+			else:
+				report_name_taken(sent_name)
 		elif code == 200 and name_error != "":
 			name_error = ""
 			changed.emit())
@@ -193,7 +213,16 @@ func _push_now() -> void:
 		"n": GameSettings.flame,
 	}
 	http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST,
-		JSON.stringify({"name": GameSettings.pilot_name, "profile": JSON.stringify(prof), "xp": Progress.xp}))
+		JSON.stringify({"name": user_name, "profile": JSON.stringify(prof), "xp": Progress.xp,
+			"stats": Achievements.stats_json()}))
+
+
+## Zbývající čas do další možné změny přezdívky ("3 d 4 h").
+func cooldown_text() -> String:
+	var left := maxi(name_next_ts - int(Time.get_unix_time_from_system()), 0)
+	if left >= 86400:
+		return "%d d %d h" % [left / 86400, (left % 86400) / 3600]
+	return "%d h %d min" % [left / 3600, (left % 3600) / 60]
 
 
 ## Zapíše hlášku o obsazené přezdívce (volá i RaceDb, když server odmítne čas).
@@ -225,6 +254,46 @@ func _poll() -> void:
 		http.queue_free()
 
 
+## Push notifikace: požádá o povolení oznámení, získá token zařízení (Firebase) a pošle ho serveru.
+## Jen na Androidu s pluginem ApexPush a přihlášeným účtem; vypnuté volbou v Nastavení odhlásí zařízení.
+func setup_push() -> void:
+	if not Engine.has_singleton("ApexPush") or not logged_in():
+		return
+	var plugin: Object = Engine.get_singleton("ApexPush")
+	if not plugin.is_connected("push_token", _on_push_token):
+		plugin.connect("push_token", _on_push_token)
+	if not GameSettings.push_enabled:
+		_unregister_push()
+		return
+	plugin.call("request_permission")
+	plugin.call("get_token")
+
+
+func _on_push_token(token: String, error: String) -> void:
+	if token == "":
+		push_warning("Account: token pro push nezískán (%s)" % error)
+		return
+	_push_token = token
+	if GameSettings.push_enabled:
+		_post_push({"token": token})
+
+
+func _unregister_push() -> void:
+	if _push_token != "":
+		_post_push({"token": _push_token, "remove": true})
+
+
+func _post_push(body: Dictionary) -> void:
+	if not logged_in():
+		return
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void: http.queue_free())
+	var h := auth_headers()
+	h.append("Content-Type: application/json")
+	http.request(BASE + "/api/push/register", h, HTTPClient.METHOD_POST, JSON.stringify(body))
+
+
 func _refresh_me() -> void:
 	var http := HTTPRequest.new()
 	http.timeout = 8.0
@@ -247,9 +316,13 @@ func _apply_user(tok: String, u: Dictionary) -> void:
 	token = tok
 	user_name = str(u.get("name", "Pilot"))
 	email = str(u.get("email", ""))
+	public_id = str(u.get("public_id", public_id))
+	var changed_ts := int(u.get("name_changed_ts", 0))
+	name_next_ts = changed_ts + 7 * 86400 if changed_ts > 0 else 0
 	_save()
 	Progress.apply_server(u)
 	_sync_profile(u.get("profile"))
+	setup_push()
 	changed.emit()
 
 
@@ -282,4 +355,6 @@ func _save() -> void:
 	cfg.set_value("account", "token", token)
 	cfg.set_value("account", "name", user_name)
 	cfg.set_value("account", "email", email)
+	cfg.set_value("account", "public_id", public_id)
+	cfg.set_value("account", "name_next_ts", name_next_ts)
 	cfg.save(FILE)

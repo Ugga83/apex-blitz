@@ -16,6 +16,7 @@ var _track_label: Label
 var _track_desc: Label
 var _challenge_btn: Button
 var _beaten_btn: Button
+var _friends_btn: Button
 var _level_bar: LevelBar
 var _ver_label: Label
 
@@ -96,6 +97,12 @@ func _ready() -> void:
 	var profile := ProfilePanel.new()
 	profile.back_pressed.connect(_show.bind("main"))
 	_pages["profile"] = profile
+	var fp := FriendsPanel.new()
+	fp.back_pressed.connect(_show.bind("main"))
+	fp.open_tournament.connect(func(id: String) -> void:
+		(_pages["tournament"] as TournamentPanel).open(id)
+		_show("tournament"))
+	_pages["friends"] = fp
 	var intro := OnboardingPanel.new()
 	intro.colors_changed.connect(_preview.set_colors)
 	intro.finished.connect(func() -> void:
@@ -171,6 +178,13 @@ func _build_main() -> Control:
 		_show("profile"))
 	trow.add_child(prof)
 	box.add_child(trow)
+	_friends_btn = UiKit.menu_button("PŘÁTELÉ", 20, Vector2(0, 54))
+	_friends_btn.pressed.connect(func() -> void:
+		(_pages["friends"] as FriendsPanel).open()
+		_show("friends"))
+	box.add_child(_friends_btn)
+	Friends.updated.connect(_update_friends_btn)
+	_update_friends_btn()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	var garage := UiKit.menu_button("Garáž", 20, Vector2(0, 54))
@@ -244,6 +258,14 @@ func _on_beaten_pressed() -> void:
 		GameSettings.save()
 		_update_track_label()
 	Progress.dismiss_beaten()
+
+
+## Počet čekajících žádostí a pozvánek na tlačítku Přátelé.
+func _update_friends_btn() -> void:
+	if _friends_btn == null:
+		return
+	var n := Friends.pending_count()
+	_friends_btn.text = "PŘÁTELÉ  (%d)" % n if n > 0 else "PŘÁTELÉ"
 
 
 func _show(page: String) -> void:

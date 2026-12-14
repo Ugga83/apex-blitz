@@ -11,3 +11,4 @@ tools/shot_car.gd*
 shots/
 server/.wrangler/
 server/node_modules/
+google-services.json

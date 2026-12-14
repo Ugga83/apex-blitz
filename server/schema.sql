@@ -142,3 +142,20 @@ CREATE TABLE IF NOT EXISTS track_medals (
   PRIMARY KEY (season, track, pkey)
 );
 CREATE INDEX IF NOT EXISTS idx_track_medals_pkey ON track_medals (pkey, season);
+
+-- migrate_011.sql: veřejné ID, přátelé, pozvánky
+-- ALTER TABLE users ADD COLUMN public_id TEXT; ALTER TABLE users ADD COLUMN name_changed_ts INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN stats TEXT;
+CREATE TABLE IF NOT EXISTS friendships (
+  user_id TEXT NOT NULL,
+  friend_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (user_id, friend_id)
+);
+CREATE TABLE IF NOT EXISTS tournament_invites (
+  tid TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  from_id TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (tid, to_id)
+);

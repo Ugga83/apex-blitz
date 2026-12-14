@@ -23,6 +23,11 @@ func _ready() -> void:
 		func(on: bool) -> void: GameSettings.haptics = on))
 	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
+	if Engine.has_singleton("ApexPush"):
+		box.add_child(_check("Upozornění (předjetí, přátelé, turnaje)", GameSettings.push_enabled,
+			func(on: bool) -> void:
+				GameSettings.push_enabled = on
+				Account.setup_push()))
 
 
 	var acc_label := UiKit.label("", 18, UiKit.DIM)

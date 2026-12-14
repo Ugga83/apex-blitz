@@ -1,4 +1,6 @@
 import { handleTournament } from "./tournament.js";
+import { handleFriends } from "./friends.js";
+import { registerToken, unregisterTokens, sendPush } from "./push.js";
 import { WEEKLY_LEN } from "./track_len.js";
 import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, medalCuts, liveMedal, computeTrackMedals, MIN_TRACKS_FOR_TIER, WEEKLY_MIN_LEN } from "./season.js";
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
@@ -113,12 +115,53 @@ const html = (msg) => new Response(
   `<body style="font-family:sans-serif;background:#10141c;color:#fff;text-align:center;padding:15vh 1rem"><h1 style="color:#ff8a1f">Apex Blitz</h1><p style="font-size:1.3rem">${msg}</p>`,
   { headers: { "Content-Type": "text/html; charset=utf-8" } });
 
+// Push „někdo tě předjel“: hráči (s účtem), jejichž čas na týdenní trati leží mezi novým časem a předchozím časem
+// předjíždějícího (při prvním čase jen nejbližší pomalejší). Nejvýš 3 oznámení, na tratě jednou za hodinu.
+async function notifyBeaten(env, sk, track, pkey, name, time, prev, index) {
+  try {
+    const hi = prev == null ? 1e12 : prev;
+    const { results } = await env.DB.prepare(
+      "SELECT pkey FROM season WHERE season = ?1 AND track = ?2 AND pkey LIKE 'u:%' AND pkey != ?3 AND time > ?4 AND time < ?5 ORDER BY time ASC LIMIT ?6"
+    ).bind(sk, track, pkey, time, hi, prev == null ? 1 : 3).all();
+    for (const r of results) {
+      await sendPush(env, r.pkey.slice(2), "Apex Blitz", `${name} tě předjel na trati ${index + 1} tohoto týdne.`, "beaten:" + track, 3600);
+    }
+  } catch (e) { console.log("beaten push failed", String(e)); }
+}
+
 async function userFrom(req, env) {
   const m = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("Authorization") || "");
   if (!m) return null;
-  return await env.DB.prepare(
-    "SELECT u.id, u.email, u.name, u.profile, u.xp FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"
+  const u = await env.DB.prepare(
+    "SELECT u.id, u.email, u.name, u.profile, u.xp, u.public_id, u.name_changed_ts FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?"
   ).bind(m[1]).first();
+  if (u && !u.public_id) u.public_id = await assignPublicId(env, u.id);
+  return u;
+}
+
+// Veřejné ID účtu "AB12-CD34": neměnné, slouží k přidání přátel (přezdívka se smí měnit).
+async function assignPublicId(env, userId) {
+  for (let i = 0; i < 20; i++) {
+    const pid = randHex(2).toUpperCase() + "-" + randHex(2).toUpperCase();
+    try {
+      await env.DB.prepare("UPDATE users SET public_id = ? WHERE id = ? AND public_id IS NULL").bind(pid, userId).run();
+      const r = await env.DB.prepare("SELECT public_id FROM users WHERE id = ?").bind(userId).first();
+      if (r && r.public_id) return r.public_id;
+    } catch { /* kolize unikátního indexu, zkusit jiné */ }
+  }
+  return null;
+}
+
+const NAME_COOLDOWN = 7 * 86400;
+// Po změně přezdívky přepíše zobrazené jméno ve všech tabulkách (řádky se párují podle účtu, ne podle jména).
+async function propagateName(env, userId, name) {
+  const pk = "u:" + userId;
+  const stmts = [
+    env.DB.prepare("UPDATE times SET name = ? WHERE user_id = ?").bind(name, userId),
+    ...["daily", "season", "challenge", "season_results", "track_medals"].map(
+      (t) => env.DB.prepare(`UPDATE ${t} SET name = ? WHERE pkey = ?`).bind(name, pk)),
+  ];
+  for (const s of stmts) { try { await s.run(); } catch {} }
 }
 
 // Ověří Google ID token (tokeninfo), založí/aktualizuje uživatele a vydá relaci. Vrací token relace nebo null.
@@ -130,6 +173,7 @@ async function sessionFromIdToken(idToken, env) {
   const name = await uniqueName(env, cleanName(info.given_name || info.name || String(info.email).split("@")[0]) || "Pilot", info.sub);
   await env.DB.prepare("INSERT INTO users (id, email, name, created_ts) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET email = excluded.email")
     .bind(info.sub, info.email || "", name, now).run();
+  await assignPublicId(env, info.sub);
   const token = randHex(32);
   await env.DB.prepare("INSERT INTO sessions (token, user_id, created_ts) VALUES (?,?,?)").bind(token, info.sub, now).run();
   return token;
@@ -174,8 +218,9 @@ async function handleAuth(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    const wait = (p) => ctx.waitUntil(p);
     if (url.pathname.startsWith("/auth/")) return handleAuth(req, env, url);
     if (url.pathname === "/api/auth/config" && req.method === "GET") {
       // ID webového klienta (veřejný údaj) potřebuje Android k vyžádání ID tokenu pro tento server.
@@ -204,9 +249,23 @@ export default {
       if (!u) return json({ error: "auth" }, 401);
       if (req.method === "POST") {
         let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
-        const name = cleanName(b.name);
+        let name = cleanName(b.name);
+        const nowS = Math.floor(Date.now() / 1000);
+        // Přezdívku jde změnit jednou za týden (první nastavení je zdarma).
+        let cooldown = 0;
+        if (name && name !== u.name && u.name_changed_ts && u.name_changed_ts + NAME_COOLDOWN > nowS) {
+          cooldown = u.name_changed_ts + NAME_COOLDOWN;
+          name = "";
+        }
         const taken = name ? await nameTaken(env, name, u.id) : false;
-        if (name && !taken) await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, u.id).run();
+        if (name && !taken && name !== u.name) {
+          u.name_changed_ts = nowS;
+          await env.DB.prepare("UPDATE users SET name = ?, name_changed_ts = ? WHERE id = ?").bind(name, nowS, u.id).run();
+          await propagateName(env, u.id, name);
+        }
+        if (typeof b.stats === "string" && b.stats.length < 3000) {
+          try { JSON.parse(b.stats); await env.DB.prepare("UPDATE users SET stats = ? WHERE id = ?").bind(b.stats, u.id).run(); } catch {}
+        }
         let profile = u.profile;
         if (typeof b.profile === "string" && b.profile.length < 300) {
           try {
@@ -227,6 +286,7 @@ export default {
         u.xp = xp;
         // Obsazená přezdívka: profil se uložil, jméno zůstává původní a hra to hráči oznámí.
         if (taken) return json({ error: "name_taken", user: { ...u, profile } }, 409);
+        if (cooldown) return json({ error: "name_cooldown", next_ts: cooldown, user: { ...u, profile } }, 409);
         return json({ user: { ...u, name: name || u.name, profile } });
       }
       return json({ user: u });
@@ -273,8 +333,20 @@ export default {
       }
       return json({ error: "method" }, 405);
     }
+    if (url.pathname.startsWith("/api/friends")) {
+      if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+      return handleFriends(req, env, url, { json, user: userFrom, wait });
+    }
     if (url.pathname.startsWith("/api/tournament")) {
       return handleTournament(req, env, url, { json, user: userFrom, checkRun, cleanGhost, TRACKS });
+    }
+    if (url.pathname === "/api/push/register" && req.method === "POST") {
+      // Token zařízení pro push notifikace (Firebase Cloud Messaging); b.remove = odhlášení zařízení.
+      const u = await userFrom(req, env);
+      if (!u) return json({ error: "auth" }, 401);
+      let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
+      if (b.remove) { await unregisterTokens(env, u.id, String(b.token || "")); return json({ ok: true }); }
+      return (await registerToken(env, u.id, b.token)) ? json({ ok: true }) : json({ error: "token" }, 400);
     }
     if (url.pathname === "/api/beaten" && req.method === "GET") {
       // Kdo tě od `since` (unix s) předjel v sezónní tabulce: rychlejší čas zapsaný po tvém.
@@ -475,11 +547,13 @@ export default {
       const wk = weeklyOf(track);
       if (wk) {
         const sk = seasonKey(wk.season);
+        const prev = await env.DB.prepare("SELECT time FROM season WHERE season = ? AND track = ? AND pkey = ?").bind(sk, track, pkey).first("time");
         await env.DB.prepare(
           "INSERT INTO season (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?) " +
           "ON CONFLICT(season, track, pkey) DO UPDATE SET name = excluded.name, time = excluded.time, " +
           "color = excluded.color, date = excluded.date, ts = excluded.ts WHERE excluded.time < season.time"
         ).bind(sk, track, pkey, name, time, color, date, ts).run();
+        if (prev == null || time < prev) wait(notifyBeaten(env, sk, track, pkey, name, time, prev, wk.index));
         await env.DB.prepare(
           "INSERT INTO season_runs (season, track, pkey, name, time, color, date, ts) VALUES (?,?,?,?,?,?,?,?)"
         ).bind(sk, track, pkey, name, time, color, date, ts).run();

@@ -383,6 +383,7 @@ func _finish() -> void:
 	AudioManager.engine_muted = true  # po cíli motor i smyk utichnou
 	var t := _elapsed
 	var new_record := t < _best_time and not _duel
+	var prev_best := _best_time
 	if new_record:
 		_best_time = t
 		_ghost.set_frames(_rec_pos, _rec_head, _rec_prog)
@@ -397,13 +398,24 @@ func _finish() -> void:
 			GhostCar3D.encode(_rec_pos, _rec_head, _rec_prog))
 	else:
 		race_hud.last_rank = _records.add(t, {"pos": _rec_pos, "head": _rec_head, "prog": _rec_prog})
+	# Úspěchy: ujeté km, osobní rekord na týdenní trati, výrazné zlepšení proti vlastnímu rekordu.
+	Achievements.add_distance_m(track.get_length() / 10.0)
+	if new_record and not _challenge and not _tournament:
+		if not Season.parse(track.track_id).is_empty():
+			Achievements.add_count("records")
+		if is_finite(prev_best) and prev_best - t > 2.0:
+			Achievements.add_count("ghost")
 	if _challenge:
 		race_hud.reward = Progress.award_challenge(_records.challenge_result)
 	elif _tournament:
-		race_hud.reward = Progress.award_tournament(12 if _duel else 30)
+		race_hud.reward = {}  # turnaj zatím bez odměn
 	else:
 		race_hud.reward = Progress.award_race(track.track_id, t, new_record, _clean and not _tournament)
 		_refresh_target()
+	if not race_hud.reward.is_empty():
+		var nb: Array = race_hud.reward.get("badges", [])
+		nb.append_array(Achievements.take_new())
+		race_hud.reward["badges"] = nb
 	race_hud.finish_time = t
 	race_hud.best_time = _best_time
 	race_hud.new_record = new_record
@@ -464,6 +476,7 @@ func _update_boost(dt: float) -> void:
 			if d < SplineTrack.BOOST_HALF_PX + 15.0 and absf(lat - track.boost_lat[bi]) < track.boost_half_w[bi] + 8.0:  # pás + náběh; úzké pásy jen v jejich pruhu
 				if _nitro_time < BOOST_TIME * 0.5:
 					AudioManager.sfx("boost", -4.0)
+					Achievements.add_boost()
 				_nitro_time = BOOST_TIME
 	if _nitro_time > 0.0:
 		_nitro_time = maxf(_nitro_time - dt, 0.0)

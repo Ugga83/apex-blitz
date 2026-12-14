@@ -11,12 +11,17 @@ var _list: VBoxContainer
 
 func _ready() -> void:
 	add_theme_stylebox_override("panel", UiKit.panel_style())
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(sc)
 	_box = VBoxContainer.new()
 	_box.add_theme_constant_override("separation", 10)
-	add_child(_box)
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(_box)
 	Progress.changed.connect(_rebuild)
 	RaceDb.board_updated.connect(_rebuild)
 	Account.changed.connect(_rebuild)
+	Achievements.changed.connect(_rebuild)
 	_rebuild()
 
 
@@ -34,6 +39,8 @@ func _rebuild() -> void:
 		c.queue_free()
 	_box.add_child(UiKit.label("PROFIL", 34, UiKit.ACCENT))
 	_box.add_child(UiKit.label("%s  ·  úroveň %d" % [GameSettings.pilot_name, Progress.level()], 26, UiKit.TEXT))
+	if Account.logged_in() and Account.public_id != "":
+		_box.add_child(UiKit.label("ID %s" % Account.public_id, 16, UiKit.DIM))
 	var total_plays := 0
 	for k: String in Progress.plays:
 		total_plays += int(Progress.plays[k])
@@ -52,8 +59,20 @@ func _rebuild() -> void:
 	var pc := Progress.podium_counts()
 	_box.add_child(UiKit.label("MEDAILE ZA UMÍSTĚNÍ  ·  zlato %d  ·  stříbro %d  ·  bronz %d" % [pc[0], pc[1], pc[2]], 18,
 		UiKit.TEXT if pc[0] + pc[1] + pc[2] > 0 else UiKit.DIM))
-	for b: Dictionary in Progress.STYLE_BADGES:
-		_box.add_child(_style_row(b))
+
+	# Úspěchy s ikonami; klepnutí na ikonu ukáže popis a postup, titul se volí tlačítkem.
+	_box.add_child(UiKit.label("ÚSPĚCHY", 22, UiKit.ACCENT))
+	var detail := UiKit.label("Klepni na ikonu pro popis.", 16, UiKit.DIM)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_box.add_child(detail)
+	_box.add_child(AchievementGrid.build(Achievements.tiers(), 5, func(id: String) -> void:
+		detail.text = Achievements.detail(id)))
+	var tbtn := UiKit.menu_button("TITUL:  %s" % (Achievements.title_text() if Achievements.title_text() != "" else "žádný"), 16, Vector2(0, 40))
+	tbtn.pressed.connect(func() -> void:
+		Achievements.cycle_title()
+		_rebuild())
+	tbtn.disabled = Achievements.earned_ids().is_empty()
+	_box.add_child(tbtn)
 
 	# Výsledky uplynulých sezón.
 	_box.add_child(UiKit.label("VÝSLEDKY SEZÓN", 22, UiKit.ACCENT))

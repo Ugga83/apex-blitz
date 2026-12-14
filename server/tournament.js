@@ -1,5 +1,5 @@
 import { weeklyOf } from "./season.js";
-import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, STALE_S, MAX_RACES } from "./duel.js";
+import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, standings as duelStandings, STALE_S, MAX_RACES } from "./duel.js";
 
 // Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
 // Dvojice hráčů se porovná na každé trati (rychlejší čas = vítězství na trati); dvojici vyhraje, kdo vyhrál
@@ -99,6 +99,42 @@ export async function handleTournament(req, env, url, h) {
     ).bind(user.id).all();
     return json({ rows: results.map((r) => ({ ...r, tracks: JSON.parse(r.tracks) })) });
   }
+  // Podklad pro úspěchy: z dohraných turnajů „zápasy po 5 jízdách“, kterých se hráč účastnil.
+  if (path === "/api/tournament/achv" && req.method === "GET") {
+    const nowS = Math.floor(Date.now() / 1000);
+    const { results: ts } = await env.DB.prepare(
+      "SELECT t.id AS id, t.name AS name, t.owner AS owner, t.tracks AS tracks, t.max_players AS max_players, t.created AS created, " +
+      "t.end_ts AS end_ts, t.kind AS kind, t.status AS status, t.round_days AS round_days, t.start_ts AS start_ts " +
+      "FROM tournaments t JOIN tournament_players p ON p.tid = t.id " +
+      "WHERE p.user_id = ? AND t.kind = 'duel' AND t.status = 'running' AND t.end_ts <= ? ORDER BY t.end_ts DESC LIMIT 60"
+    ).bind(user.id, nowS).all();
+    const out = { played: 0, won: 0, unbeaten: 0, founded: 0, comeback: 0 };
+    for (const t of ts) {
+      const { results: pl } = await env.DB.prepare(
+        "SELECT u.id AS id, u.name AS name FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ?"
+      ).bind(t.id).all();
+      const matches = await loadMatches(env, t, nowS);
+      const rows = duelStandings(pl, matches);
+      const me = rows.find((r) => r.id === user.id);
+      if (!me || me.played === 0) continue;
+      out.played++;
+      if (me.rank === 1) out.won++;
+      if (me.ml === 0 && me.mw > 0) out.unbeaten++;
+      if (t.owner === user.id && pl.length >= 4) out.founded++;
+      for (const m of matches) {
+        if (!m.ev.done || (m.a !== user.id && m.b !== user.id)) continue;
+        const side = m.a === user.id ? "A" : "B";
+        if (m.ev.winner !== side) continue;
+        let mine = 0, theirs = 0, down2 = false;
+        for (const r of m.ev.races) {
+          if (r.w === side) mine++; else if (r.w !== "-") theirs++;
+          if (theirs - mine >= 2) down2 = true;
+        }
+        if (down2) out.comeback++;
+      }
+    }
+    return json(out);
+  }
   if (req.method !== "POST") return json({ error: "method" }, 405);
   let b;
   try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
@@ -147,6 +183,7 @@ export async function handleTournament(req, env, url, h) {
     if (d.t.owner !== user.id) return json({ error: "not_owner" }, 403);
     if (d.players.length < 2) return json({ error: "few_players" }, 409);
     await startDuel(env, d.t, d.players, now);
+    await env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ?").bind(id).run();
     return json(view(await load(env, id), user));
   }
 

@@ -177,7 +177,7 @@ func _build_main() -> Control:
 	garage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	garage.pressed.connect(_show.bind("garage"))
 	row.add_child(garage)
-	var hof := UiKit.menu_button("Hall of Fame", 20, Vector2(0, 54))
+	var hof := UiKit.menu_button("Síň slávy", 20, Vector2(0, 54))
 	hof.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hof.pressed.connect(func() -> void:
 		(_pages["hof"] as HallOfFamePanel).select_current()

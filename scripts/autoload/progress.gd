@@ -74,7 +74,7 @@ func _ready() -> void:
 	_clamp_cosmetics()
 	# Rekordy tratí (pro medaile) a upozornění si hra stáhne krátce po startu.
 	get_tree().create_timer(2.5).timeout.connect(func() -> void:
-		for t: Dictionary in TrackLayouts.hof_list():
+		for t: Dictionary in TrackLayouts.weekly():
 			if not ref_time.has(str(t["id"])) or str(t["id"]) == GameSettings.selected_track:
 				RaceDb.fetch_online(str(t["id"]))
 		fetch_badges())

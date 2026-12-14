@@ -1,5 +1,5 @@
 import { handleTournament } from "./tournament.js";
-import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, medalCuts, liveMedal, computeTrackMedals, WEEKLY_MIN_LEN } from "./season.js";
+import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, medalCuts, liveMedal, computeTrackMedals, MIN_TRACKS_FOR_TIER, WEEKLY_MIN_LEN } from "./season.js";
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
 const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run", "frost_run", "skybridge_run", "jungle_run", "orbital_run", "grid_run"]);
 const KEEP = 100;
@@ -305,6 +305,27 @@ export default {
       ).bind("u:" + u.id).all();
       const medals = ms.map((m) => ({ season: seasonNumOfKey(m.season), track: m.track, place: m.place, total: m.total, time: m.time }));
       return json({ rows, medals });
+    }
+    if (url.pathname === "/api/hall" && req.method === "GET") {
+      // Síň slávy: vítězové uplynulých týdnů (TOP 3 celé sezóny a vítěz každé trati), posledních 12 sezón.
+      const cur = currentSeason();
+      await finalizeSeasons(env, cur);
+      const from = seasonKey(Math.max(cur - 12, 1));
+      const { results: tops } = await env.DB.prepare(
+        "SELECT season, name, score, place FROM season_results WHERE place <= 3 AND tracks >= ? AND season >= ? ORDER BY season DESC, place ASC LIMIT 120"
+      ).bind(MIN_TRACKS_FOR_TIER, from).all();
+      const { results: wins } = await env.DB.prepare(
+        "SELECT season, track, name, time, total FROM track_medals WHERE place = 1 AND season >= ? ORDER BY season DESC, track ASC LIMIT 200"
+      ).bind(from).all();
+      const bySeason = new Map();
+      const get = (k) => { if (!bySeason.has(k)) bySeason.set(k, { season: seasonNumOfKey(k), top: [], tracks: [] }); return bySeason.get(k); };
+      for (const t of tops) get(t.season).top.push({ place: t.place, name: t.name, score: Math.round(t.score * 10) / 10 });
+      for (const w of wins) {
+        const e = get(w.season);
+        if (!e.tracks.some((x) => x.index === w.track)) e.tracks.push({ index: w.track, name: w.name, time: w.time, total: w.total });
+      }
+      const seasons = [...bySeason.values()].sort((a, b) => b.season - a.season);
+      return json({ seasons });
     }
     if (url.pathname === "/api/season/track" && req.method === "GET") {
       // Stav hráče na týdenní trati: počet hráčů, jeho pořadí, hranice průběžných medailí [bronz, stříbro, zlato] a jeho medaile.

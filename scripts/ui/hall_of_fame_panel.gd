@@ -1,18 +1,13 @@
 class_name HallOfFamePanel
 extends PanelContainer
-## Hall of Fame: TOP 10 nejlepších časů trati z lokální databáze (RaceDb) se jménem
-## pilota, barvou jeho formule a datem. Podium (1.–3.) je zvýrazněné.
+## Síň slávy: vítězové uplynulých týdnů. U každé uzavřené sezóny TOP 3 podle průměru bodů ze 7 tratí
+## a vítěz každé trati (data ze serveru, `GET /api/hall`). Časy na tratích jsou v tabulce sezóny v závodě.
 
 signal back_pressed
 
 const MEDALS := [Color("ffd24a"), Color("c9d2dc"), Color("d98b4a")]
 
-var _track := 0
-var _picker: HFlowContainer
-var _list: Array = []
 var _rows: VBoxContainer
-var _stats: Label
-var _title: Label
 
 
 func _ready() -> void:
@@ -20,106 +15,74 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
-	box.add_child(UiKit.label("HALL OF FAME", 34, UiKit.ACCENT))
-	_title = UiKit.label("", 22, UiKit.ACCENT)
-	box.add_child(_title)
-	_picker = HFlowContainer.new()
-	_picker.add_theme_constant_override("h_separation", 8)
-	_picker.add_theme_constant_override("v_separation", 6)
-	box.add_child(_picker)
-	_list = TrackLayouts.hof_list()
-	for i in _list.size():
-		var b := UiKit.button(str(_list[i]["name"]), 18, Vector2(0, 42))
-		b.pressed.connect(_select.bind(i))
-		_picker.add_child(b)
-	_stats = UiKit.label("", 17, UiKit.DIM)
-	box.add_child(_stats)
+	box.add_child(UiKit.label("SÍŇ SLÁVY", 34, UiKit.ACCENT))
+	box.add_child(UiKit.label("Vítězové uplynulých týdnů", 18, UiKit.DIM))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 420)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 4)
-	_rows.custom_minimum_size = Vector2(0, 330)
-	box.add_child(_rows)
+	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_rows)
 	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 54))
 	back.pressed.connect(func() -> void: back_pressed.emit())
 	box.add_child(back)
-	RaceDb.online_updated.connect(func(_t: String) -> void: refresh())
-	_track = maxi(_list.find_custom(func(t: Dictionary) -> bool: return t["id"] == GameSettings.selected_track), 0)
-	RaceDb.fetch_online(_list[_track]["id"])
+	RaceDb.hall_updated.connect(refresh)
 	refresh()
 
 
-## Přepne na trať zvolenou v menu (volá menu při otevření stránky).
+## Menu stránku otevře (zpětná kompatibilita s voláním z menu): stáhne čerstvá data.
 func select_current() -> void:
-	_track = maxi(_list.find_custom(func(t: Dictionary) -> bool: return t["id"] == GameSettings.selected_track), 0)
-	RaceDb.fetch_online(_list[_track]["id"])
-
-
-func _select(i: int) -> void:
-	_track = i
-	RaceDb.fetch_online(_list[_track]["id"])
-	refresh()
+	RaceDb.fetch_hall()
 
 
 func refresh() -> void:
-	var id: String = _list[_track]["id"]
-	_title.text = "Trať: %s" % _list[_track]["name"]
+	if _rows == null:
+		return
 	for c in _rows.get_children():
 		c.queue_free()
-	var is_online := RaceDb.online.has(id)
-	var top: Array = _best_per_player(RaceDb.online[id]["rows"] if is_online else RaceDb.top(id, 1000))
-	var total: int = RaceDb.online[id]["total"] if is_online else RaceDb.count(id)
-	_stats.text = ("Online" if is_online else "Offline") + "   ·   Dojetých jízd: %d" % total + ("   ·   Rekord: %s" % _fmt(top[0]["time"]) if not top.is_empty() else "")
-	if top.is_empty():
-		var l := UiKit.label("Zatím tu nikdo není.\nDojeď trať a zapiš se mezi legendy!", 22, UiKit.DIM,
-			HORIZONTAL_ALIGNMENT_CENTER)
-		l.custom_minimum_size = Vector2(0, 120)
+	if RaceDb.hall.is_empty():
+		var msg := "Načítám…" if not RaceDb.hall_loaded else "Zatím žádný uzavřený týden.\nPrvní vítězové se objeví po skončení sezóny\n(v pondělí o půlnoci)."
+		var l := UiKit.label(msg, 22, UiKit.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+		l.custom_minimum_size = Vector2(0, 140)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_rows.add_child(l)
 		return
-	for i in top.size():
-		_rows.add_child(_row(i, top[i]))
+	for s: Dictionary in RaceDb.hall:
+		_season_block(s)
 
 
-## Každý pilot jen jednou, svým nejlepším časem (řádky jsou seřazené od nejrychlejšího); max. 10 pilotů.
-static func _best_per_player(rows: Array) -> Array:
-	var seen := {}
-	var out: Array = []
-	for r: Dictionary in rows:
-		var n := str(r.get("name", ""))
-		if seen.has(n):
-			continue
-		seen[n] = true
-		out.append(r)
-		if out.size() >= 10:
-			break
-	return out
-
-
-func _row(i: int, e: Dictionary) -> Control:
-	var col: Color = MEDALS[i] if i < 3 else UiKit.TEXT
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	row.custom_minimum_size = Vector2(0, 30)
-	var rank := UiKit.label("%d." % (i + 1), 22, col, HORIZONTAL_ALIGNMENT_RIGHT)
-	rank.custom_minimum_size = Vector2(36, 0)
-	row.add_child(rank)
-	var sw := ColorRect.new()
-	sw.color = Color.html("#" + str(e.get("color", "e10600")))
-	sw.custom_minimum_size = Vector2(16, 16)
-	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(sw)
-	var name_l := UiKit.label(str(e["name"]), 22, col)
-	name_l.custom_minimum_size = Vector2(190, 0)
-	name_l.clip_text = true
-	row.add_child(name_l)
-	var t := UiKit.label(_fmt(e["time"]), 22, col)
-	t.custom_minimum_size = Vector2(110, 0)
-	row.add_child(t)
-	var d := UiKit.label(str(e["date"]), 17, Color(col, 0.75), HORIZONTAL_ALIGNMENT_RIGHT)
-	d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(d)
-	return row
-
-
-static func _fmt(t: float) -> String:
-	return "%d:%05.2f" % [int(t / 60.0), fmod(t, 60.0)]
+func _season_block(s: Dictionary) -> void:
+	var n := int(s.get("season", 0))
+	_rows.add_child(UiKit.label("SEZÓNA %d" % n, 24, UiKit.ACCENT))
+	for t: Dictionary in s.get("top", []):
+		var i := clampi(int(t.get("place", 1)) - 1, 0, 2)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var rank := UiKit.label("%d." % int(t.get("place", 1)), 22, MEDALS[i], HORIZONTAL_ALIGNMENT_RIGHT)
+		rank.custom_minimum_size = Vector2(36, 0)
+		row.add_child(rank)
+		var name_l := UiKit.label(str(t.get("name", "")), 22, MEDALS[i])
+		name_l.custom_minimum_size = Vector2(220, 0)
+		name_l.clip_text = true
+		row.add_child(name_l)
+		row.add_child(UiKit.label("%.1f b" % float(t.get("score", 0.0)), 18, UiKit.DIM))
+		_rows.add_child(row)
+	var tracks: Array = s.get("tracks", [])
+	if not tracks.is_empty():
+		_rows.add_child(UiKit.label("Vítězové tratí", 17, UiKit.DIM))
+	for w: Dictionary in tracks:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var tn := UiKit.label(Season.name_of(n, int(w.get("index", 0))), 18, UiKit.TEXT)
+		tn.custom_minimum_size = Vector2(150, 0)
+		row.add_child(tn)
+		var nm := UiKit.label(str(w.get("name", "")), 18, MEDALS[0])
+		nm.custom_minimum_size = Vector2(170, 0)
+		nm.clip_text = true
+		row.add_child(nm)
+		var tm := float(w.get("time", 0.0))
+		row.add_child(UiKit.label("%d:%05.2f" % [int(tm / 60.0), fmod(tm, 60.0)], 18, UiKit.DIM))
+		_rows.add_child(row)
+	_rows.add_child(Control.new())

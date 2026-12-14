@@ -21,6 +21,8 @@ signal podium_updated(track_id: String)
 signal season_updated(track_id: String)
 ## Server poslal stav hráče na týdenní trati (pořadí, hranice medailí) – viz `rank_info`.
 signal rank_updated(track_id: String)
+## Síň slávy (vítězové uplynulých týdnů) se načetla – viz `hall`.
+signal hall_updated
 ## Vyvolá se po načtení průběžného pořadí sezóny (průměr bodů ze všech tratí).
 signal board_updated
 
@@ -119,6 +121,26 @@ func log_play(track_id: String) -> void:
 
 ## Stav hráče na týdenní trati: track_id -> {total, rank, time, cut [bronz, stříbro, zlato], medal}.
 var rank_info: Dictionary = {}
+## Síň slávy: [{season, top: [{place, name, score}], tracks: [{index, name, time, total}]}], nejnovější sezóna první.
+var hall: Array = []
+var hall_loaded := false
+
+
+func fetch_hall() -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 10.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+			return
+		var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary and data.get("seasons") is Array:
+			hall = data["seasons"]
+			hall_loaded = true
+			hall_updated.emit())
+	if http.request(API_BASE + "/hall") != OK:
+		http.queue_free()
 
 
 ## Stáhne pořadí hráče na týdenní trati a hranice průběžných medailí (zlato 10 %, stříbro 25 %, bronz 50 % hráčů).

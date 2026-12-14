@@ -63,6 +63,7 @@ Hlavní scéna: `res://scenes/menu/main_menu.tscn`, závod: `scenes/sandbox/phys
 - **Export APK: `gradle_build/use_gradle_build=false`** (export_presets.cfg) – s gradle buildem se nativní knihovna ukládá nekomprimovaná a APK má 77 MB místo ~27 MB. Export: `Godot_v4.8-stable_win64_console.exe --headless --path . --export-release Android build/apex-blitz.apk` (4.8 vyžaduje v Android SDK `cmdline-tools/latest`, je nainstalované; po exportu zkontroluj `git diff project.godot` – Godot ho někdy přepisuje).
 - Odsazení tabulátory, soubory mají CRLF (git varuje u LF) – při úpravách skriptem zachovat konce řádků.
 - Godot není v PATH; `Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe` (verze projektu, i na export) – projekt jde spustit headless (`--headless --path . [scéna]`, test mimo editor přes dočasnou scénu v `tools/`, `--script` neviděl autoloady). Po přidání `class_name` jednou `--headless --editor --quit`. Pocit z ovládání a grafiku stejně ověřit v editoru/na zařízení.
+- **Verze při vydání: měň OBĚ** – `export_presets.cfg` (`version/name`, `version/code`) i `project.godot` (`application/config/version`); `UpdateChecker` porovnává tag posledního GitHub releasu právě s tou z `project.godot` (zapomenutá 1.3.0 způsobila trvalé hlášení „Nová verze“).
 - **Tento soubor aktualizuj po každé změně architektury, zvuků, grafiky nebo pravidel.**
 
 ## Stav / nápady

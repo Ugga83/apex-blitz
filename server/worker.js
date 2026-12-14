@@ -53,6 +53,37 @@ function checkRun(track, time, ghost) {
   if (f[(n - 1) * 4 + 3] < len * 0.96 || f[3] > len * 0.02) return "ghost_dist";
   return null;
 }
+// Čas, který by se dostal do první trojky tabulky a zároveň zlepšuje hráčův vlastní nejlepší čas, musí mít ducha
+// (klient ho posílá u každého osobního zlepšení). Bez něj by šel ověřit jen strop rychlosti.
+async function ghostRequired(env, track, time, pkey, name) {
+  const wk = weeklyOf(track);
+  if (wk) {
+    const sk = seasonKey(wk.season);
+    const { results } = await env.DB.prepare("SELECT pkey, time FROM season WHERE season = ? AND track = ? ORDER BY time ASC LIMIT 3").bind(sk, track).all();
+    const cut = results.length < 3 ? Infinity : results[2].time;
+    const own = await env.DB.prepare("SELECT time FROM season WHERE season = ? AND track = ? AND pkey = ?").bind(sk, track, pkey).first("time");
+    return time < cut && (own == null || time < own);
+  }
+  const { results } = await env.DB.prepare("SELECT time FROM times WHERE track = ? ORDER BY time ASC LIMIT 3").bind(track).all();
+  const cut = results.length < 3 ? Infinity : results[2].time;
+  const own = await env.DB.prepare("SELECT MIN(time) AS t FROM times WHERE track = ? AND name = ?").bind(track, name).first("t");
+  return time < cut && (own == null || time < own);
+}
+// Počítadlo her je bez účtu, proto aspoň nahrubo omezené: jedno rozjetí trati z jedné adresy za 20 s, 120 za hodinu.
+// Paměť izolátu Workeru, takže jde o pojistku proti skriptům, ne o přesné počítání.
+const playSeen = new Map();
+function playAllowed(ip, track, now) {
+  if (playSeen.size > 5000) playSeen.clear();
+  const last = playSeen.get(ip + "|" + track) || 0;
+  if (now - last < 20000) return false;
+  playSeen.set(ip + "|" + track, now);
+  const hk = ip + "|h";
+  const h = playSeen.get(hk) || { start: now, n: 0 };
+  if (now - h.start > 3600000) { h.start = now; h.n = 0; }
+  h.n++;
+  playSeen.set(hk, h);
+  return h.n <= 120;
+}
 // Uzavře výsledky skončených sezón (jednou, líně): pořadí podle průměru bodů, uloží se do season_results.
 async function finalizeSeasons(env, cur) {
   const { results: todo } = await env.DB.prepare(
@@ -335,7 +366,7 @@ export default {
     }
     if (url.pathname.startsWith("/api/friends")) {
       if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-      return handleFriends(req, env, url, { json, user: userFrom, wait });
+      return handleFriends(req, env, url, { json, user: userFrom, wait, season: currentSeason });
     }
     if (url.pathname.startsWith("/api/tournament")) {
       return handleTournament(req, env, url, { json, user: userFrom, checkRun, cleanGhost, TRACKS, wait });
@@ -437,6 +468,7 @@ export default {
       let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }
       const track = String(b.track || "");
       if (!isTrack(track)) return json({ error: "track" }, 400);
+      if (!playAllowed(req.headers.get("CF-Connecting-IP") || "?", track, Date.now())) return json({ ok: true, counted: false });
       await env.DB.prepare(
         "INSERT INTO track_plays (track, plays, finishes, last_ts) VALUES (?,1,0,?) " +
         "ON CONFLICT(track) DO UPDATE SET plays = plays + 1, last_ts = excluded.last_ts"
@@ -524,6 +556,9 @@ export default {
       const ghost = cleanGhost(b.ghost);
       const bad = checkRun(track, time, ghost);
       if (bad) return json({ error: "rejected", reason: bad }, 422);
+      if (!ghost && await ghostRequired(env, track, time, user ? "u:" + user.id : "n:" + name.toLowerCase(), name)) {
+        return json({ error: "rejected", reason: "ghost_required" }, 422);
+      }
       const ts = Math.floor(Date.now() / 1000);
       await env.DB.prepare("INSERT INTO times (track, name, time, color, date, ts, user_id) VALUES (?,?,?,?,?,?,?)")
         .bind(track, name, time, color, date, ts, user ? user.id : null).run();

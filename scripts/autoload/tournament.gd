@@ -165,6 +165,16 @@ func set_ready(on: bool) -> void:
 	_call(HTTPClient.METHOD_POST, BASE + "/ready", {"id": current.get("id", ""), "ready": on}, _apply)
 
 
+## Zakladatel odebere nepřijatou pozvánku z lobby; po úspěchu se detail načte znovu.
+func uninvite(user_id: String) -> void:
+	var id := str(current.get("id", ""))
+	_call(HTTPClient.METHOD_POST, BASE + "/uninvite", {"id": id, "user_id": user_id}, func(code: int, data: Variant) -> void:
+		if code == 200:
+			fetch(id)
+		else:
+			failed.emit(error_text(code, data)))
+
+
 ## Rychlá reakce soupeři (push): 0 = GG, 1 = díky, 2 = chci odvetu.
 func react(to_id: String, code: int, done: Callable) -> void:
 	_call(HTTPClient.METHOD_POST, BASE + "/react", {"id": current.get("id", ""), "to": to_id, "code": code},

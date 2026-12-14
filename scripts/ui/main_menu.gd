@@ -367,13 +367,22 @@ func _show(page: String) -> void:
 	_layout.call_deferred()
 
 
+const FULL_PAGES := ["settings", "garage", "hof", "tournament", "profile", "friends"]
+
+
 func _layout() -> void:
 	var p: Control = _pages[_current]
+	# 3D náhled formule: v garáži vpravo od panelu, jinak na výchozím místě.
+	_preview.offset_left = (48.0 + clampf(size.x * 0.6, 760.0, 1000.0) - 40.0) if _current == "garage" else 520.0
 	var w := maxf(p.get_combined_minimum_size().x, 400.0 if _current == "main" else 600.0)
 	p.size = Vector2(w, 0)
-	if _current == "friends" or _current == "profile":
-		# Panely s posuvníkem by se jinak sbalily na nulovou výšku (nic by nebylo vidět).
-		p.size = Vector2(w, maxf(size.y - 32.0, 200.0))
+	if _current in FULL_PAGES:
+		# Stránky přes celou obrazovku (výška vždy ≥ 720 px základního okna), obsah je v sloupcích bez posouvání.
+		# Garáž nechává vpravo místo pro 3D náhled formule.
+		var fw := size.x - 96.0
+		if _current == "garage":
+			fw = clampf(size.x * 0.6, 760.0, 1000.0)
+		p.size = Vector2(maxf(fw, 600.0), maxf(size.y - 32.0, 200.0))
 		p.scale = Vector2.ONE
 		p.position = Vector2(48, 16.0)
 		return

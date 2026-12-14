@@ -46,9 +46,16 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	add_child(box)
-	box.add_child(UiKit.label("GARÁŽ", 34, UiKit.ACCENT))
+	box.add_child(UiKit.page_header("GARÁŽ", func() -> void: back_pressed.emit()))
+	var cols := UiKit.two_columns(28)
+	box.add_child(cols[0])
+	var left: VBoxContainer = cols[1]
+	var right: VBoxContainer = cols[2]
+	left.custom_minimum_size = Vector2(320, 0)
+	right.custom_minimum_size = Vector2(340, 0)
 
-	box.add_child(UiKit.label("Jméno pilota", 20, UiKit.DIM))
+	# Vlevo: jméno pilota a hotová lakování.
+	left.add_child(UiKit.label("Jméno pilota", 20, UiKit.DIM))
 	_name_edit = LineEdit.new()
 	_name_edit.text = GameSettings.pilot_name
 	_name_edit.max_length = 14
@@ -58,47 +65,54 @@ func _ready() -> void:
 	_name_edit.text_changed.connect(_on_name)
 	_name_edit.text_submitted.connect(func(_t: String) -> void: _commit_name())
 	_name_edit.focus_exited.connect(_commit_name)
-	box.add_child(_name_edit)
+	left.add_child(_name_edit)
 	_name_hint = UiKit.label("", 15, UiKit.DIM)
-	box.add_child(_name_hint)
+	_name_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(_name_hint)
 	_name_err = UiKit.label("", 17, UiKit.ORANGE)
+	_name_err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_name_err.visible = false
-	box.add_child(_name_err)
+	left.add_child(_name_err)
 	Account.changed.connect(_refresh_name_error)
 	tree_exiting.connect(func() -> void: Account.changed.disconnect(_refresh_name_error))
 	_refresh_name_error()
 
-	# Výběr části auta.
+	left.add_child(UiKit.label("Hotová lakování", 20, UiKit.DIM))
+	var pre := GridContainer.new()
+	pre.columns = 2
+	pre.add_theme_constant_override("h_separation", 8)
+	pre.add_theme_constant_override("v_separation", 8)
+	for pr in PRESETS:
+		var pb := UiKit.button(pr["name"], 18, Vector2(0, 44))
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.pressed.connect(_apply_preset.bind(pr))
+		pre.add_child(pb)
+	var reset := UiKit.button("Výchozí lakování", 18, Vector2(0, 44))
+	reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset.pressed.connect(_reset)
+	pre.add_child(reset)
+	left.add_child(pre)
+
+	# Vpravo: výběr části auta a její barva.
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 8)
+	tabs.add_theme_constant_override("separation", 6)
 	for i in PARTS.size():
-		var b := UiKit.button(PARTS[i]["name"], 20, Vector2(0, 46))
+		var b := UiKit.button(PARTS[i]["name"], 18, Vector2(0, 46))
 		b.toggle_mode = true
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_select_part.bind(i))
 		tabs.add_child(b)
 		_part_btns.append(b)
-	box.add_child(tabs)
+	right.add_child(tabs)
 
 	_color_page = VBoxContainer.new()
 	_color_page.add_theme_constant_override("separation", 12)
-	box.add_child(_color_page)
+	right.add_child(_color_page)
 	_style_page = VBoxContainer.new()
 	_style_page.add_theme_constant_override("separation", 8)
 	_style_page.visible = false
-	box.add_child(_style_page)
+	right.add_child(_style_page)
 	_build_style_page()
-
-	# Hotová lakování.
-	_color_page.add_child(UiKit.label("Hotová lakování", 18, UiKit.DIM))
-	var pre := HBoxContainer.new()
-	pre.add_theme_constant_override("separation", 6)
-	for pr in PRESETS:
-		var pb := UiKit.button(pr["name"], 16, Vector2(0, 40))
-		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pb.pressed.connect(_apply_preset.bind(pr))
-		pre.add_child(pb)
-	_color_page.add_child(pre)
 
 	# Paleta.
 	var grid := GridContainer.new()
@@ -108,7 +122,8 @@ func _ready() -> void:
 	for c in PALETTE:
 		var sw := Button.new()
 		sw.focus_mode = Control.FOCUS_NONE
-		sw.custom_minimum_size = Vector2(54, 44)
+		sw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sw.custom_minimum_size = Vector2(44, 44)
 		sw.add_theme_stylebox_override("normal", _swatch_box(c, false))
 		sw.add_theme_stylebox_override("hover", _swatch_box(c, true))
 		sw.add_theme_stylebox_override("pressed", _swatch_box(c, true))
@@ -136,18 +151,6 @@ func _ready() -> void:
 		row.add_child(s)
 		_color_page.add_child(row)
 		_sliders.append(s)
-
-	var btns := HBoxContainer.new()
-	btns.add_theme_constant_override("separation", 10)
-	var reset := UiKit.button("Výchozí lakování", 20, Vector2(0, 50))
-	reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reset.pressed.connect(_reset)
-	btns.add_child(reset)
-	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 50))
-	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	back.pressed.connect(func() -> void: back_pressed.emit())
-	btns.add_child(back)
-	box.add_child(btns)
 	_select_part(0)
 
 

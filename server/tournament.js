@@ -1,6 +1,6 @@
 import { weeklyOf } from "./season.js";
 import { sendPush } from "./push.js";
-import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, standings as duelStandings, STALE_S, MAX_RACES } from "./duel.js";
+import { allDone, duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, standings as duelStandings, STALE_S, MAX_RACES } from "./duel.js";
 
 // Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
 // Dvojice hráčů se porovná na každé trati (rychlejší čas = vítězství na trati); dvojici vyhraje, kdo vyhrál
@@ -64,7 +64,7 @@ async function load(env, id) {
   const closed = now >= t.end_ts;
   if (t.kind === "duel") {
     const matches = t.status === "running" ? await loadMatches(env, t, now) : [];
-    return { t, players, runs: [], tracks, closed, rows: [], matrix: {}, matches, now };
+    return { t, players, runs: [], tracks, closed: closed || allDone(matches), rows: [], matrix: {}, matches, now };
   }
   return { t, players, runs, tracks, closed, ...standings(players, runs, tracks, closed) };
 }
@@ -148,7 +148,16 @@ export async function handleTournament(req, env, url, h) {
   if (path === "/api/tournament" && req.method === "GET") {
     const id = (url.searchParams.get("id") || "").toUpperCase();
     const d = await load(env, id);
-    return d ? json(view(d, user)) : json({ error: "not_found" }, 404);
+    if (!d) return json({ error: "not_found" }, 404);
+    const v = view(d, user);
+    // Zakladatel v lobby vidí, komu poslal pozvánku a kdo na ni ještě neodpověděl.
+    if (user && d.t.owner === user.id && d.t.kind === "duel" && d.t.status === "open") {
+      const { results } = await env.DB.prepare(
+        "SELECT u.id AS id, u.name AS name FROM tournament_invites i JOIN users u ON u.id = i.to_id WHERE i.tid = ? ORDER BY i.ts ASC"
+      ).bind(id).all();
+      v.invited = results;
+    }
+    return json(v);
   }
   if (!user) return json({ error: "auth" }, 401);
   if (path === "/api/tournament/mine" && req.method === "GET") {
@@ -163,8 +172,13 @@ export async function handleTournament(req, env, url, h) {
     for (const r of results) {
       const out = { ...r, tracks: JSON.parse(r.tracks), mine: r.owner === user.id, finished: nowS >= r.end_ts, rank: null };
       delete out.owner;
+      let d = null;
+      if (r.kind === "duel" && r.status === "running" && !out.finished) {
+        d = await load(env, r.id);  // dohraný dřív než čas (všechny zápasy odjeté)
+        out.finished = d.closed;
+      }
       if (out.finished && !(r.kind === "duel" && r.status !== "running")) {
-        const d = await load(env, r.id);
+        d = d || await load(env, r.id);
         const list = r.kind === "duel" ? duelStandings(d.players, d.matches) : d.rows;
         out.rank = list.find((x) => x.id === user.id)?.rank ?? null;
       }
@@ -181,7 +195,7 @@ export async function handleTournament(req, env, url, h) {
       "FROM tournaments t JOIN tournament_players p ON p.tid = t.id " +
       "WHERE p.user_id = ? AND t.kind = 'duel' AND t.status = 'running' AND t.end_ts <= ? ORDER BY t.end_ts DESC LIMIT 60"
     ).bind(user.id, nowS).all();
-    const out = { played: 0, won: 0, unbeaten: 0, founded: 0, comeback: 0 };
+    const out = { played: 0, won: 0, unbeaten: 0, founded: 0, comeback: 0, podiums: 0, mw: 0, ml: 0, md: 0, rw: 0, rl: 0 };
     for (const t of ts) {
       const { results: pl } = await env.DB.prepare(
         "SELECT u.id AS id, u.name AS name FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ?"
@@ -192,6 +206,9 @@ export async function handleTournament(req, env, url, h) {
       if (!me || me.played === 0) continue;
       out.played++;
       if (me.rank === 1) out.won++;
+      if (me.rank <= 3) out.podiums++;
+      out.mw += me.mw || 0; out.ml += me.ml || 0; out.md += me.md || 0;
+      out.rw += me.rw || 0; out.rl += me.rl || 0;
       if (me.ml === 0 && me.mw > 0) out.unbeaten++;
       if (t.owner === user.id && pl.length >= 4) out.founded++;
       for (const m of matches) {
@@ -258,6 +275,14 @@ export async function handleTournament(req, env, url, h) {
     if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
     await env.DB.prepare("UPDATE tournament_players SET ready = ? WHERE tid = ? AND user_id = ?").bind(b.ready ? 1 : 0, id, user.id).run();
     return json(view(await load(env, id), user));
+  }
+
+  // Zakladatel odebere pozvánku (hráč, který ji dosud nepřijal) z lobby.
+  if (path === "/api/tournament/uninvite") {
+    if (d.t.owner !== user.id) return json({ error: "not_owner" }, 403);
+    if (d.t.kind !== "duel" || d.t.status !== "open") return json({ error: "closed" }, 409);
+    await env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ? AND to_id = ?").bind(id, String(b.user_id || "")).run();
+    return json({ ok: true });
   }
 
   // Rychlá reakce soupeři (push): jen mezi členy téhož turnaje, četnost hlídá push_log.

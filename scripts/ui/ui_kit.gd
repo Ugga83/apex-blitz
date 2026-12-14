@@ -235,3 +235,32 @@ static func button(text: String, size := 24, min_size := Vector2(0, 54)) -> Butt
 	b.custom_minimum_size = min_size
 	b.pressed.connect(AudioManager.click)
 	return b
+
+
+## Jednotná hlavička stránek menu: nadpis vlevo, tlačítko ZPĚT vpravo nahoře (šetří výšku, žádné posouvání).
+static func page_header(title: String, on_back: Callable, back_text := "‹  ZPĚT") -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	var t := label(title, 34, ACCENT)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	var b := button(back_text, 22, Vector2(190, 48))
+	b.pressed.connect(on_back)
+	h.add_child(b)
+	return h
+
+
+## Dva sloupce vedle sebe pod hlavičkou; vrací [řádek, levý, pravý].
+static func two_columns(sep := 28) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", sep)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var l := VBoxContainer.new()
+	l.add_theme_constant_override("separation", 10)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var r := VBoxContainer.new()
+	r.add_theme_constant_override("separation", 10)
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	row.add_child(r)
+	return [row, l, r]

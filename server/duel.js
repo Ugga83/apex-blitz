@@ -124,11 +124,14 @@ export async function startDuel(env, t, players, now) {
   await env.DB.batch(stmts);
 }
 
+// Turnaj je dohraný i před koncem posledního kola, když jsou všechny zápasy odjeté oběma hráči.
+export const allDone = (matches) => matches.length > 0 && matches.every((m) => m.ev.done);
+
 // Pohled hráče: pořadí, můj aktuální zápas a rozpis mých zápasů.
 export function duelView(base, t, players, matches, me, now) {
   const rounds = roundCount(Math.max(players.length, 2));
   const cur = Math.min(currentRound(t, now), rounds - 1);
-  const finished = now >= t.end_ts;
+  const finished = now >= t.end_ts || allDone(matches);
   const rows = standings(players, matches);
   const name = new Map(players.map((p) => [p.id, p.name]));
   const mineList = me ? matches.filter((m) => m.a === me.id || m.b === me.id).map((m) => {

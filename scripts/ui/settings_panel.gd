@@ -11,33 +11,56 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	add_child(box)
-	box.add_child(UiKit.label("NASTAVENÍ", 34, UiKit.ACCENT))
+	box.add_child(UiKit.page_header("NASTAVENÍ", func() -> void: back_pressed.emit()))
+	var cols := UiKit.two_columns(40)
+	box.add_child(cols[0])
+	var left: VBoxContainer = cols[1]
+	var right: VBoxContainer = cols[2]
+	left.custom_minimum_size = Vector2(420, 0)
+	right.custom_minimum_size = Vector2(420, 0)
 
-	box.add_child(_slider("Celková hlasitost", GameSettings.master,
+	left.add_child(UiKit.label("ZVUK", 20, UiKit.DIM))
+	left.add_child(_slider("Celková hlasitost", GameSettings.master,
 		func(v: float) -> void: GameSettings.master = v))
-	box.add_child(_slider("Hudba", GameSettings.music,
+	left.add_child(_slider("Hudba", GameSettings.music,
 		func(v: float) -> void: GameSettings.music = v))
-	box.add_child(_slider("Zvuky formule", GameSettings.sfx,
+	left.add_child(_slider("Zvuky formule", GameSettings.sfx,
 		func(v: float) -> void: GameSettings.sfx = v, "wall_hit"))
-	box.add_child(_check("Vibrace (mobil)", GameSettings.haptics,
+	left.add_child(_check("Vibrace (mobil)", GameSettings.haptics,
 		func(on: bool) -> void: GameSettings.haptics = on))
-	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
+
+	left.add_child(UiKit.label("GRAFIKA", 20, UiKit.DIM))
+	var q := OptionButton.new()
+	for n: String in ["Nízká (nejplynulejší)", "Střední (stíny)", "Vysoká (stíny + záře)"]:
+		q.add_item(n)
+	q.selected = GameSettings.quality
+	q.focus_mode = Control.FOCUS_NONE
+	q.add_theme_font_size_override("font_size", 22)
+	q.custom_minimum_size = Vector2(0, 46)
+	q.item_selected.connect(func(i: int) -> void:
+		AudioManager.click()
+		GameSettings.quality = i
+		GameSettings.apply())
+	left.add_child(q)
+	left.add_child(UiKit.label("Stíny se projeví od dalšího závodu.", 15, UiKit.DIM))
+	right.add_child(UiKit.label("HRA", 20, UiKit.DIM))
+	right.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
-	box.add_child(_check("Ukazovat přátelům, že jsem online", GameSettings.show_online,
+	right.add_child(_check("Ukazovat přátelům, že jsem online", GameSettings.show_online,
 		func(on: bool) -> void:
 			GameSettings.show_online = on
 			Friends.refresh()))
 	if Engine.has_singleton("ApexPush"):
-		box.add_child(_check("Upozornění (předjetí, přátelé, turnaje)", GameSettings.push_enabled,
+		right.add_child(_check("Upozornění (předjetí, přátelé, turnaje)", GameSettings.push_enabled,
 			func(on: bool) -> void:
 				GameSettings.push_enabled = on
 				Account.setup_push()))
-
-
-	var acc_label := UiKit.label("", 18, UiKit.DIM)
-	box.add_child(acc_label)
-	var acc_btn := UiKit.button("", 20, Vector2(0, 44))
-	box.add_child(acc_btn)
+	right.add_child(UiKit.label("ÚČET", 20, UiKit.DIM))
+	var acc_label := UiKit.label("", 18, UiKit.TEXT)
+	acc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(acc_label)
+	var acc_btn := UiKit.button("", 20, Vector2(0, 48))
+	right.add_child(acc_btn)
 	var refresh_acc := func() -> void:
 		if Account.busy:
 			acc_label.text = "Čekám na přihlášení v prohlížeči…"
@@ -58,10 +81,6 @@ func _ready() -> void:
 		else:
 			Account.login())
 	tree_exiting.connect(func() -> void: Account.changed.disconnect(refresh_acc))
-
-	var back := UiKit.button("‹  ZPĚT", 24, Vector2(0, 56))
-	back.pressed.connect(func() -> void: back_pressed.emit())
-	box.add_child(back)
 
 
 func _slider(title: String, value: float, on_change: Callable, sample := "") -> Control:

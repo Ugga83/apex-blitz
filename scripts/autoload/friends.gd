@@ -9,6 +9,7 @@ signal notice(text: String)  ## nová žádost / pozvánka zjištěná při auto
 
 const POLL_SEC := 12.0
 var _loaded := false
+var _seq := 0
 
 const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api/friends"
 
@@ -107,7 +108,12 @@ func refresh() -> void:
 	var scene := get_tree().current_scene
 	var st := "race" if scene != null and scene.scene_file_path.contains("physics_sandbox") else "menu"
 	var q := "?st=%s&vis=%d" % [st, 1 if GameSettings.show_online else 0]
+	_seq += 1
+	var my_seq := _seq
 	_call(HTTPClient.METHOD_GET, q, null, func(code: int, data: Variant) -> void:
+		# Starší odpověď (např. pravidelné obnovení vyslané před přijetím žádosti) nesmí přepsat novější stav.
+		if my_seq != _seq:
+			return
 		if code == 200 and data is Dictionary:
 			var nf: Array = data.get("friends", [])
 			var ni: Array = data.get("incoming", [])

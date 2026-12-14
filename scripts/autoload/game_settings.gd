@@ -24,7 +24,7 @@ var ghost_on := true
 ## Zvolená závodní trať (id z TrackLayouts.CATALOG).
 var selected_track := Season.track_id(Season.number(), 0)
 ## Kvalita grafiky: 0 nízká, 1 střední, 2 vysoká (škála 3D, glow, korekce barev). Mobil začíná na střední.
-var quality := 0  # napevno nízká (uložená hodnota se ignoruje)
+var quality := 0 if OS.has_feature("mobile") else 1  ## 0 nízká, 1 střední (stíny), 2 vysoká (stíny + glow); mobil výchozí nízká
 const QUALITY_NAMES := ["Nízká", "Střední", "Vysoká"]
 ## Vzhled grafiky: filmové barevné ladění (resources/grade_post.gdshader), jediný styl.
 const FILM_STYLE := {"shader": "grade", "outline_px": 0.0, "gmix": 0.4, "ramp": [Color("05283a"), Color("1b6f7d"), Color("a49c8a"), Color("f2a65a"), Color("fff0d2")], "saturation": 1.2, "contrast": 1.12, "grain": 0.05, "vignette": 0.45}
@@ -87,6 +87,7 @@ func load_settings() -> void:
 	onboarded = bool(cfg.get_value("game", "onboarded", true))
 	push_enabled = bool(cfg.get_value("game", "push_enabled", true))
 	show_online = bool(cfg.get_value("game", "show_online", true))
+	quality = clampi(int(cfg.get_value("game", "quality", quality)), 0, 2)
 	master = clampf(float(cfg.get_value("audio", "master", master)), 0.0, 1.0)
 	music = clampf(float(cfg.get_value("audio", "music", music)), 0.0, 1.0)
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
@@ -122,6 +123,7 @@ func save() -> void:
 	cfg.set_value("game", "onboarded", onboarded)
 	cfg.set_value("game", "push_enabled", push_enabled)
 	cfg.set_value("game", "show_online", show_online)
+	cfg.set_value("game", "quality", quality)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)
 	cfg.set_value("car", "primary", color_primary)

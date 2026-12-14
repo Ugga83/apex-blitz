@@ -1,5 +1,7 @@
 import { sendPush } from "./push.js";
 import { autoStartIfFull } from "./tournament.js";
+import { evalMatch, currentRound } from "./duel.js";
+import { seasonKey, weeklyOf, SEASON_TRACKS } from "./season.js";
 // Přátelé (vzájemná, se schválením) a pozvánky do turnaje. Navenek se používá jen veřejné ID (`public_id`),
 // nikdy interní id účtu ani e-mail.
 const MAX_FRIENDS = 100;
@@ -23,6 +25,55 @@ async function relation(env, a, b) {
   return await env.DB.prepare(
     "SELECT user_id, friend_id, status FROM friendships WHERE (user_id = ?1 AND friend_id = ?2) OR (user_id = ?2 AND friend_id = ?1)"
   ).bind(a, b).first();
+}
+
+// Společná historie dvou hráčů: dohrané zápasy turnajů (5 jízd) a srovnání časů na týdenních tratích aktuální sezóny.
+export async function headToHead(env, me, other, now, season) {
+  const { results: ms } = await env.DB.prepare(
+    "SELECT m.tid AS tid, m.round AS round, m.a AS a, m.b AS b, t.name AS tname, t.start_ts AS start_ts, t.round_days AS round_days " +
+    "FROM duel_matches m JOIN tournaments t ON t.id = m.tid WHERE (m.a = ?1 AND m.b = ?2) OR (m.a = ?2 AND m.b = ?1)"
+  ).bind(me, other).all();
+  const { results: rs } = await env.DB.prepare(
+    "SELECT r.tid AS tid, r.round AS round, r.user_id AS user_id, r.k AS k, r.started AS started, r.time AS time " +
+    "FROM duel_runs r JOIN duel_matches m ON m.tid = r.tid AND m.round = r.round " +
+    "WHERE r.user_id IN (?1, ?2) AND ((m.a = ?1 AND m.b = ?2) OR (m.a = ?2 AND m.b = ?1))"
+  ).bind(me, other).all();
+  const by = new Map();
+  for (const r of rs) {
+    const key = r.tid + "|" + r.round + "|" + r.user_id;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key)[r.k] = r;
+  }
+  const out = { matches: { played: 0, won: 0, lost: 0, draw: 0 }, races: { won: 0, lost: 0 }, last: [] };
+  const done = [];
+  for (const m of ms) {
+    const ra = by.get(m.tid + "|" + m.round + "|" + m.a) || [], rb = by.get(m.tid + "|" + m.round + "|" + m.b) || [];
+    const ev = evalMatch(ra, rb, m.round < currentRound(m, now), now);
+    if (!ev.done) continue;
+    const mineA = m.a === me;
+    const my = mineA ? ev.wa : ev.wb, their = mineA ? ev.wb : ev.wa;
+    const res = my > their ? "W" : my < their ? "L" : "D";
+    out.matches.played++;
+    out.races.won += my; out.races.lost += their;
+    if (res === "W") out.matches.won++; else if (res === "L") out.matches.lost++; else out.matches.draw++;
+    done.push({ tname: m.tname, my, their, res, ts: m.start_ts + m.round * m.round_days * 86400 });
+  }
+  done.sort((x, y) => y.ts - x.ts);
+  out.last = done.slice(0, 5);
+  // Týdenní tratě sezóny: kdo je na které rychlejší (jen tratě, kde mají čas oba).
+  const sk = seasonKey(season);
+  const { results: ts } = await env.DB.prepare("SELECT track, pkey, time FROM season WHERE season = ?1 AND pkey IN (?2, ?3)")
+    .bind(sk, "u:" + me, "u:" + other).all();
+  const tracks = Array.from({ length: SEASON_TRACKS }, () => ({ me: null, them: null }));
+  for (const r of ts) {
+    const w = weeklyOf(r.track);
+    if (!w || w.season !== season || w.index < 0 || w.index >= SEASON_TRACKS) continue;
+    tracks[w.index][r.pkey === "u:" + me ? "me" : "them"] = r.time;
+  }
+  let mine = 0, theirs = 0;
+  for (const t of tracks) if (t.me != null && t.them != null) { if (t.me < t.them) mine++; else if (t.them < t.me) theirs++; }
+  out.weekly = { season: sk, mine, theirs, tracks };
+  return out;
 }
 
 export async function handleFriends(req, env, url, h) {
@@ -71,7 +122,8 @@ export async function handleFriends(req, env, url, h) {
     const medals = (await env.DB.prepare("SELECT place, COUNT(*) AS n FROM track_medals WHERE pkey = ? GROUP BY place").bind(pk).all()).results;
     const seasons = (await env.DB.prepare("SELECT place, season FROM season_results WHERE pkey = ? ORDER BY season DESC LIMIT 12").bind(pk).all()).results;
     let stats = {}; try { stats = JSON.parse(t.stats || "{}"); } catch {}
-    return json({ ...brief(t), profile: t.profile, stats, medals, seasons });
+    const h2h = t.id !== user.id && h.season ? await headToHead(env, user.id, t.id, now, h.season()) : null;
+    return json({ ...brief(t), profile: t.profile, stats, medals, seasons, h2h });
   }
 
   let b; try { b = await req.json(); } catch { return json({ error: "json" }, 400); }

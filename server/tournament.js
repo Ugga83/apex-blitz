@@ -1,4 +1,5 @@
 import { weeklyOf } from "./season.js";
+import { sendPush } from "./push.js";
 import { duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, standings as duelStandings, STALE_S, MAX_RACES } from "./duel.js";
 
 // Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
@@ -54,10 +55,10 @@ async function load(env, id) {
   const t = await env.DB.prepare("SELECT id, name, owner, tracks, max_players, created, end_ts, kind, status, round_days, start_ts FROM tournaments WHERE id = ?").bind(id).first();
   if (!t) return null;
   const { results: pl } = await env.DB.prepare(
-    "SELECT u.id AS id, u.name AS name, u.profile AS profile FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ? ORDER BY p.joined ASC"
+    "SELECT u.id AS id, u.name AS name, u.profile AS profile, p.ready AS ready FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ? ORDER BY p.joined ASC"
   ).bind(id).all();
   const { results: runs } = await env.DB.prepare("SELECT track, user_id, time FROM tournament_runs WHERE tid = ?").bind(id).all();
-  const players = pl.map((p) => ({ id: p.id, name: p.name, color: colorOf(p.profile) }));
+  const players = pl.map((p) => ({ id: p.id, name: p.name, color: colorOf(p.profile), ready: p.id === t.owner || !!p.ready }));
   const tracks = JSON.parse(t.tracks);
   const now = Math.floor(Date.now() / 1000);
   const closed = now >= t.end_ts;
@@ -80,7 +81,66 @@ const view = (d, me) => {
   return duelView({ ...base, players: d.players }, d.t, d.players, d.matches, me, d.now);
 };
 
-// h = { json, user, checkRun, cleanGhost, TRACKS }
+// Lobby turnaje zápasů je plné (připojil se poslední hráč) → turnaj se sám zahájí a ostatním přijde oznámení.
+// Volá se po připojení hráče (kód i přijatá pozvánka). `h.wait` = ctx.waitUntil pro odeslání push.
+export async function autoStartIfFull(env, id, h, exceptId) {
+  const d = await load(env, id);
+  if (!d || d.t.kind !== "duel" || d.t.status !== "open" || d.closed) return false;
+  if (d.players.length < Math.max(2, d.t.max_players)) return false;
+  const now = Math.floor(Date.now() / 1000);
+  // Jen jeden vítěz závodu o start (dva hráči se mohou připojit současně).
+  const claim = await env.DB.prepare("UPDATE tournaments SET status = 'running' WHERE id = ? AND status = 'open'").bind(id).run();
+  if (!claim.meta.changes) return false;
+  await startDuel(env, d.t, d.players, now);
+  await env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ?").bind(id).run();
+  notifyStart(env, d, h, exceptId);
+  return true;
+}
+
+function notifyStart(env, d, h, exceptId) {
+  if (!h.wait) return;
+  for (const p of d.players) {
+    if (p.id === exceptId) continue;
+    h.wait(sendPush(env, p.id, "Apex Blitz", `Turnaj ${d.t.name} začal! Odjeď svůj první zápas.`, "tstart:" + d.t.id, 60));
+  }
+}
+
+// Oznámení z pravidelné úlohy (cron): začátek nového kola a poslední 3 hodiny kola hráčům, kterým zbývají jízdy.
+// Opakování hlídá push_log (klíč turnaj+kolo).
+export async function tournamentReminders(env) {
+  const now = Math.floor(Date.now() / 1000);
+  const { results: ts } = await env.DB.prepare(
+    "SELECT id, name, tracks, round_days, start_ts, end_ts FROM tournaments WHERE kind = 'duel' AND status = 'running' AND end_ts > ?"
+  ).bind(now).all();
+  for (const t of ts) {
+    const roundS = t.round_days * 86400;
+    const rounds = Math.round((t.end_ts - t.start_ts) / roundS);
+    const rd = currentRound(t, now);
+    if (rd < 0 || rd >= rounds) continue;
+    const { results: pl } = await env.DB.prepare(
+      "SELECT u.id AS id, u.name AS name FROM tournament_players p JOIN users u ON u.id = p.user_id WHERE p.tid = ?"
+    ).bind(t.id).all();
+    const name = new Map(pl.map((p) => [p.id, p.name]));
+    const matches = (await loadMatches(env, t, now)).filter((m) => m.round === rd);
+    const sinceStart = now - (t.start_ts + rd * roundS);
+    const left = t.start_ts + (rd + 1) * roundS - now;
+    for (const m of matches) {
+      for (const [uid, oid, mine] of [[m.a, m.b, m.ra], [m.b, m.a, m.rb]]) {
+        const ridden = mine.filter((r) => r && r.time != null).length;
+        if (rd > 0 && sinceStart < 7200 && ridden === 0) {
+          await sendPush(env, uid, "Apex Blitz", `${t.name}: začalo kolo ${rd + 1}, hraješ proti ${name.get(oid) || "?"}.`, `rs:${t.id}:${rd}`, 8 * 86400);
+        } else if (left <= 10800 && ridden < MAX_RACES) {
+          await sendPush(env, uid, "Apex Blitz", `${t.name}: do konce kola zbývají 3 hodiny, máš odjeto ${ridden} / ${MAX_RACES} jízd.`, `re:${t.id}:${rd}`, 8 * 86400);
+        }
+      }
+    }
+  }
+}
+
+const REACTIONS = ["GG!", "Díky za zápas!", "Chci odvetu!"];
+const rand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+
+// h = { json, user, checkRun, cleanGhost, TRACKS, wait }
 export async function handleTournament(req, env, url, h) {
   const { json } = h;
   const path = url.pathname;
@@ -93,11 +153,24 @@ export async function handleTournament(req, env, url, h) {
   if (!user) return json({ error: "auth" }, 401);
   if (path === "/api/tournament/mine" && req.method === "GET") {
     const { results } = await env.DB.prepare(
-      "SELECT t.id AS id, t.name AS name, t.end_ts AS end_ts, t.tracks AS tracks, t.kind AS kind, t.status AS status, " +
+      "SELECT t.id AS id, t.name AS name, t.owner AS owner, t.end_ts AS end_ts, t.tracks AS tracks, t.kind AS kind, t.status AS status, " +
       "(SELECT COUNT(*) FROM tournament_players x WHERE x.tid = t.id) AS players " +
       "FROM tournaments t JOIN tournament_players p ON p.tid = t.id WHERE p.user_id = ? ORDER BY t.created DESC LIMIT 20"
     ).bind(user.id).all();
-    return json({ rows: results.map((r) => ({ ...r, tracks: JSON.parse(r.tracks) })) });
+    // Skončené turnaje nesou moje konečné pořadí (`rank`, null = turnaj se nerozjel); `finished` podle konce.
+    const nowS = Math.floor(Date.now() / 1000);
+    const rows = [];
+    for (const r of results) {
+      const out = { ...r, tracks: JSON.parse(r.tracks), mine: r.owner === user.id, finished: nowS >= r.end_ts, rank: null };
+      delete out.owner;
+      if (out.finished && !(r.kind === "duel" && r.status !== "running")) {
+        const d = await load(env, r.id);
+        const list = r.kind === "duel" ? duelStandings(d.players, d.matches) : d.rows;
+        out.rank = list.find((x) => x.id === user.id)?.rank ?? null;
+      }
+      rows.push(out);
+    }
+    return json({ rows });
   }
   // Podklad pro úspěchy: z dohraných turnajů „zápasy po 5 jízdách“, kterých se hráč účastnil.
   if (path === "/api/tournament/achv" && req.method === "GET") {
@@ -174,8 +247,77 @@ export async function handleTournament(req, env, url, h) {
     if (d.players.some((p) => p.id === user.id)) return json(view(d, user));
     if (d.closed || (d.t.kind === "duel" && d.t.status !== "open")) return json({ error: "closed" }, 409);
     if (d.players.length >= d.t.max_players) return json({ error: "full" }, 409);
-    await env.DB.prepare("INSERT INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now).run();
+    await autoStartIfFull(env, id, h, user.id);
     return json(view(await load(env, id), user));
+  }
+
+  // Připravenost v lobby (informace pro zakladatele, kdo je připraven).
+  if (path === "/api/tournament/ready") {
+    if (d.t.kind !== "duel" || d.t.status !== "open") return json({ error: "closed" }, 409);
+    if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
+    await env.DB.prepare("UPDATE tournament_players SET ready = ? WHERE tid = ? AND user_id = ?").bind(b.ready ? 1 : 0, id, user.id).run();
+    return json(view(await load(env, id), user));
+  }
+
+  // Rychlá reakce soupeři (push): jen mezi členy téhož turnaje, četnost hlídá push_log.
+  if (path === "/api/tournament/react") {
+    const text = REACTIONS[parseInt(b.code, 10)];
+    if (!text) return json({ error: "invalid" }, 400);
+    const ids = new Set(d.players.map((p) => p.id));
+    const to = String(b.to || "");
+    if (!ids.has(user.id) || !ids.has(to) || to === user.id) return json({ error: "not_member" }, 403);
+    if (h.wait) h.wait(sendPush(env, to, "Apex Blitz", `${user.name}: ${text}`, "react:" + id + ":" + user.id, 20));
+    return json({ ok: true });
+  }
+
+  // Odveta: nový turnaj téhož formátu s novými náhodnými tratěmi, ostatním hráčům přijde pozvánka.
+  if (path === "/api/tournament/rematch") {
+    if (d.t.kind !== "duel" || !d.closed || d.t.status !== "running") return json({ error: "closed" }, 409);
+    if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
+    const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE owner = ? AND end_ts > ?").bind(user.id, now).first("n");
+    if (own >= 5) return json({ error: "too_many" }, 429);
+    const tracks = [];
+    while (tracks.length < d.tracks.length) {
+      const k = `w${1 + rand(400)}_${rand(7)}`;
+      if (!tracks.includes(k) && weeklyOf(k)) tracks.push(k);
+    }
+    let nid = "";
+    for (let i = 0; i < 8 && !nid; i++) {
+      const c = newCode();
+      if (!(await env.DB.prepare("SELECT id FROM tournaments WHERE id = ?").bind(c).first())) nid = c;
+    }
+    if (!nid) return json({ error: "code" }, 500);
+    const name = (d.t.name.replace(/ – odveta$/, "") + " – odveta").slice(0, 24);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO tournaments (id, name, owner, tracks, max_players, created, end_ts, kind, status, round_days) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(nid, name, user.id, JSON.stringify(tracks), d.t.max_players, now, now + 14 * 86400, "duel", "open", d.t.round_days),
+      env.DB.prepare("INSERT INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(nid, user.id, now),
+      ...d.players.filter((p) => p.id !== user.id).map((p) =>
+        env.DB.prepare("INSERT OR IGNORE INTO tournament_invites (tid, to_id, from_id, ts) VALUES (?,?,?,?)").bind(nid, p.id, user.id, now)),
+    ]);
+    for (const p of d.players) {
+      if (p.id !== user.id && h.wait) h.wait(sendPush(env, p.id, "Apex Blitz", `${user.name} zve na odvetu: turnaj ${name}.`, "invite:" + nid, 3600));
+    }
+    return json(view(await load(env, nid), user));
+  }
+
+  // Zrušení turnaje: jen zakladatel, jen dokud neskončil. Smaže se úplně; ostatní hráči dostanou oznámení.
+  if (path === "/api/tournament/cancel") {
+    if (d.t.owner !== user.id) return json({ error: "not_owner" }, 403);
+    if (d.closed) return json({ error: "closed" }, 409);
+    for (const p of d.players) {
+      if (p.id !== user.id && h.wait) h.wait(sendPush(env, p.id, "Apex Blitz", `Turnaj ${d.t.name} byl zrušen.`, "tcancel:" + id, 60));
+    }
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM duel_runs WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM duel_matches WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM tournament_runs WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM tournament_players WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM tournaments WHERE id = ?").bind(id),
+    ]);
+    return json({ ok: true });
   }
 
   if (path === "/api/tournament/start") {
@@ -184,6 +326,7 @@ export async function handleTournament(req, env, url, h) {
     if (d.players.length < 2) return json({ error: "few_players" }, 409);
     await startDuel(env, d.t, d.players, now);
     await env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ?").bind(id).run();
+    notifyStart(env, d, h, user.id);
     return json(view(await load(env, id), user));
   }
 
@@ -216,6 +359,16 @@ export async function handleTournament(req, env, url, h) {
     if (bad) return json({ error: "rejected", reason: bad }, 422);
     await env.DB.prepare("UPDATE duel_runs SET time = ? WHERE tid = ? AND round = ? AND user_id = ? AND k = ? AND time IS NULL")
       .bind(time, id, round, user.id, k).run();
+    // Odjel jsem všech 5 jízd a soupeř ještě ne → oznámení, že je na řadě.
+    const mm = myMatch(d.matches, round, user.id);
+    if (mm && h.wait) {
+      const timed = (rs) => rs.filter((r) => r && r.time != null).length;
+      const oppRuns = mm.side === "A" ? mm.m.rb : mm.m.ra;
+      if (timed(mm.mine) + 1 >= MAX_RACES && timed(oppRuns) < MAX_RACES) {
+        const opp = mm.side === "A" ? mm.m.b : mm.m.a;
+        h.wait(sendPush(env, opp, "Apex Blitz", `${user.name} odjel všech ${MAX_RACES} jízd zápasu. Teď jsi na řadě ty.`, `oppdone:${id}:${round}`, 3600));
+      }
+    }
     return json(view(await load(env, id), user));
   }
 

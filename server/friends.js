@@ -1,4 +1,5 @@
 import { sendPush } from "./push.js";
+import { autoStartIfFull } from "./tournament.js";
 // Přátelé (vzájemná, se schválením) a pozvánky do turnaje. Navenek se používá jen veřejné ID (`public_id`),
 // nikdy interní id účtu ani e-mail.
 const MAX_FRIENDS = 100;
@@ -7,6 +8,12 @@ const MAX_INVITES_HOUR = 30;
 const cleanPid = (s) => String(s || "").toUpperCase().replace(/[^0-9A-F-]/g, "").slice(0, 9);
 const colorOf = (profile) => { try { return JSON.parse(profile || "{}").p || "e10600"; } catch { return "e10600"; } };
 const brief = (r) => ({ pid: r.public_id, name: r.name, color: colorOf(r.profile), xp: r.xp || 0 });
+// Stav přítele: `seen` = unix čas poslední aktivity (0 = skrytý nebo neznámý), `act` = "menu" / "race".
+const ONLINE_S = 40;
+const briefFriend = (r, now) => {
+  const vis = r.show_online !== 0 && r.last_seen > 0;
+  return { ...brief(r), seen: vis ? r.last_seen : 0, act: vis && now - r.last_seen <= ONLINE_S ? r.activity || "menu" : "" };
+};
 
 async function byPid(env, pid) {
   if (!/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(pid)) return null;
@@ -26,14 +33,20 @@ export async function handleFriends(req, env, url, h) {
   const now = Math.floor(Date.now() / 1000);
 
   if (path === "/api/friends" && req.method === "GET") {
+    // Každé načtení seznamu je i „tep“ hráče: zapíše se aktivita a viditelnost (zápis nejvýš jednou za 25 s).
+    const act = url.searchParams.get("st") === "race" ? "race" : "menu";
+    const vis = url.searchParams.get("vis") === "0" ? 0 : 1;
+    await env.DB.prepare(
+      "UPDATE users SET last_seen = ?1, activity = ?2, show_online = ?3 WHERE id = ?4 AND (last_seen < ?1 - 25 OR activity != ?2 OR show_online != ?3)"
+    ).bind(now, act, vis, user.id).run();
     const { results: rows } = await env.DB.prepare(
-      "SELECT f.user_id AS a, f.friend_id AS b, f.status AS status, u.public_id, u.name, u.profile, u.xp " +
+      "SELECT f.user_id AS a, f.friend_id AS b, f.status AS status, u.public_id, u.name, u.profile, u.xp, u.last_seen, u.activity, u.show_online " +
       "FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_id = ?1 THEN f.friend_id ELSE f.user_id END " +
       "WHERE f.user_id = ?1 OR f.friend_id = ?1 ORDER BY u.name COLLATE NOCASE"
     ).bind(user.id).all();
     const friends = [], incoming = [], outgoing = [];
     for (const r of rows) {
-      if (r.status === "accepted") friends.push(brief(r));
+      if (r.status === "accepted") friends.push(briefFriend(r, now));
       else if (r.a === user.id) outgoing.push(brief(r));
       else incoming.push(brief(r));
     }
@@ -139,6 +152,7 @@ export async function handleFriends(req, env, url, h) {
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournament_players WHERE tid = ?").bind(tid).first("n");
     if (n >= t.max_players) return json({ error: "full" }, 409);
     await env.DB.prepare("INSERT OR IGNORE INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(tid, user.id, now).run();
+    await autoStartIfFull(env, tid, h, user.id);
     return json({ ok: true, id: tid });
   }
 

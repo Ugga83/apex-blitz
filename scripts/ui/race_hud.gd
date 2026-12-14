@@ -498,6 +498,9 @@ func _draw_duel_result(c: Vector2) -> void:
 	_text(Vector2(c.x - 200.0, y), "ZÁPAS  vs  %s" % str(i.get("opp_name", "?")).to_upper(), 22, ACCENT,
 		HORIZONTAL_ALIGNMENT_CENTER, 400.0)
 	var done := bool(i.get("done", false))
+	if done:
+		_draw_duel_compare(c, y, i)
+		return
 	var ridden := int(i.get("ridden", 0))
 	_glow_text(Vector2(c.x - 200.0, y + 64.0),
 		"%d : %d" % [int(i.get("my", 0)), int(i.get("theirs", 0))] if done else "%d / 5" % ridden, 60, FONT_COLOR,
@@ -514,6 +517,34 @@ func _draw_duel_result(c: Vector2) -> void:
 	if not bool(i.get("can_next", false)) and not bool(i.get("done", false)):
 		_text(Vector2(c.x - 200.0, y + 164.0), "Tvůj blok jízd v tomto zápase je odjetý.", 17, UiKit.DIM,
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+
+
+## Dohraný zápas: skóre, výsledek a porovnání časů všech jízd (tvůj / soupeřův, rychlejší zeleně).
+func _draw_duel_compare(c: Vector2, y: float, i: Dictionary) -> void:
+	var res := str(i.get("result", ""))
+	var col := Color(0.4, 1.0, 0.55) if res == "W" else Color(1.0, 0.4, 0.35) if res == "L" else ORANGE
+	var msg := "VYHRÁNO" if res == "W" else "PROHRÁNO" if res == "L" else "REMÍZA"
+	_glow_text(Vector2(c.x - 200.0, y + 18.0), "%d : %d   %s" % [int(i.get("my", 0)), int(i.get("theirs", 0)), msg], 34,
+		col, ACCENT, HORIZONTAL_ALIGNMENT_CENTER, 400.0, UiKit.number_font())
+	var ly := y + 70.0
+	_text(Vector2(c.x - 190.0, ly), "JÍZDA", 14, UiKit.DIM)
+	_text(Vector2(c.x - 100.0, ly), "TY", 14, UiKit.DIM, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+	_text(Vector2(c.x + 20.0, ly), "SOUPEŘ", 14, UiKit.DIM, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+	var races: Array = i.get("races", [])
+	for k in races.size():
+		var r: Dictionary = races[k]
+		var ry := ly + 20.0 + k * 20.0
+		var mine: Variant = r.get("me")
+		var opp: Variant = r.get("opp")
+		var won := str(r.get("r", "")) == "W"
+		var lost := str(r.get("r", "")) == "L"
+		_text(Vector2(c.x - 190.0, ry), "%d." % (k + 1), 16, UiKit.TEXT)
+		_text(Vector2(c.x - 100.0, ry), _fmt(float(mine)) if mine != null else "–", 16,
+			Color(0.4, 1.0, 0.55) if won else UiKit.TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+		_text(Vector2(c.x + 20.0, ry), _fmt(float(opp)) if opp != null else "–", 16,
+			Color(0.4, 1.0, 0.55) if lost else UiKit.TEXT, HORIZONTAL_ALIGNMENT_RIGHT, 100.0)
+		_text(Vector2(c.x + 140.0, ry), "VÝHRA" if won else "PROHRA" if lost else "–", 14,
+			Color(0.4, 1.0, 0.55) if won else Color(1.0, 0.4, 0.35) if lost else UiKit.DIM)
 
 
 ## Odměna v cíli: medaile (nebo kolik chybí k další), XP, pruh úrovně, co se odemklo.

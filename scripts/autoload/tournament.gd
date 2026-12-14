@@ -7,6 +7,12 @@ extends Node
 signal updated
 signal mine_updated
 signal failed(message: String)
+signal xp_gained(text: String)
+
+## XP za zápas: výhra / remíza / prohra; za umístění v turnaji 1. / 2. / 3. / ostatní.
+const XP_MATCH := {"W": 60, "D": 30, "L": 20}
+const XP_PLACE := [300, 180, 100]
+const XP_PLACE_OTHER := 40
 
 const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api/tournament"
 const FILE := "user://tournament.cfg"
@@ -15,6 +21,8 @@ var current: Dictionary = {}
 var mine: Array = []
 ## Kód naposledy otevřeného turnaje (menu ho při návratu ze závodu otevře znovu).
 var last_id := ""
+## Naposledy vyplacená odměna (obrazovka v cíli ji ukáže a vymaže).
+var last_reward: Dictionary = {}
 
 
 func _ready() -> void:
@@ -56,7 +64,7 @@ static func error_text(code: int, data: Variant) -> String:
 		"too_many": return "Máš už 5 běžících turnajů."
 		"rejected": return "Server tento čas odmítl."
 		"not_member": return "Nejsi členem turnaje."
-		"not_owner": return "Turnaj může zahájit jen zakladatel."
+		"not_owner": return "To může jen zakladatel turnaje."
 		"few_players": return "Na zahájení jsou potřeba aspoň 2 hráči."
 		"bye": return "V tomto kole máš volno."
 		"match_done": return "Zápas už je rozhodnutý."
@@ -69,14 +77,51 @@ func _apply(code: int, data: Variant) -> bool:
 		current = data
 		last_id = str(data["id"])
 		_save()
+		_claim_rewards()
 		updated.emit()
 		return true
 	failed.emit(error_text(code, data))
 	return false
 
 
-func fetch(id: String) -> void:
-	_call(HTTPClient.METHOD_GET, "%s?id=%s" % [BASE, id.uri_encode()], null, _apply)
+## `quiet` = automatické obnovení: bez hlášení chyb a bez překreslení, když se data nezměnila.
+## Vyplatí XP za dohrané zápasy a za konečné umístění (každé jen jednou na zařízení).
+func _claim_rewards() -> void:
+	if str(current.get("kind", "")) != "duel" or str(current.get("status", "")) != "running":
+		return
+	var tid := str(current.get("id", ""))
+	var keys: Array = []
+	var parts: Array = []
+	for m: Dictionary in current.get("mine", []):
+		if not bool(m.get("done", false)):
+			continue
+		var key := "m:%s:%d" % [tid, int(m.get("round", 0))]
+		if Progress.t_claimed.has(key):
+			continue
+		var res := str(m.get("result", "L"))
+		keys.append(key)
+		parts.append(["zápas vs %s" % str(m.get("opp_name", "?")), int(XP_MATCH.get(res, 20))])
+	var me := my_row()
+	if bool(current.get("finished", false)) and not me.is_empty() and int(me.get("played", 0)) > 0:
+		var key := "t:" + tid
+		if not Progress.t_claimed.has(key):
+			var rank := int(me.get("rank", 99))
+			keys.append(key)
+			parts.append(["%d. místo v turnaji" % rank, int(XP_PLACE[rank - 1]) if rank <= 3 else XP_PLACE_OTHER])
+	var r := Progress.claim_tournament(keys, parts)
+	if r.is_empty():
+		return
+	last_reward = r
+	xp_gained.emit("+%d XP za turnaj" % int(r.get("xp", 0)))
+
+
+func fetch(id: String, quiet := false) -> void:
+	_call(HTTPClient.METHOD_GET, "%s?id=%s" % [BASE, id.uri_encode()], null, func(code: int, data: Variant) -> void:
+		if quiet:
+			if code == 200 and data is Dictionary and data.has("rows") and data != current:
+				_apply(code, data)
+			return
+		_apply(code, data))
 
 
 func fetch_mine() -> void:
@@ -84,8 +129,9 @@ func fetch_mine() -> void:
 		return
 	_call(HTTPClient.METHOD_GET, BASE + "/mine", null, func(code: int, data: Variant) -> void:
 		if code == 200 and data is Dictionary and data.get("rows") is Array:
-			mine = data["rows"]
-			mine_updated.emit())
+			if data["rows"] != mine:
+				mine = data["rows"]
+				mine_updated.emit())
 
 
 func create(t_name: String, tracks: Array, max_players: int, days: int) -> void:
@@ -100,6 +146,36 @@ func create_duel(t_name: String, tracks: Array, max_players: int, round_days: in
 
 
 ## Zakladatel zahájí turnaj z lobby (rozpis kol se vytvoří na serveru).
+## Zakladatel turnaj zruší (smaže se i hráčům); vrací se do seznamu.
+func cancel(id: String, done: Callable) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/cancel", {"id": id}, func(code: int, data: Variant) -> void:
+		if code == 200:
+			if str(current.get("id", "")) == id:
+				current = {}
+			if last_id == id:
+				last_id = ""
+				_save()
+			done.call(true, "")
+		else:
+			done.call(false, error_text(code, data)))
+
+
+## Připravenost v lobby (vidí ji zakladatel).
+func set_ready(on: bool) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/ready", {"id": current.get("id", ""), "ready": on}, _apply)
+
+
+## Rychlá reakce soupeři (push): 0 = GG, 1 = díky, 2 = chci odvetu.
+func react(to_id: String, code: int, done: Callable) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/react", {"id": current.get("id", ""), "to": to_id, "code": code},
+		func(c: int, data: Variant) -> void: done.call(c == 200))
+
+
+## Odveta: nový turnaj se stejnými hráči (dostanou pozvánku) a novými tratěmi.
+func rematch() -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/rematch", {"id": current.get("id", "")}, _apply)
+
+
 func start_tournament() -> void:
 	_call(HTTPClient.METHOD_POST, BASE + "/start", {"id": current.get("id", "")}, _apply)
 

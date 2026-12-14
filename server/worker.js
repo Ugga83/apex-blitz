@@ -1,4 +1,4 @@
-import { handleTournament } from "./tournament.js";
+import { handleTournament, tournamentReminders } from "./tournament.js";
 import { handleFriends } from "./friends.js";
 import { registerToken, unregisterTokens, sendPush } from "./push.js";
 import { WEEKLY_LEN } from "./track_len.js";
@@ -338,7 +338,7 @@ export default {
       return handleFriends(req, env, url, { json, user: userFrom, wait });
     }
     if (url.pathname.startsWith("/api/tournament")) {
-      return handleTournament(req, env, url, { json, user: userFrom, checkRun, cleanGhost, TRACKS });
+      return handleTournament(req, env, url, { json, user: userFrom, checkRun, cleanGhost, TRACKS, wait });
     }
     if (url.pathname === "/api/push/register" && req.method === "POST") {
       // Token zařízení pro push notifikace (Firebase Cloud Messaging); b.remove = odhlášení zařízení.
@@ -578,5 +578,9 @@ export default {
       return json({ rank });
     }
     return json({ error: "method" }, 405);
+  },
+  // Pravidelná úloha (cron každých 30 min): oznámení o kolech turnajů.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(tournamentReminders(env).catch((e) => console.log("reminders failed", String(e))));
   },
 };

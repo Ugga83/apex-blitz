@@ -23,6 +23,10 @@ func _ready() -> void:
 		func(on: bool) -> void: GameSettings.haptics = on))
 	box.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
+	box.add_child(_check("Ukazovat přátelům, že jsem online", GameSettings.show_online,
+		func(on: bool) -> void:
+			GameSettings.show_online = on
+			Friends.refresh()))
 	if Engine.has_singleton("ApexPush"):
 		box.add_child(_check("Upozornění (předjetí, přátelé, turnaje)", GameSettings.push_enabled,
 			func(on: bool) -> void:

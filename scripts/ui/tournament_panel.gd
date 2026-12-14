@@ -14,6 +14,7 @@ var _status: Label
 var _invite_open := false
 var _invite_sel: Dictionary = {}
 var _confirm_start := false
+var _confirm_cancel := false
 var _mode := "list"
 var _code_edit: LineEdit
 var _name_edit: LineEdit
@@ -52,7 +53,17 @@ func _ready() -> void:
 		if _mode == "list":
 			_rebuild())
 	Tournament.failed.connect(func(m: String) -> void: _status.text = m)
+	Tournament.xp_gained.connect(func(m: String) -> void: _status.text = m)
 	Friends.message.connect(func(m: String) -> void: _status.text = m)
+	Friends.updated.connect(func() -> void:
+		if _mode == "list" and is_visible_in_tree():
+			_rebuild())
+	# Automatické obnovování, dokud je panel vidět (nové pozvánky, noví hráči v lobby, jízdy soupeře).
+	var poll := Timer.new()
+	poll.wait_time = 8.0
+	poll.timeout.connect(_poll)
+	add_child(poll)
+	poll.start()
 	_rebuild()
 
 
@@ -68,7 +79,19 @@ func open(id := "") -> void:
 	_rebuild()
 
 
+func _poll() -> void:
+	if not is_visible_in_tree() or not Account.logged_in():
+		return
+	if _mode == "detail":
+		if str(Tournament.current.get("id", "")) != "":
+			Tournament.fetch(str(Tournament.current["id"]), true)
+	elif _mode == "list":
+		Tournament.fetch_mine()
+		Friends.refresh()
+
+
 func _on_back() -> void:
+	_confirm_cancel = false
 	if _mode == "list":
 		back_pressed.emit()
 	else:
@@ -104,7 +127,9 @@ func _rebuild() -> void:
 		return
 	match _mode:
 		"create": _build_create()
-		"detail": _build_detail()
+		"detail":
+			_build_detail()
+			_add_cancel()
 		_: _build_list()
 
 
@@ -131,16 +156,26 @@ func _build_list() -> void:
 			Tournament.join(c))
 	join_row.add_child(join)
 	_box.add_child(join_row)
+	if not Friends.invites.is_empty():
+		_box.add_child(UiKit.label("POZVÁNKY DO TURNAJŮ", 20, UiKit.ACCENT))
+		for inv: Dictionary in Friends.invites:
+			_box.add_child(_invite_row(inv))
 	var create := UiKit.menu_button("+  NOVÝ TURNAJ", 22, Vector2(0, 52))
 	create.pressed.connect(func() -> void:
 		_mode = "create"
 		_status.text = ""
 		_rebuild())
 	_box.add_child(create)
-	_box.add_child(UiKit.label("MOJE TURNAJE", 20, UiKit.ACCENT))
-	if Tournament.mine.is_empty():
-		_box.add_child(UiKit.label("Zatím žádný.", 18, UiKit.DIM))
+	var active: Array = []
+	var ended: Array = []
 	for m: Dictionary in Tournament.mine:
+		(ended if m.get("finished", false) else active).append(m)
+	# Ukončené: od naposledy skončených.
+	ended.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("end_ts", 0)) > int(b.get("end_ts", 0)))
+	_box.add_child(UiKit.label("MOJE TURNAJE", 20, UiKit.ACCENT))
+	if active.is_empty():
+		_box.add_child(UiKit.label("Zatím žádný.", 18, UiKit.DIM))
+	for m: Dictionary in active:
 		var left := int(m.get("end_ts", 0)) - int(Time.get_unix_time_from_system())
 		var tag := "zápasy" if str(m.get("kind", "")) == "duel" else "časovka"
 		if str(m.get("kind", "")) == "duel" and str(m.get("status", "")) == "open":
@@ -152,9 +187,45 @@ func _build_list() -> void:
 			Tournament.fetch(str(m["id"]))
 			_rebuild())
 		_box.add_child(b)
+	if not ended.is_empty():
+		_box.add_child(UiKit.label("UKONČENÉ", 20, UiKit.ACCENT))
+	for m: Dictionary in ended:
+		var rank: Variant = m.get("rank")
+		var res := "%d. místo z %d" % [int(rank), int(m.get("players", 0))] if rank != null else "nerozehrán"
+		var date := Time.get_datetime_dict_from_unix_time(int(m.get("end_ts", 0)))
+		var eb := UiKit.menu_button("%s   ·   %s   ·   skončil %d. %d." % [str(m["name"]), res, int(date["day"]), int(date["month"])],
+			18, Vector2(0, 46))
+		if rank != null and int(rank) <= 3:
+			eb.add_theme_color_override("font_color", MEDALS[int(rank) - 1])
+		eb.pressed.connect(func() -> void:
+			_mode = "detail"
+			Tournament.fetch(str(m["id"]))
+			_rebuild())
+		_box.add_child(eb)
 
 
 # ---------------------------------------------------------------- založení
+
+func _invite_row(inv: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var n := UiKit.label("%s  ·  od %s" % [str(inv["tname"]), str(inv["from_name"])], 19, UiKit.TEXT)
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.add_child(n)
+	var yes := UiKit.menu_button("PŘIPOJIT", 16, Vector2(110, 44), true)
+	yes.pressed.connect(func() -> void:
+		Friends.respond_invite(str(inv["tid"]), true, func(tid: String) -> void:
+			if tid != "":
+				_mode = "detail"
+				Tournament.fetch(tid)
+				_rebuild()))
+	row.add_child(yes)
+	var no := UiKit.menu_button("ODMÍTNOUT", 16, Vector2(110, 44))
+	no.pressed.connect(func() -> void: Friends.respond_invite(str(inv["tid"]), false, func(_t: String) -> void: pass))
+	row.add_child(no)
+	return row
+
 
 ## Náhodné procedurální tratě (id `w<sezóna>_<0–6>` ze sezón 1–400). Trať je jen předpis
 ## (seed), nic se neukládá, takže po turnaji není co mazat; v turnaji zůstanou jen časy.
@@ -238,6 +309,32 @@ func _build_create() -> void:
 
 
 # ---------------------------------------------------------------- detail
+
+## Zakladatel může neskončený turnaj zrušit (s potvrzením); smaže se všem hráčům.
+func _add_cancel() -> void:
+	var d := Tournament.current
+	if d.is_empty() or d.get("closed", false) or str(d.get("owner_id", "")) != str(d.get("me", "")):
+		return
+	var b := UiKit.button("ZRUŠIT TURNAJ" if not _confirm_cancel else "ANO, ZRUŠIT NAVŽDY", 18, Vector2(0, 42))
+	if _confirm_cancel:
+		b.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35))
+	b.pressed.connect(func() -> void:
+		if not _confirm_cancel:
+			_confirm_cancel = true
+			_status.text = "Turnaj se smaže všem hráčům. Potvrď ještě jednou."
+			_rebuild()
+			return
+		_confirm_cancel = false
+		Tournament.cancel(str(d["id"]), func(ok: bool, msg: String) -> void:
+			if ok:
+				_status.text = "Turnaj zrušen."
+				_mode = "list"
+				Tournament.fetch_mine()
+				_rebuild()
+			else:
+				_status.text = msg))
+	_box.add_child(b)
+
 
 func _build_detail() -> void:
 	var d := Tournament.current
@@ -376,6 +473,12 @@ func _build_duel(d: Dictionary) -> void:
 		"TURNAJ SKONČIL" if d.get("finished", false) else "kolo %d / %d, do konce kola %s" % [
 		int(d.get("round", 0)) + 1, rounds, Tournament.left_text(left)]), 17, UiKit.DIM))
 	_box.add_child(_my_match_card(d))
+	if d.get("finished", false) and d.get("joined", false):
+		var rm := UiKit.menu_button("ODVETA  (nový turnaj se stejnými hráči)", 20, Vector2(0, 50), true)
+		rm.pressed.connect(func() -> void:
+			_status.text = "Zakládám odvetu…"
+			Tournament.rematch())
+		_box.add_child(rm)
 	_box.add_child(UiKit.label("TABULKA", 20, UiKit.ACCENT))
 	_box.add_child(_duel_table(d.get("rows", [])))
 	var tg := UiKit.button("Moje zápasy" if not _show_schedule else "Skrýt moje zápasy", 18, Vector2(0, 40))
@@ -403,14 +506,32 @@ func _build_lobby(d: Dictionary) -> void:
 		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(sw)
 		row.add_child(UiKit.label(str(p["name"]), 22, UiKit.TEXT))
+		var rdy := bool(p.get("ready", false))
+		var tag := UiKit.label("PŘIPRAVEN" if rdy else "čeká", 16, Color(0.4, 1.0, 0.55) if rdy else UiKit.DIM)
+		tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(tag)
 		_box.add_child(row)
+	var me_id := str(d.get("me", ""))
+	if d.get("joined", false) and str(d.get("owner_id", "")) != me_id:
+		var mine_ready := false
+		for p: Dictionary in players:
+			if str(p.get("id", "")) == me_id:
+				mine_ready = bool(p.get("ready", false))
+		var rb := UiKit.menu_button("ZRUŠIT PŘIPRAVENOST" if mine_ready else "JSEM PŘIPRAVEN", 20, Vector2(0, 48), not mine_ready)
+		rb.pressed.connect(func() -> void: Tournament.set_ready(not mine_ready))
+		_box.add_child(rb)
 	if not d.get("joined", false):
 		var join := UiKit.menu_button("PŘIPOJIT SE", 24, Vector2(0, 54), true)
 		join.pressed.connect(func() -> void: Tournament.join(str(d["id"])))
 		_box.add_child(join)
 	elif str(d.get("owner_id", "")) == str(d.get("me", "")):
 		var maxp := int(d.get("max_players", 0))
-		var go := UiKit.menu_button("ZAHÁJIT TURNAJ  (%d z %d hráčů)" % [players.size(), maxp], 22, Vector2(0, 56), true)
+		var ready_n := 0
+		for p: Dictionary in players:
+			if bool(p.get("ready", false)):
+				ready_n += 1
+		var go := UiKit.menu_button("ZAHÁJIT TURNAJ  (%d z %d hráčů, %d připraveno)" % [players.size(), maxp, ready_n], 20, Vector2(0, 56), true)
 		go.disabled = players.size() < 2
 		go.pressed.connect(func() -> void:
 			if players.size() < maxp and not _confirm_start:
@@ -434,7 +555,7 @@ func _build_lobby(d: Dictionary) -> void:
 		else:
 			_box.add_child(go)
 	else:
-		_box.add_child(UiKit.label("Čeká se, až zakladatel turnaj zahájí.", 20, UiKit.ORANGE))
+		_box.add_child(UiKit.label("Čeká se, až zakladatel turnaj zahájí (nebo až se lobby naplní, začne sám).", 20, UiKit.ORANGE))
 	if d.get("joined", false):
 		_box.add_child(_invite_section(d))
 	var refresh := UiKit.button("Obnovit", 18, Vector2(0, 40))
@@ -466,7 +587,10 @@ func _invite_section(d: Dictionary) -> Control:
 			continue  # už v turnaji
 		var pid := str(f["pid"])
 		var cb := CheckBox.new()
-		cb.text = "%s  ·  úroveň %d" % [str(f["name"]), Progress.level(int(f.get("xp", 0)))]
+		var st := Friends.status_text(f)
+		cb.text = "%s  ·  úroveň %d%s" % [str(f["name"]), Progress.level(int(f.get("xp", 0))), "  ·  " + st if st != "" else ""]
+		if Friends.is_online(f):
+			cb.add_theme_color_override("font_color", Color(0.4, 1.0, 0.55))
 		cb.add_theme_font_size_override("font_size", 20)
 		cb.button_pressed = bool(_invite_sel.get(pid, false))
 		cb.toggled.connect(func(on: bool) -> void: _invite_sel[pid] = on)
@@ -506,7 +630,8 @@ func _my_match_card(d: Dictionary) -> Control:
 	if m.is_empty():
 		v.add_child(UiKit.label("V tomto kole máš volno.", 22, UiKit.DIM))
 		return card
-	v.add_child(UiKit.label("MŮJ ZÁPAS  ·  kolo %d" % (int(m["round"]) + 1), 17, UiKit.ACCENT))
+	v.add_child(UiKit.label("MŮJ ZÁPAS  ·  kolo %d  ·  trať %s" % [int(m["round"]) + 1,
+		str(TrackLayouts.info(str(m.get("match_track", "")))["name"])], 17, UiKit.ACCENT))
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 14)
 	line.add_child(UiKit.label("vs  %s" % str(m["opp_name"]), 28, UiKit.TEXT))
@@ -514,15 +639,19 @@ func _my_match_card(d: Dictionary) -> Control:
 	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(sc)
 	v.add_child(line)
+	v.add_child(UiKit.label("Odjeté jízdy:  ty %d / 5   ·   %s %d / 5" % [int(m.get("my_ridden", 0)),
+		str(m["opp_name"]), int(m.get("opp_ridden", 0))], 18, UiKit.DIM))
+	v.add_child(_react_row(str(m.get("opp", "")), str(m.get("opp_name", ""))))
 	if m.get("done", false):
 		var res := str(m.get("result", ""))
 		v.add_child(UiKit.label("Zápas odehrán: " + ("VÝHRA" if res == "W" else "PROHRA" if res == "L" else "REMÍZA"),
 			22, Color(0.4, 1.0, 0.55) if res == "W" else Color(1.0, 0.4, 0.35) if res == "L" else UiKit.ORANGE))
+		v.add_child(_race_compare(m.get("races", [])))
 	elif m.get("next_k") == null:
 		v.add_child(UiKit.label("Všech 5 jízd odjeto. Výsledek se ukáže, až dojede i soupeř.", 19, UiKit.DIM))
 	else:
 		var k := int(m["next_k"])
-		v.add_child(UiKit.label("Jízda %d  ·  %s" % [k + 1, str(TrackLayouts.info(str(m["track"]))["name"])], 20, UiKit.TEXT))
+		v.add_child(UiKit.label("Jízda %d / 5  ·  %s" % [k + 1, str(TrackLayouts.info(str(m["track"]))["name"])], 20, UiKit.TEXT))
 		if m.get("racing", false):
 			v.add_child(UiKit.label("Rozjetou jízdu jsi opustil – počítá se jako prohra.", 16, UiKit.ORANGE))
 		var go := UiKit.menu_button("JEĎ  (bez restartu)", 24, Vector2(0, 56), true)
@@ -532,6 +661,42 @@ func _my_match_card(d: Dictionary) -> Control:
 			Tournament.duel_begin(get_tree()))
 		v.add_child(go)
 	return card
+
+
+## Rychlé reakce soupeři: jde mu oznámení (push), např. po zápase „GG!“ nebo „Chci odvetu!“.
+func _react_row(opp_id: String, opp_name: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var texts := ["GG", "DÍKY", "ODVETA?"]
+	for i in texts.size():
+		var b := UiKit.button(texts[i], 15, Vector2(0, 34))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func() -> void:
+			Tournament.react(opp_id, i, func(ok: bool) -> void:
+				_status.text = "Poslal jsi %s hráči %s." % [texts[i], opp_name] if ok else "Reakci se nepodařilo odeslat."))
+		row.add_child(b)
+	return row
+
+
+## Porovnání časů jízd zápasu: tvůj čas, soupeřův čas, kdo vyhrál.
+func _race_compare(races: Array) -> Control:
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 24)
+	g.add_theme_constant_override("v_separation", 2)
+	for h: String in ["JÍZDA", "TY", "SOUPEŘ", ""]:
+		g.add_child(UiKit.label(h, 15, UiKit.DIM))
+	var green := Color(0.4, 1.0, 0.55)
+	var red := Color(1.0, 0.4, 0.35)
+	for k in races.size():
+		var r: Dictionary = races[k]
+		var w := str(r.get("r", "")) == "W"
+		var l := str(r.get("r", "")) == "L"
+		g.add_child(UiKit.label("%d." % (k + 1), 18, UiKit.TEXT))
+		g.add_child(UiKit.label(_fmt(float(r["me"])) if r.get("me") != null else "–", 18, green if w else UiKit.TEXT))
+		g.add_child(UiKit.label(_fmt(float(r["opp"])) if r.get("opp") != null else "–", 18, green if l else UiKit.TEXT))
+		g.add_child(UiKit.label("VÝHRA" if w else "PROHRA" if l else "–", 16, green if w else red if l else UiKit.DIM))
+	return g
 
 
 func _duel_table(rows: Array) -> Control:

@@ -17,6 +17,11 @@ var _track_desc: Label
 var _challenge_btn: Button
 var _beaten_btn: Button
 var _friends_btn: Button
+var _tourn_btn: Button
+var _toast: Label
+var _inbox: PanelContainer
+var _inbox_box: VBoxContainer
+var _main_pw := 560.0
 var _level_bar: LevelBar
 var _ver_label: Label
 
@@ -76,6 +81,19 @@ func _ready() -> void:
 	_beaten_btn.visible = false
 	add_child(_beaten_btn)
 	Progress.beaten_updated.connect(_update_beaten)
+	# Žádosti o přátelství a pozvánky do turnaje přímo v menu (vpravo pod kartami).
+	_inbox = PanelContainer.new()
+	_inbox.add_theme_stylebox_override("panel", UiKit.hud_box(UiKit.NEON_MAGENTA, Color(0.08, 0.1, 0.16, 0.94), 12,
+		UiKit.CUT_TL | UiKit.CUT_BR, 0.3))
+	_inbox.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_inbox.offset_left = -404
+	_inbox.offset_right = -24
+	_inbox.visible = false
+	_inbox_box = VBoxContainer.new()
+	_inbox_box.add_theme_constant_override("separation", 8)
+	_inbox.add_child(_inbox_box)
+	add_child(_inbox)
+	Friends.updated.connect(_update_inbox)
 	Progress.changed.connect(_update_track_label)
 	Challenge.updated.connect(_update_challenge)
 	_pages["main"] = _build_main()
@@ -99,9 +117,6 @@ func _ready() -> void:
 	_pages["profile"] = profile
 	var fp := FriendsPanel.new()
 	fp.back_pressed.connect(_show.bind("main"))
-	fp.open_tournament.connect(func(id: String) -> void:
-		(_pages["tournament"] as TournamentPanel).open(id)
-		_show("tournament"))
 	_pages["friends"] = fp
 	var intro := OnboardingPanel.new()
 	intro.colors_changed.connect(_preview.set_colors)
@@ -114,6 +129,7 @@ func _ready() -> void:
 		p.position = Vector2(48, 0)
 		add_child(p)
 	_update_beaten()
+	_update_inbox()
 	Progress.check_beaten()
 	_show("main" if GameSettings.onboarded else "intro")
 	# Návrat ze závodu v turnaji: rovnou otevři jeho tabulku.
@@ -167,6 +183,7 @@ func _build_main() -> Control:
 	trow.add_theme_constant_override("separation", 8)
 	var tourn := UiKit.menu_button("TURNAJ", 20, Vector2(0, 54))
 	tourn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tourn_btn = tourn
 	tourn.pressed.connect(func() -> void:
 		(_pages["tournament"] as TournamentPanel).open(Tournament.last_id if GameSettings.tournament_id != "" else "")
 		_show("tournament"))
@@ -184,6 +201,7 @@ func _build_main() -> Control:
 		_show("friends"))
 	box.add_child(_friends_btn)
 	Friends.updated.connect(_update_friends_btn)
+	Friends.notice.connect(_show_toast)
 	_update_friends_btn()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -249,6 +267,53 @@ func _update_beaten() -> void:
 	_beaten_btn.text = "%s tě předjel!\n%s  %d:%05.2f  (o %.2f s)" % [str(b.get("name", "Pilot")), tn,
 		int(t / 60.0), fmod(t, 60.0), gap]
 	_beaten_btn.visible = _current == "main"
+	_update_inbox()
+
+
+## Karta s čekajícími žádostmi o přátelství a pozvánkami do turnaje (max. 3 řádky, zbytek v panelech).
+func _update_inbox() -> void:
+	if _inbox == null:
+		return
+	for c in _inbox_box.get_children():
+		c.queue_free()
+	var items: Array = []
+	for f: Dictionary in Friends.incoming:
+		items.append({"kind": "friend", "d": f})
+	for inv: Dictionary in Friends.invites:
+		items.append({"kind": "invite", "d": inv})
+	_inbox.visible = _current == "main" and not items.is_empty()
+	if items.is_empty():
+		return
+	_inbox.offset_top = 374.0 if _beaten_btn != null and _beaten_btn.visible else 284.0
+	_inbox_box.add_child(UiKit.label("ČEKÁ NA TEBE", 16, UiKit.NEON_MAGENTA))
+	for i in mini(items.size(), 3):
+		var it: Dictionary = items[i]
+		var d: Dictionary = it["d"]
+		var txt := UiKit.label(("%s  ·  žádost o přátelství" % str(d["name"])) if it["kind"] == "friend"
+			else ("%s  ·  pozvánka od %s" % [str(d["tname"]), str(d["from_name"])]), 18, UiKit.TEXT)
+		txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_inbox_box.add_child(txt)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var yes := UiKit.menu_button("PŘIJMOUT" if it["kind"] == "friend" else "PŘIPOJIT SE", 15, Vector2(0, 38), true)
+		yes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var no := UiKit.menu_button("ODMÍTNOUT", 15, Vector2(0, 38))
+		no.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if it["kind"] == "friend":
+			yes.pressed.connect(func() -> void: Friends.respond(str(d["pid"]), true))
+			no.pressed.connect(func() -> void: Friends.respond(str(d["pid"]), false))
+		else:
+			yes.pressed.connect(func() -> void:
+				Friends.respond_invite(str(d["tid"]), true, func(tid: String) -> void:
+					if tid != "":
+						(_pages["tournament"] as TournamentPanel).open(tid)
+						_show("tournament")))
+			no.pressed.connect(func() -> void: Friends.respond_invite(str(d["tid"]), false, func(_t: String) -> void: pass))
+		row.add_child(yes)
+		row.add_child(no)
+		_inbox_box.add_child(row)
+	if items.size() > 3:
+		_inbox_box.add_child(UiKit.label("+ %d dalších (PŘÁTELÉ / TURNAJ)" % (items.size() - 3), 15, UiKit.DIM))
 
 
 func _on_beaten_pressed() -> void:
@@ -260,18 +325,38 @@ func _on_beaten_pressed() -> void:
 	Progress.dismiss_beaten()
 
 
-## Počet čekajících žádostí a pozvánek na tlačítku Přátelé.
+## Počet čekajících žádostí na tlačítku Přátelé a pozvánek na tlačítku Turnaj.
 func _update_friends_btn() -> void:
 	if _friends_btn == null:
 		return
 	var n := Friends.pending_count()
 	_friends_btn.text = "PŘÁTELÉ  (%d)" % n if n > 0 else "PŘÁTELÉ"
+	if _tourn_btn != null:
+		var t := Friends.invites.size()
+		_tourn_btn.text = "TURNAJ  (%d)" % t if t > 0 else "TURNAJ"
+
+
+## Krátké hlášení nahoře v menu (push se při otevřené hře nezobrazí, proto ho ukazuje hra sama).
+func _show_toast(text: String) -> void:
+	if _toast == null:
+		_toast = UiKit.label("", 24, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_CENTER)
+		_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_toast.position.y = 14.0
+		_toast.z_index = 50
+		add_child(_toast)
+	_toast.text = text
+	_toast.modulate.a = 1.0
+	_toast.position.x = (size.x - _toast.size.x) * 0.5
+	var tw := create_tween()
+	tw.tween_interval(3.5)
+	tw.tween_property(_toast, "modulate:a", 0.0, 0.6)
 
 
 func _show(page: String) -> void:
 	_current = page
 	queue_redraw()
 	_season.visible = page == "main"
+	_update_inbox()
 	if _beaten_btn != null:
 		_beaten_btn.visible = page == "main" and not Progress.beaten.is_empty()
 	if page == "main":
@@ -284,7 +369,7 @@ func _show(page: String) -> void:
 
 func _layout() -> void:
 	var p: Control = _pages[_current]
-	var w := maxf(p.get_combined_minimum_size().x, 440.0 if _current == "main" else 600.0)
+	var w := maxf(p.get_combined_minimum_size().x, 400.0 if _current == "main" else 600.0)
 	p.size = Vector2(w, 0)
 	if _current == "friends" or _current == "profile":
 		# Panely s posuvníkem by se jinak sbalily na nulovou výšku (nic by nebylo vidět).
@@ -298,6 +383,11 @@ func _layout() -> void:
 	p.pivot_offset = Vector2.ZERO
 	p.scale = Vector2(s, s)
 	p.position = Vector2(48, maxf((size.y - p.size.y * s) * 0.5, 12.0))
+	# Tmavý panel hlavního menu obepíná obsah se stejným okrajem vlevo i vpravo.
+	var pw := 48.0 * 2.0 + p.size.x * s if _current == "main" else 0.0
+	if absf(pw - _main_pw) > 0.5:
+		_main_pw = pw
+		queue_redraw()
 
 
 func _process(dt: float) -> void:
@@ -347,7 +437,7 @@ func _draw() -> void:
 			(size.y - sand_top) / 12.0 + 1.0), Color(0.82, 0.52, 0.3).lerp(Color(0.3, 0.17, 0.16), f))
 	if _current == "main":
 		# Zkosený tmavý panel vlevo (seříznutý roh nahoře, fialový roh dole).
-		var pw := 560.0
+		var pw := _main_pw
 		var pts := PackedVector2Array([Vector2(0, 0), Vector2(pw - 50.0, 0), Vector2(pw, 50.0),
 			Vector2(pw, size.y - 56.0), Vector2(pw - 42.0, size.y), Vector2(0, size.y)])
 		draw_colored_polygon(pts, Color(0.1, 0.11, 0.16, 0.93))

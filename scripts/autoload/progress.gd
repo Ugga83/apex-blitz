@@ -47,6 +47,8 @@ const FLAMES := [
 const TIER_NAMES := ["", "zlato", "stříbro", "bronz"]
 
 var xp := 0
+## Už vyplacené odměny za turnaje (klíče "m:<kód>:<kolo>" zápas, "t:<kód>" umístění).
+var t_claimed: Array = []
 ## Nejlepší medaile na trati: track_id -> 0..3.
 var medals: Dictionary = {}
 ## Rekord tratě (z Hall of Fame; poslední známý): track_id -> čas.
@@ -301,6 +303,20 @@ func award_challenge(res: Dictionary) -> Dictionary:
 
 
 ## XP navíc mimo jízdu (úspěchy): `parts` = [[důvod, XP], ...].
+## XP za turnaj: vyplatí se jednou za klíč; vrací výsledek `_grant` (prázdný, když už bylo vyplaceno).
+func claim_tournament(keys: Array, parts: Array) -> Dictionary:
+	var fresh := false
+	for k in keys:
+		if not t_claimed.has(k):
+			t_claimed.append(k)
+			fresh = true
+	if not fresh or parts.is_empty():
+		return {}
+	if t_claimed.size() > 300:
+		t_claimed = t_claimed.slice(t_claimed.size() - 300)
+	return _grant(parts)
+
+
 func grant_bonus(parts: Array) -> void:
 	_grant(parts)
 
@@ -466,6 +482,7 @@ func _load() -> void:
 	plays = cfg.get_value("p", "plays", {})
 	podium = cfg.get_value("p", "podium", [])
 	style = cfg.get_value("p", "style", {})
+	t_claimed = cfg.get_value("p", "t_claimed", [])
 	var cur := Season.number()
 	for k: String in medals.keys():
 		var mw := Season.parse(k)
@@ -487,4 +504,5 @@ func _save() -> void:
 	cfg.set_value("p", "plays", plays)
 	cfg.set_value("p", "podium", podium)
 	cfg.set_value("p", "style", style)
+	cfg.set_value("p", "t_claimed", t_claimed)
 	cfg.save(FILE)

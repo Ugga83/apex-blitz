@@ -5,6 +5,10 @@ extends Node
 signal updated
 signal profile_loaded(data: Dictionary)
 signal message(text: String)
+signal notice(text: String)  ## nová žádost / pozvánka zjištěná při automatickém obnovení
+
+const POLL_SEC := 12.0
+var _loaded := false
 
 const BASE := "https://apex-blitz.vladimir-madar.workers.dev/api/friends"
 
@@ -20,11 +24,17 @@ func _ready() -> void:
 			refresh()
 		else:
 			_clear())
+	var poll := Timer.new()
+	poll.wait_time = POLL_SEC
+	poll.timeout.connect(refresh)
+	add_child(poll)
+	poll.start()
 	if Account.logged_in():
 		refresh()
 
 
 func _clear() -> void:
+	_loaded = false
 	friends = []
 	incoming = []
 	outgoing = []
@@ -32,9 +42,29 @@ func _clear() -> void:
 	updated.emit()
 
 
-## Počet věcí, které čekají na odpověď (odznak v menu).
+## Počet žádostí o přátelství, které čekají na odpověď (odznak PŘÁTELÉ v menu).
+## Stav přítele jako text: „online“, „v závodě“, „před 2 h“ (prázdný = neznámý / skrytý).
+static func status_text(f: Dictionary) -> String:
+	match str(f.get("act", "")):
+		"menu": return "online"
+		"race": return "v závodě"
+	var seen := int(f.get("seen", 0))
+	if seen <= 0:
+		return ""
+	var d := int(Time.get_unix_time_from_system()) - seen
+	if d < 3600:
+		return "před %d min" % maxi(d / 60, 1)
+	if d < 86400:
+		return "před %d h" % (d / 3600)
+	return "před %d d" % (d / 86400)
+
+
+static func is_online(f: Dictionary) -> bool:
+	return str(f.get("act", "")) != ""
+
+
 func pending_count() -> int:
-	return incoming.size() + invites.size()
+	return incoming.size()
 
 
 func _call(method: int, path: String, body: Variant, cb: Callable) -> void:
@@ -73,13 +103,36 @@ static func error_text(code: int, data: Variant) -> String:
 func refresh() -> void:
 	if not Account.logged_in():
 		return
-	_call(HTTPClient.METHOD_GET, "", null, func(code: int, data: Variant) -> void:
+	# Součástí načtení je „tep“: kde jsem (menu / závod) a zda smím být vidět online.
+	var scene := get_tree().current_scene
+	var st := "race" if scene != null and scene.scene_file_path.contains("physics_sandbox") else "menu"
+	var q := "?st=%s&vis=%d" % [st, 1 if GameSettings.show_online else 0]
+	_call(HTTPClient.METHOD_GET, q, null, func(code: int, data: Variant) -> void:
 		if code == 200 and data is Dictionary:
-			friends = data.get("friends", [])
-			incoming = data.get("incoming", [])
-			outgoing = data.get("outgoing", [])
-			invites = data.get("invites", [])
-			updated.emit())
+			var nf: Array = data.get("friends", [])
+			var ni: Array = data.get("incoming", [])
+			var no: Array = data.get("outgoing", [])
+			var nv: Array = data.get("invites", [])
+			nf.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				var oa := str(a.get("act", "")) != ""
+				var ob := str(b.get("act", "")) != ""
+				return oa and not ob if oa != ob else str(a.get("name", "")).to_lower() < str(b.get("name", "")).to_lower())
+			var changed := nf != friends or ni != incoming or no != outgoing or nv != invites
+			# Nová žádost / pozvánka od posledního načtení = hlášení v menu (push se při otevřené hře nezobrazí).
+			if _loaded:
+				if ni.size() > incoming.size():
+					notice.emit("Nová žádost o přátelství")
+				if nv.size() > invites.size():
+					notice.emit("Nová pozvánka do turnaje")
+				if nf.size() > friends.size() and ni.size() <= incoming.size():
+					notice.emit("Máš nového přítele")
+			_loaded = true
+			friends = nf
+			incoming = ni
+			outgoing = no
+			invites = nv
+			if changed:
+				updated.emit())
 
 
 func _simple(path: String, body: Dictionary, ok_text: String) -> void:

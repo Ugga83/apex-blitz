@@ -168,7 +168,7 @@ func _ready() -> void:
 	race_hud.car = car
 	race_hud.track = track
 	race_hud.track_name = TrackLayouts.info(track.track_id)["name"]
-	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else (("Zápas" if _duel else "Turnaj") if _tournament else "")
+	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else (("JÍZDA %d/5" % (GameSettings.tournament_k + 1) if _duel else "Turnaj") if _tournament else "")
 	race_hud.mod_label = "TURNAJ" if _tournament else "VÝZVA"
 	_refresh_target()
 	race_hud.track_length_m = track.get_length() * 0.1
@@ -433,6 +433,9 @@ func _refresh_duel_info() -> void:
 	info["can_next"] = m.get("next_k") != null
 	info["ridden"] = GameSettings.tournament_k + 1
 	race_hud.duel_info = info
+	if not Tournament.last_reward.is_empty():
+		race_hud.reward = Tournament.last_reward
+		Tournament.last_reward = {}
 
 
 ## Další jízda v zápase: server zapíše její začátek (a trať), pak se načte závod znovu.

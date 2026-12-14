@@ -147,11 +147,15 @@ export function duelView(base, t, players, matches, me, now) {
     if (!finished && m.round === cur && !ev.done) {
       if (mine.length < MAX_RACES) next_k = mine.length;
     }
+    // Průběh zápasu: kolik jízd odjel každý (jen počty, výsledky zůstávají skryté).
+    const theirsRuns = side === "A" ? m.rb : m.ra;
+    const ridden = (rs) => rs.filter((r) => r && r.time != null).length;
     const pending = mine.some((r, k) => r && r.time == null && state(mine, k, now) === "pending");
     return {
       round: m.round, opp, opp_name: name.get(opp) || "?", my, theirs, done: ev.done,
       result: !ev.done ? null : ev.winner === "D" ? "D" : ev.winner === side ? "W" : "L",
       races, next_k, racing: pending, current: m.round === cur,
+      my_ridden: ridden(mine), opp_ridden: ridden(theirsRuns), match_track: trackFor(JSON.parse(t.tracks), m.round, 0),
       track: next_k == null ? null : trackFor(JSON.parse(t.tracks), m.round, next_k),
     };
   }) : [];

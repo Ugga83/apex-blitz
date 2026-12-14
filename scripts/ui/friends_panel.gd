@@ -1,9 +1,8 @@
 class_name FriendsPanel
 extends PanelContainer
-## Přátelé: veřejné ID, přidání podle ID, žádosti, pozvánky do turnajů a profil přítele.
+## Přátelé: veřejné ID, přidání podle ID, žádosti a profil přítele.
 
 signal back_pressed
-signal open_tournament(id: String)
 
 var _box: VBoxContainer
 var _status: Label
@@ -42,6 +41,7 @@ func open() -> void:
 func _rebuild() -> void:
 	if _box == null:
 		return
+	var typed := _id_edit.text if _id_edit != null and is_instance_valid(_id_edit) else ""
 	for c in _box.get_children():
 		c.queue_free()
 	if _profile_pid != "":
@@ -86,14 +86,11 @@ func _rebuild() -> void:
 			Friends.request(t)
 			_id_edit.text = "")
 	addrow.add_child(add)
+	_id_edit.text = typed
 	_box.add_child(addrow)
 	_status = UiKit.label("", 16, UiKit.DIM)
 	_box.add_child(_status)
-	# Žádosti a pozvánky.
-	if not Friends.invites.is_empty():
-		_box.add_child(UiKit.label("POZVÁNKY DO TURNAJŮ", 20, UiKit.ACCENT))
-		for inv: Dictionary in Friends.invites:
-			_box.add_child(_invite_row(inv))
+	# Žádosti o přátelství (pozvánky do turnaje jsou v menu TURNAJ).
 	if not Friends.incoming.is_empty():
 		_box.add_child(UiKit.label("ŽÁDOSTI O PŘÁTELSTVÍ", 20, UiKit.ACCENT))
 		for f: Dictionary in Friends.incoming:
@@ -123,7 +120,11 @@ func _swatch(color_hex: String) -> ColorRect:
 
 
 func _friend_row(f: Dictionary) -> Control:
-	var b := UiKit.menu_button("%s   ·   úroveň %d" % [str(f["name"]), Progress.level(int(f.get("xp", 0)))], 18, Vector2(0, 48))
+	var st := Friends.status_text(f)
+	var b := UiKit.menu_button("%s   ·   úroveň %d%s" % [str(f["name"]), Progress.level(int(f.get("xp", 0))),
+		"   ·   " + st if st != "" else ""], 18, Vector2(0, 48))
+	if Friends.is_online(f):
+		b.add_theme_color_override("font_color", Color(0.4, 1.0, 0.55))
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.pressed.connect(func() -> void:
 		_profile_pid = str(f["pid"])
@@ -145,25 +146,6 @@ func _request_row(f: Dictionary) -> Control:
 	row.add_child(yes)
 	var no := UiKit.menu_button("ODMÍTNOUT", 16, Vector2(120, 44))
 	no.pressed.connect(func() -> void: Friends.respond(str(f["pid"]), false))
-	row.add_child(no)
-	return row
-
-
-func _invite_row(inv: Dictionary) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	var n := UiKit.label("%s  ·  od %s" % [str(inv["tname"]), str(inv["from_name"])], 19, UiKit.TEXT)
-	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	row.add_child(n)
-	var yes := UiKit.menu_button("PŘIPOJIT", 16, Vector2(110, 44), true)
-	yes.pressed.connect(func() -> void:
-		Friends.respond_invite(str(inv["tid"]), true, func(tid: String) -> void:
-			if tid != "":
-				open_tournament.emit(tid)))
-	row.add_child(yes)
-	var no := UiKit.menu_button("ODMÍTNOUT", 16, Vector2(110, 44))
-	no.pressed.connect(func() -> void: Friends.respond_invite(str(inv["tid"]), false, func(_t: String) -> void: pass))
 	row.add_child(no)
 	return row
 

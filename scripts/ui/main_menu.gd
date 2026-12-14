@@ -284,8 +284,20 @@ func _show(page: String) -> void:
 
 func _layout() -> void:
 	var p: Control = _pages[_current]
-	p.size = Vector2(maxf(p.get_combined_minimum_size().x, 440.0 if _current == "main" else 600.0), 0)
-	p.position = Vector2(48, maxf((size.y - p.size.y) * 0.5, 16.0))
+	var w := maxf(p.get_combined_minimum_size().x, 440.0 if _current == "main" else 600.0)
+	p.size = Vector2(w, 0)
+	if _current == "friends" or _current == "profile":
+		# Panely s posuvníkem by se jinak sbalily na nulovou výšku (nic by nebylo vidět).
+		p.size = Vector2(w, maxf(size.y - 32.0, 200.0))
+		p.scale = Vector2.ONE
+		p.position = Vector2(48, 16.0)
+		return
+	# Příliš vysoká stránka (menu na malém displeji) se zmenší, aby se vešla celá.
+	var avail := maxf(size.y - 24.0, 200.0)
+	var s := minf(1.0, avail / maxf(p.size.y, 1.0))
+	p.pivot_offset = Vector2.ZERO
+	p.scale = Vector2(s, s)
+	p.position = Vector2(48, maxf((size.y - p.size.y * s) * 0.5, 12.0))
 
 
 func _process(dt: float) -> void:

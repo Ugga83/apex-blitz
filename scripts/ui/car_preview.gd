@@ -114,7 +114,7 @@ func set_colors(primary: Color, secondary: Color, helmet: Color) -> void:
 	dummy.free()
 	# Model sleduje simulaci jen v závodě; tady stojí a jen se otáčí.
 	_model.car = null
-	_model.strip_effects()
+	_model.preview_flames()
 	_model.set_physics_process(false)
 	_pivot.rotation.y = _angle
 

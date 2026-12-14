@@ -27,19 +27,19 @@ const XP_WORLD_RECORD := 200
 ## Povrchy laku (materiál karoserie). `level` = potřebná úroveň.
 const FINISHES := [
 	{"name": "Lesklý", "level": 1, "metal": 0.35, "rough": 0.3, "coat": 1.0},
-	{"name": "Matný", "level": 3, "metal": 0.0, "rough": 0.85, "coat": 0.0},
-	{"name": "Metalický", "level": 5, "metal": 0.85, "rough": 0.22, "coat": 1.0},
-	{"name": "Perleťový", "level": 8, "metal": 0.6, "rough": 0.12, "coat": 1.0},
-	{"name": "Chrom", "level": 12, "metal": 1.0, "rough": 0.08, "coat": 1.0},
-	{"name": "Zlatý lesk", "level": 18, "metal": 1.0, "rough": 0.18, "coat": 1.0, "glow": Color(0.35, 0.26, 0.05)},
+	{"name": "Matný", "level": 3, "metal": 0.0, "rough": 1.0, "coat": 0.0, "tint": Color(0.72, 0.72, 0.72), "glow": Color(0.02, 0.02, 0.02), "rim": 0.0},
+	{"name": "Metalický", "level": 5, "metal": 1.0, "rough": 0.3, "coat": 1.0, "tint": Color(1.25, 1.25, 1.25), "glow": Color(0.0, 0.0, 0.0), "rim": 1.0},
+	{"name": "Perleťový", "level": 8, "metal": 0.6, "rough": 0.12, "coat": 1.0, "tint": Color(1.3, 1.3, 1.35), "glow": Color(0.30, 0.22, 0.38), "rim": 1.0, "rim_tint": 0.0},
+	{"name": "Chrom", "level": 12, "metal": 1.0, "rough": 0.05, "coat": 1.0, "mono": 0.9, "tint": Color(0.78, 0.83, 0.9), "glow": Color(0.05, 0.06, 0.08), "rim": 1.0, "rim_tint": 0.0},
+	{"name": "Zlatý lesk", "level": 18, "metal": 1.0, "rough": 0.18, "coat": 1.0, "tint": Color(1.5, 1.15, 0.45), "glow": Color(0.55, 0.38, 0.05), "rim": 1.0, "rim_tint": 0.2},
 ]
 ## Barvy plamene z výfuků (nitro). `level` = úroveň; `tier` = sezónní odznak (1 zlato, 2 stříbro, 3 bronz).
 const FLAMES := [
 	{"name": "Oheň", "level": 1, "a": Color(1.0, 0.85, 0.5, 0.9), "b": Color(1.0, 0.4, 0.06, 0.7), "c": Color(0.5, 0.1, 0.05, 0.0)},
-	{"name": "Modrý", "level": 2, "a": Color(0.8, 0.95, 1.0, 0.9), "b": Color(0.2, 0.55, 1.0, 0.7), "c": Color(0.05, 0.1, 0.5, 0.0)},
-	{"name": "Zelený", "level": 4, "a": Color(0.85, 1.0, 0.7, 0.9), "b": Color(0.2, 1.0, 0.35, 0.7), "c": Color(0.04, 0.4, 0.1, 0.0)},
-	{"name": "Fialový", "level": 6, "a": Color(1.0, 0.8, 1.0, 0.9), "b": Color(0.7, 0.25, 1.0, 0.7), "c": Color(0.25, 0.05, 0.5, 0.0)},
-	{"name": "Růžový", "level": 9, "a": Color(1.0, 0.85, 0.95, 0.9), "b": Color(1.0, 0.3, 0.65, 0.7), "c": Color(0.5, 0.05, 0.25, 0.0)},
+	{"name": "Modrý", "level": 2, "a": Color(0.45, 0.85, 1.0, 1.0), "b": Color(0.1, 0.4, 1.0, 0.95), "c": Color(0.05, 0.1, 0.5, 0.0)},
+	{"name": "Zelený", "level": 4, "a": Color(0.5, 1.0, 0.5, 1.0), "b": Color(0.1, 1.0, 0.2, 0.95), "c": Color(0.04, 0.4, 0.1, 0.0)},
+	{"name": "Fialový", "level": 6, "a": Color(0.9, 0.5, 1.0, 1.0), "b": Color(0.65, 0.1, 1.0, 0.95), "c": Color(0.25, 0.05, 0.5, 0.0)},
+	{"name": "Růžový", "level": 9, "a": Color(1.0, 0.55, 0.8, 1.0), "b": Color(1.0, 0.1, 0.5, 0.95), "c": Color(0.5, 0.05, 0.25, 0.0)},
 	{"name": "Bronzová sezóna", "tier": 3, "a": Color(1.0, 0.85, 0.65, 0.9), "b": Color(0.8, 0.45, 0.15, 0.75), "c": Color(0.35, 0.15, 0.03, 0.0)},
 	{"name": "Stříbrná sezóna", "tier": 2, "a": Color(1.0, 1.0, 1.0, 0.95), "b": Color(0.7, 0.78, 0.88, 0.8), "c": Color(0.3, 0.35, 0.45, 0.0)},
 	{"name": "Zlatá sezóna", "tier": 1, "a": Color(1.0, 0.98, 0.7, 0.95), "b": Color(1.0, 0.8, 0.15, 0.8), "c": Color(0.5, 0.35, 0.02, 0.0)},

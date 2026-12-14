@@ -551,3 +551,86 @@ static func volcano_cone(st: SurfaceTool, glow: SurfaceTool, base: Vector3, rng:
 	var lava := Color(1.0, 0.45, 0.1)
 	obox(glow, base + Vector3.UP * (y - height * 0.02), t, n, w * 0.9, height * 0.05, w * 0.9, 1.0, lava, lava * 1.2)
 	obox(glow, base + Vector3.UP * (y + height * 0.03), t, n, w * 0.35, height * 0.25, w * 0.35, 0.3, lava * 0.9, lava * 0.5)
+
+
+## Šum 0–1 z celočíselné mřížky (hladká interpolace), pro nepravidelné okraje skvrn.
+static func _vnoise(x: float, y: float, seed_value: int) -> float:
+	var xi := floori(x)
+	var yi := floori(y)
+	var fx := x - xi
+	var fy := y - yi
+	fx = fx * fx * (3.0 - 2.0 * fx)
+	fy = fy * fy * (3.0 - 2.0 * fy)
+	var c: Array[float] = []
+	for j in 2:
+		for i in 2:
+			c.append(float(hash(Vector3i(xi + i, yi + j, seed_value)) & 0xFFFF) / 65535.0)
+	return lerpf(lerpf(c[0], c[1], fx), lerpf(c[2], c[3], fx), fy)
+
+
+## Textura zpomalovače (RGBA, barva se přidává přes albedo_color): u = napříč, v = podél trati.
+## Kluzká skvrna (kaluž / led / olej) je hladká se světlými odlesky, drsná (písek / štěrk / bláto) je zrnitá.
+static func make_slow_texture(kind: int) -> ImageTexture:
+	const W := 64
+	const H := 192
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777 + kind
+	for y in H:
+		for x in W:
+			var u := (x + 0.5) / W * 2.0 - 1.0
+			var v := (y + 0.5) / H * 2.0 - 1.0
+			var edge := _vnoise(x * 0.09, y * 0.07, kind) * 0.5 + _vnoise(x * 0.23, y * 0.17, kind + 5) * 0.25
+			var r := sqrt(u * u * 1.05 + v * v * 0.55) + (edge - 0.375) * 0.8
+			var a := smoothstep(1.0, 0.62, r)
+			var lum: float
+			if kind == 0:
+				var sheen := _vnoise(x * 0.12, y * 0.05, 9)
+				lum = 0.55 + 0.45 * smoothstep(0.55, 0.9, sheen) - 0.25 * r
+				a *= 0.88
+			else:
+				var grain := rng.randf()
+				lum = 0.55 + 0.45 * grain
+				a *= 0.7 + 0.3 * grain
+				if r > 0.7 and grain < 0.35:
+					a = 0.0  # kameny rozstříklé u okraje
+			img.set_pixel(x, y, Color(lum, lum, lum, clampf(a, 0.0, 1.0)))
+	return ImageTexture.create_from_image(img)
+
+
+## Postavička diváka (tělo + hlava, ve výšce 0–1,5 m). Barva přes vertex color = bílá, tělo se barví instancí;
+## hlavu poznává shader podle výšky (viz spectator_material).
+static func spectator_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := Color(1, 1, 1)
+	obox(st, Vector3.ZERO, Vector3.RIGHT, Vector3.BACK, 0.5, 1.15, 0.32, 0.82, w, w)
+	obox(st, Vector3(0.0, 1.17, 0.0), Vector3.RIGHT, Vector3.BACK, 0.28, 0.3, 0.28, 0.9, w, w)
+	return st.commit()
+
+
+## Materiál diváků: barva těla z instance, hlava podle odstínu pleti (INSTANCE_CUSTOM.z), poskakování (x = fáze,
+## y = rychlost). Jednoduchý osvětlený shader, ať v noci tmavne s prostředím.
+static func spectator_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+varying vec3 body;
+varying float head;
+varying float tone;
+void vertex() {
+	head = step(1.1, VERTEX.y);
+	body = COLOR.rgb;
+	float k = max(sin(TIME * INSTANCE_CUSTOM.y + INSTANCE_CUSTOM.x), 0.0);
+	VERTEX.y += k * 0.28;
+	tone = INSTANCE_CUSTOM.z;
+}
+void fragment() {
+	vec3 skin = mix(vec3(0.95, 0.76, 0.62), vec3(0.42, 0.28, 0.2), tone);
+	ALBEDO = mix(body, skin, head);
+	ROUGHNESS = 1.0;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m

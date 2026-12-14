@@ -32,6 +32,8 @@ var _finished := false
 ## Jízda zatím bez nárazu do zdi nebo sloupu (odznak Čistá jízda).
 var _clean := true
 var _nitro_time := 0.0
+## Druh zpomalovače, na kterém auto právě je (-1 = nic), viz SplineTrack.slow_at.
+var _slow_kind := -1
 var _countdown := 0.0
 var _ghost_on := true
 var _ghost_file := ""
@@ -323,6 +325,7 @@ func _physics_process(dt: float) -> void:
 
 	_elapsed += dt
 	_update_boost(dt)
+	_update_slow(dt)
 	_record_frame()
 
 	var progress := car.get_track_sample().progress
@@ -488,6 +491,32 @@ func _update_boost(dt: float) -> void:
 		car.boost_push(BOOST_ACCEL * (1.9 if _mod == "turbo" else 1.0) * fade, dt)
 
 
+## Zpomalovače: kaluž/led = menší přilnavost, písek/štěrk = větší odpor. Změna se vyhlazuje, ať auto nenarazí na zeď.
+func _update_slow(dt: float) -> void:
+	var v3 := car.vehicle3d
+	var kind := -1
+	if not track.slow_offsets.is_empty():
+		var s := car.get_track_sample()
+		if s.lateral_distance < track.half_width + 10.0:
+			kind = track.slow_at(s.progress, s.side * s.lateral_distance)
+	var grip := 1.0
+	var drag := 0.0
+	if kind == SplineTrack.SLOW_SLICK:
+		grip = 0.55
+		drag = 0.05
+	elif kind == SplineTrack.SLOW_ROUGH:
+		grip = 0.85
+		drag = 0.35
+	v3.hazard_grip = move_toward(v3.hazard_grip, grip, dt * 6.0)
+	v3.hazard_drag = move_toward(v3.hazard_drag, drag, dt * 3.0)
+	if kind != _slow_kind:
+		_slow_kind = kind
+		if kind >= 0:  # najetí na skvrnu: zatřesení a zvuk
+			camera.add_shake(0.35 if kind == SplineTrack.SLOW_ROUGH else 0.15)
+			AudioManager.curb(0.9)
+			Haptics.curb(0.8)
+
+
 func _restart() -> void:
 	var t0 := Time.get_ticks_usec()
 	car.frozen = true
@@ -505,6 +534,9 @@ func _restart() -> void:
 	view.clear_tube_damage()
 	race_hud.sector_t = 0.0
 	_nitro_time = 0.0
+	_slow_kind = -1
+	car.vehicle3d.hazard_grip = 1.0
+	car.vehicle3d.hazard_drag = 0.0
 	_rec_pos = PackedVector2Array()
 	_rec_head = PackedFloat32Array()
 	_rec_prog = PackedFloat32Array()

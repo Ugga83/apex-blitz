@@ -227,6 +227,10 @@ var _origin := Vector2.ZERO
 var _total := 1.0
 var _radius := 500.0  # poloměr scény okolo středu (m)
 var _center := Vector3.ZERO
+var _stand_slots: Array = []  # [střed, tečna, kolmice, strana] každé tribuny (pro diváky)
+var _weather: CPUParticles3D
+var _weather_dir := Vector3.FORWARD
+var _weather_prev := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -465,6 +469,7 @@ func _build_track() -> void:
 
 	# Zrychlovače (nitro pady) přes celou šířku asfaltu, vzhled podle stylu trati.
 	_build_boost_pads(road, neon)
+	_build_slow_patches()
 
 	# Startovní čára a brána s cílovými vlajkami (u otevřené trati i cílová brána na konci).
 	_start_line(road, START_GATE_PX, true)
@@ -473,6 +478,7 @@ func _build_track() -> void:
 	_build_pillars(road)
 	if not _is_sea() and not _theme_is("sky", "space", "grid"):
 		_build_stands(road)
+		_build_crowd()
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
 	_build_tunnels(road, neon)
@@ -529,6 +535,7 @@ func _build_track() -> void:
 		_build_aurora()
 	else:
 		_build_canyon_and_city()
+	_build_weather()
 
 
 func _build_ground() -> void:
@@ -1659,6 +1666,7 @@ func _build_stands(st: SurfaceTool) -> void:
 		tan3.y = 0.0
 		tan3 = tan3.normalized()
 		var nrm3 := Vector3(-tan3.z, 0.0, tan3.x)
+		_stand_slots.append([base, tan3, nrm3, side])
 		for row in 4:
 			var col := Color.from_hsv(rng.randf(), 0.7, 0.9)
 			Scenery3D.obox(st, base + nrm3 * side * float(row) * 2.2, tan3, nrm3, 36.0,
@@ -1829,10 +1837,234 @@ func start_lights(lit: int, green := false) -> void:
 
 
 func _process(dt: float) -> void:
+	_update_weather(dt)
 	if _green_t > 0.0:
 		_green_t -= dt
 		if _green_t <= 0.0:
 			start_lights(0)
+
+# --- Zpomalovače, diváci, počasí ---------------------------------------------
+
+## Barvy zpomalovačů podle tématu: [kluzká skvrna (kaluž/led/olej), drsná (písek/štěrk/bláto)].
+const SLOW_LOOKS := {
+	"sunset": [Color(0.07, 0.06, 0.06), Color(0.72, 0.55, 0.34)],
+	"night": [Color(0.05, 0.12, 0.28), Color(0.3, 0.3, 0.36)],
+	"snow": [Color(0.66, 0.86, 1.0), Color(0.95, 0.97, 1.0)],
+	"sea": [Color(0.1, 0.36, 0.26), Color(0.76, 0.7, 0.5)],
+	"sky": [Color(0.62, 0.76, 0.92), Color(0.62, 0.62, 0.64)],
+	"jungle": [Color(0.14, 0.28, 0.14), Color(0.32, 0.21, 0.12)],
+	"space": [Color(0.24, 0.12, 0.46), Color(0.42, 0.42, 0.48)],
+	"grid": [Color(0.0, 0.34, 0.44), Color(0.34, 0.12, 0.44)],
+	"volcano": [Color(0.5, 0.12, 0.03), Color(0.2, 0.2, 0.2)],
+	"sakura": [Color(0.22, 0.28, 0.4), Color(0.9, 0.6, 0.68)],
+	"aurora": [Color(0.5, 0.9, 0.95), Color(0.9, 0.95, 1.0)],
+}
+
+
+## Zpomalovače (jen týdenní tratě): průhledné skvrny na asfaltu, kluzké se lesknou, drsné jsou zrnité.
+func _build_slow_patches() -> void:
+	if track.slow_offsets.is_empty():
+		return
+	var look: Array = SLOW_LOOKS.get(TrackLayouts.info(track.track_id).get("theme", "sunset"), SLOW_LOOKS["sunset"])
+	var sts: Array[SurfaceTool] = []
+	for k in 2:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		sts.append(st)
+	const SEGS := 8
+	var white := Color(1, 1, 1)
+	for pi in track.slow_offsets.size():
+		var o: float = track.slow_offsets[pi]
+		var half: float = track.slow_half_len[pi]
+		var plat: float = track.slow_lat[pi]
+		var phw: float = track.slow_half_w[pi]
+		var st: SurfaceTool = sts[track.slow_kind[pi]]
+		for k in SEGS:
+			var o0 := o + half - 2.0 * half * k / SEGS
+			var o1 := o + half - 2.0 * half * (k + 1) / SEGS
+			var v0 := float(k) / SEGS
+			var v1 := float(k + 1) / SEGS
+			var a0 := _at(o0, plat - phw, 0.085)
+			var b0 := _at(o0, plat + phw, 0.085)
+			var a1 := _at(o1, plat - phw, 0.085)
+			var b1 := _at(o1, plat + phw, 0.085)
+			Scenery3D.tri(st, a0, b0, a1, Vector3.UP, white, white, white, Vector2(0, v0), Vector2(1, v0), Vector2(0, v1))
+			Scenery3D.tri(st, b0, b1, a1, Vector3.UP, white, white, white, Vector2(1, v0), Vector2(1, v1), Vector2(0, v1))
+	for kind in 2:
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_texture = Scenery3D.make_slow_texture(kind)
+		mat.albedo_color = look[kind]
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.roughness = 0.1 if kind == SplineTrack.SLOW_SLICK else 1.0
+		mat.metallic_specular = 0.9 if kind == SplineTrack.SLOW_SLICK else 0.2
+		mat.render_priority = 1
+		var mi := MeshInstance3D.new()
+		mi.mesh = sts[kind].commit()
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+## Diváci na tribunách a v řadách za zdí u startu a cíle (jeden MultiMesh, poskakují ve vertex shaderu).
+func _build_crowd() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var xfs: Array[Transform3D] = []
+	var cols := PackedColorArray()
+	var cus := PackedColorArray()
+	for sl: Array in _stand_slots:
+		var base: Vector3 = sl[0]
+		var t: Vector3 = sl[1]
+		var n: Vector3 = sl[2]
+		var side: float = sl[3]
+		for row in 4:
+			var rb := base + n * side * float(row) * 2.2 + Vector3.UP * (1.4 + row * 1.4)
+			var cnt := 26
+			for k in cnt:
+				if rng.randf() < 0.12:
+					continue
+				var p := rb + t * (-17.0 + (k + rng.randf() * 0.7) * 34.0 / cnt) + n * (rng.randf() - 0.5) * 0.9
+				_add_spectator(rng, xfs, cols, cus, p)
+	for o: float in [START_GATE_PX, _total]:
+		if track.get_height(o) > 1.0:
+			continue
+		for side: float in [-1.0, 1.0]:
+			for row in 3:
+				var lat := side * (track.half_width + track.runoff_width + 55.0 + row * 14.0)
+				for k in 36:
+					if rng.randf() < 0.15:
+						continue
+					var p := _at(o + (float(k) - 18.0) * 10.5 + rng.randf() * 6.0, lat + (rng.randf() - 0.5) * 6.0, 0.0)
+					_add_spectator(rng, xfs, cols, cus, p)
+	if xfs.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = Scenery3D.spectator_mesh()
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+		mm.set_instance_color(i, cols[i])
+		mm.set_instance_custom_data(i, cus[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = Scenery3D.spectator_material()
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
+func _add_spectator(rng: RandomNumberGenerator, xfs: Array[Transform3D], cols: PackedColorArray,
+		cus: PackedColorArray, p: Vector3) -> void:
+	var sc := 0.88 + rng.randf() * 0.24
+	var b := Basis.from_euler(Vector3(0.0, rng.randf() * TAU, 0.0)).scaled(Vector3(sc, sc, sc))
+	xfs.append(Transform3D(b, p))
+	cols.append(Color.from_hsv(rng.randf(), 0.45 + rng.randf() * 0.4, 0.55 + rng.randf() * 0.4))
+	cus.append(Color(rng.randf() * TAU, 5.0 + rng.randf() * 5.0, rng.randf(), 0.0))
+
+
+## Počasí podle tématu: částice kolem auta (rain / snow / petal / ember / dust). Bez počasí: moře, nebe, vesmír, mřížka.
+const WEATHER := {
+	"night": {"fx": "rain", "color": Color(0.6, 0.82, 1.0, 0.32), "amount": 420},
+	"jungle": {"fx": "rain", "color": Color(0.82, 0.96, 0.86, 0.3), "amount": 480},
+	"snow": {"fx": "snow", "color": Color(1, 1, 1, 0.9), "amount": 360},
+	"aurora": {"fx": "snow", "color": Color(0.8, 1.0, 0.98, 0.75), "amount": 170},
+	"sakura": {"fx": "petal", "color": Color(1.0, 0.72, 0.82, 0.95), "amount": 190},
+	"volcano": {"fx": "ember", "color": Color(1.0, 0.5, 0.12, 1.0), "amount": 190},
+	"sunset": {"fx": "dust", "color": Color(0.95, 0.8, 0.55, 0.4), "amount": 150},
+}
+
+
+func _build_weather() -> void:
+	var cfg: Dictionary = WEATHER.get(TrackLayouts.info(track.track_id).get("theme", ""), {})
+	if cfg.is_empty():
+		return
+	var fx: String = cfg["fx"]
+	var lite := GameSettings.quality < 1 and OS.has_feature("mobile")
+	var p := CPUParticles3D.new()
+	p.local_coords = false
+	p.amount = int(int(cfg["amount"]) * (0.55 if lite else 1.0))
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.gravity = Vector3.ZERO
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.custom_aabb = AABB(Vector3(-250, -250, -250), Vector3(500, 500, 500))
+	var quad := QuadMesh.new()
+	var life := 4.5
+	match fx:
+		"rain":
+			quad.size = Vector2(0.035, 1.1)
+			life = 0.9
+			p.emission_box_extents = Vector3(30, 12, 30)
+			p.direction = Vector3(0.08, -1, 0.04)
+			p.spread = 3.0
+			p.initial_velocity_min = 26.0
+			p.initial_velocity_max = 31.0
+		"snow":
+			quad.size = Vector2(0.13, 0.13)
+			life = 4.5
+			p.emission_box_extents = Vector3(32, 12, 32)
+			p.direction = Vector3(0.2, -1, 0.1)
+			p.spread = 30.0
+			p.initial_velocity_min = 1.6
+			p.initial_velocity_max = 3.0
+		"petal":
+			quad.size = Vector2(0.22, 0.22)
+			life = 5.0
+			p.emission_box_extents = Vector3(32, 12, 32)
+			p.direction = Vector3(0.5, -1, 0.2)
+			p.spread = 35.0
+			p.initial_velocity_min = 1.0
+			p.initial_velocity_max = 2.4
+		"ember":
+			quad.size = Vector2(0.14, 0.14)
+			life = 4.0
+			p.emission_box_extents = Vector3(32, 6, 32)
+			p.direction = Vector3(0.2, 1, 0.1)
+			p.spread = 30.0
+			p.initial_velocity_min = 2.0
+			p.initial_velocity_max = 5.0
+		_:  # dust: vítr nese prach napříč tratí
+			quad.size = Vector2(0.16, 0.16)
+			life = 3.0
+			p.emission_box_extents = Vector3(34, 4, 34)
+			p.direction = Vector3(1, 0.05, 0.3)
+			p.spread = 20.0
+			p.initial_velocity_min = 7.0
+			p.initial_velocity_max = 12.0
+	p.lifetime = life
+	p.preprocess = life
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.3
+	var ramp := Gradient.new()  # plynulý nástup a doznění, ať částice nevyskakují
+	ramp.offsets = PackedFloat32Array([0.0, 0.15, 0.8, 1.0])
+	ramp.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	p.color_ramp = ramp
+	p.color = cfg["color"]
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED if fx != "rain" else BaseMaterial3D.BILLBOARD_FIXED_Y
+	mat.albedo_color = Color(1.6, 1.6, 1.6) if fx == "ember" else Color(1, 1, 1)
+	quad.material = mat
+	p.mesh = quad
+	_weather = p
+	add_child(p)
+
+
+## Počasí se drží před autem (podle směru jízdy), částice zůstávají ve světě, takže jimi auto projíždí.
+func _update_weather(dt: float) -> void:
+	if _weather == null or car_model == null or dt <= 0.0:
+		return
+	var pos := car_model.global_position
+	var vel := (pos - _weather_prev) / dt
+	_weather_prev = pos
+	if vel.length() > 3.0 and vel.length() < 300.0:
+		_weather_dir = _weather_dir.lerp(Vector3(vel.x, 0.0, vel.z).normalized(), clampf(dt * 4.0, 0.0, 1.0)).normalized()
+	_weather.global_position = pos + _weather_dir * 26.0 + Vector3.UP * 6.0
 
 
 ## Svítící (unshaded) materiál s HDR násobkem: hodnoty nad 1.0 rozsvítí glow, kde je zapnutý.

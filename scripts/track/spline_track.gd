@@ -108,6 +108,17 @@ var boost_offsets := PackedFloat32Array()
 ## Celá šířka = lat 0 / half_w = polovina asfaltu; užší pásy leží na „ideální stopě“ nebo v jednom pruhu.
 var boost_lat := PackedFloat32Array()
 var boost_half_w := PackedFloat32Array()
+## Zpomalovače (jen týdenní tratě): skvrny na vozovce, které sníží přilnavost (SLOW_SLICK: kaluž, led, olej)
+## nebo zvýší odpor (SLOW_ROUGH: písek, štěrk, bláto). Střed (px podél trati), příčná poloha, poloviční
+## šířka (px) a druh; vzhled podle tématu dává WorldView3D. Rozmístění je deterministické z id tratě.
+const SLOW_SLICK := 0
+const SLOW_ROUGH := 1
+const SLOW_EDGE_PX := 10.0
+var slow_offsets := PackedFloat32Array()
+var slow_half_len := PackedFloat32Array()
+var slow_lat := PackedFloat32Array()
+var slow_half_w := PackedFloat32Array()
+var slow_kind := PackedInt32Array()
 var _crossing := false
 var _visual_root: Node2D
 var _rebuild_queued := false
@@ -426,6 +437,67 @@ func _place_boosts() -> void:
 		_place_boosts_uniform()
 
 
+## Zpomalovače týdenních tratí (deterministicky z id): 3–6 skvrn, střídavě kluzké a drsné, vždy objízdné
+## (nikdy přes celou šířku asfaltu). Drží se stranou startu a cíle, zrychlovačů, tunelů a křížení.
+func _place_slows() -> void:
+	slow_offsets.clear()
+	slow_half_len.clear()
+	slow_lat.clear()
+	slow_half_w.clear()
+	slow_kind.clear()
+	if not TrackLayouts.is_weekly(layout_id):
+		return
+	var total := get_length()
+	if total < 8000.0:
+		return
+	var a := half_width - curb_width
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("slow|%s|%d" % [layout_id, sprint_seed])
+	var lo := 2600.0
+	var hi := total - 2800.0 if open_track else total
+	var want := clampi(int(round((hi - lo) / 5200.0)), 3, 6)
+	var slot := (hi - lo) / want
+	var kind := rng.randi() % 2
+	for k in want:
+		var half_len := 100.0 if kind == SLOW_SLICK else 140.0
+		# Několik pokusů o místo v úseku; kandidát nesmí kolidovat se zrychlovačem, tunelem ani křížením.
+		var o := -1.0
+		for attempt in 10:
+			var c := lo + slot * (k + 0.1 + 0.8 * rng.randf())
+			var ok := true
+			for b in boost_offsets:
+				if absf(b - c) < half_len + BOOST_HALF_PX + 350.0:
+					ok = false
+			for f: Dictionary in sprint_features:
+				if f.get("type", "") == "tunnel" and c > float(f["from"]) - 600.0 and c < float(f["to"]) + 600.0:
+					ok = false
+			for x in [bridge_offset, under_offset]:
+				if x >= 0.0 and absf(x - c) < 900.0:
+					ok = false
+			if ok:
+				o = c
+				break
+		if o < 0.0:
+			continue
+		var side := 1.0 if rng.randf() < 0.5 else -1.0
+		var center := rng.randf() < 0.35  # pás uprostřed, kolem něj se dá projet; jinak půlka vozovky
+		slow_offsets.append(o)
+		slow_half_len.append(half_len)
+		slow_lat.append(0.0 if center else side * a * 0.5)
+		slow_half_w.append(a * (0.24 if center else 0.5))
+		slow_kind.append(kind)
+		kind = 1 - kind
+
+
+## Druh zpomalovače v místě (ujetá vzdálenost, příčná poloha px), -1 = čistý asfalt.
+func slow_at(progress: float, lat: float) -> int:
+	for i in slow_offsets.size():
+		if absf(progress - slow_offsets[i]) < slow_half_len[i] + SLOW_EDGE_PX \
+				and absf(lat - slow_lat[i]) < slow_half_w[i] + SLOW_EDGE_PX * 0.5:
+			return slow_kind[i]
+	return -1
+
+
 ## Rezerva pro velmi krátké/rovné tratě: rovnoměrně po okruhu, celá šířka.
 func _place_boosts_uniform(count := 8) -> void:
 	boost_offsets.clear()
@@ -482,6 +554,7 @@ func _rebuild() -> void:
 		return
 	_detect_crossing()
 	_place_boosts()
+	_place_slows()
 	_build_visuals()
 
 

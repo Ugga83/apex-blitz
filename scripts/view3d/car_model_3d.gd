@@ -33,9 +33,11 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	body.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var glow := SurfaceTool.new()
 	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var P := primary                      # karoserie
-	var P_lo := primary.darkened(0.35)
-	var S := secondary                    # bílé / doplňkové plochy
+	var fin: Dictionary = Progress.FINISHES[clampi(GameSettings.finish, 0, Progress.FINISHES.size() - 1)]
+	var mono := float(fin.get("mono", 0.0))  # 0..1: povrch přebije barvu karoserie (Chrom = stříbro)
+	var P := primary.lerp(Color(0.74, 0.77, 0.82), mono)  # karoserie
+	var P_lo := P.darkened(0.35)
+	var S := secondary.lerp(Color(0.9, 0.92, 0.96), mono)  # bílé / doplňkové plochy
 	var A := accent                       # oranžové akcenty
 	var carbon := Color(0.045, 0.047, 0.055)
 	var glass := Color(0.03, 0.05, 0.09)
@@ -107,7 +109,6 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 
 	var body_mat := StandardMaterial3D.new()
 	body_mat.vertex_color_use_as_albedo = true
-	var fin: Dictionary = Progress.FINISHES[clampi(GameSettings.finish, 0, Progress.FINISHES.size() - 1)]
 	body_mat.metallic = float(fin["metal"])
 	body_mat.metallic_specular = 0.8
 	body_mat.roughness = float(fin["rough"])
@@ -115,12 +116,13 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	body_mat.clearcoat = float(fin["coat"])
 	body_mat.clearcoat_roughness = 0.08
 	Comic3D.toon(body_mat)
+	body_mat.albedo_color = fin.get("tint", Color.WHITE)
 	body_mat.rim_enabled = true
-	body_mat.rim = 0.5
+	body_mat.rim = float(fin.get("rim", 0.5))
 	# Vlastní jas: formule je čitelná i v protisvětle (stín toonu ji jinak zčerná).
 	body_mat.emission_enabled = true
 	body_mat.emission = fin.get("glow", Color(0.15, 0.15, 0.17))
-	body_mat.rim_tint = 0.6
+	body_mat.rim_tint = float(fin.get("rim_tint", 0.6))
 	var mi := MeshInstance3D.new()
 	mi.mesh = body.commit()
 	mi.material_override = body_mat
@@ -199,6 +201,23 @@ func sync_to_car(dt: float) -> void:
 		f.initial_velocity_max = 7.0 + 8.0 * fl
 	for sm in _smokes:
 		sm.emitting = s.is_sliding and s.speed > 120.0 and not car.frozen
+
+
+## Statický náhled v garáži: kouř a jiskry pryč, plameny z výfuků hoří trvale (vidět barvu).
+func preview_flames() -> void:
+	for n in _smokes:
+		n.queue_free()
+	_smokes.clear()
+	if _sparks != null:
+		_sparks.queue_free()
+		_sparks = null
+	for f in _flames:
+		f.local_coords = true
+		f.emitting = true
+		f.scale_amount_min = 1.0
+		f.scale_amount_max = 1.7
+		f.initial_velocity_min = 5.0
+		f.initial_velocity_max = 9.0
 
 
 ## Pro statický náhled (garáž/menu): odstraní částice plamenů a kouře.
@@ -314,7 +333,7 @@ static func _mat(c: Color) -> StandardMaterial3D:
 ## Výfukové plameny (2×) a kouř z pneumatik (zadní kola); částice zůstávají ve světě.
 func _build_effects() -> void:
 	for z: float in [-0.28, 0.28]:
-		var f := _particles(Vector3(-2.3, 0.4, z * 1.6), Vector3(-1, 0.05, 0), 0.28, 14, 18.0)
+		var f := _particles(Vector3(-2.3, 0.4, z * 1.6), Vector3(-1, 0.05, 0), 0.4, 28, 14.0)
 		var flame_mat := StandardMaterial3D.new()
 		flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		flame_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -323,7 +342,7 @@ func _build_effects() -> void:
 		flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		var q := QuadMesh.new()
-		q.size = Vector2(0.3, 0.3)
+		q.size = Vector2(0.7, 0.7)
 		q.material = flame_mat
 		f.mesh = q
 		var g := Gradient.new()

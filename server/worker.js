@@ -1,4 +1,5 @@
 import { handleTournament } from "./tournament.js";
+import { WEEKLY_LEN } from "./track_len.js";
 import { seasonOfDay, seasonKey, seasonNumOfKey, weeklyOf, computeBoard, tierOf, medalCuts, liveMedal, computeTrackMedals, MIN_TRACKS_FOR_TIER, WEEKLY_MIN_LEN } from "./season.js";
 // Společná tabulka časů Apex Blitz: Cloudflare Worker + D1. Statický web obsluhují assets.
 const TRACKS = new Set(["canyon_run", "undersea_run", "neon_run", "frost_run", "skybridge_run", "jungle_run", "orbital_run", "grid_run"]);
@@ -20,7 +21,10 @@ const isTrack = (t) => TRACKS.has(t) || (() => { const w = weeklyOf(t); return !
 const TICKS = 60;
 // Ověření jízdy: čas nesmí být rychlejší než fyzikální strop; je-li přiložen duch, musí sedět délka, dráha i rychlosti.
 function checkRun(track, time, ghost) {
-  const len = TRACK_LEN[track] ?? WEEKLY_MIN_LEN;
+  // Týdenní trať: přesná délka z tabulky (sezóny 1–400; 3 % rezerva na zaokrouhlení), jinak spodní odhad.
+  const w = TRACK_LEN[track] ? null : weeklyOf(track);
+  const wl = w && w.season <= 400 ? WEEKLY_LEN[(w.season - 1) * 7 + w.index] : 0;
+  const len = TRACK_LEN[track] ?? (wl > 0 ? wl * 0.97 : WEEKLY_MIN_LEN);
   if (time < len / MAX_V) return "too_fast";
   if (!ghost) return null;
   const sep = ghost.indexOf(":");

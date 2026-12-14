@@ -475,6 +475,7 @@ func _build_track() -> void:
 		_build_stands(road)
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
+	_build_tunnels(road, neon)
 
 	var asph_tex := Scenery3D.make_asphalt_textures()
 	var asph_mat := StandardMaterial3D.new()
@@ -699,7 +700,7 @@ func _build_snow() -> void:
 		var dist := r0 + rng.randf_range(0.0, 650.0)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
 		Scenery3D.rock_c(peaks, pos, rng, rng.randf_range(120.0, 320.0), rng.randf_range(90.0, 330.0),
-			Color(0.2, 0.26, 0.38), Color(0.5, 0.58, 0.72), Color(0.96, 0.98, 1.0))
+			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0))
 	# Stromy a kameny podél trati (nikdy na ní ani v dosahu zdí).
 	var lo := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
 	var span := _radius * 2.6
@@ -1080,6 +1081,22 @@ func _build_rings(step_m: float, blue_only: bool) -> void:
 		var c := Color(1.0, 0.22, 0.02) if warm else Color(0.04, 0.5, 1.0)
 		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
 		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
+		# Oblouk nesmí zasahovat do jiného úseku téže trati (rovnoběžné/blízké části, křížení).
+		var lp := _pts[i] - _nrm[i] * half_px
+		var rp := _pts[i] + _nrm[i] * half_px
+		var clear_d := track.half_width + track.runoff_width + 40.0
+		var blocked := false
+		for j in _pts.size():
+			if absf(_off[j] - _off[i]) < 800.0:
+				continue
+			for k in 7:
+				if _pts[j].distance_squared_to(lp.lerp(rp, k / 6.0)) < clear_d * clear_d:
+					blocked = true
+					break
+			if blocked:
+				break
+		if blocked:
+			continue
 		var l := _p(i, -half_px, 0.0)
 		var r := _p(i, half_px, 0.0)
 		var top := 15.0
@@ -1698,6 +1715,90 @@ func _build_lamps(st: SurfaceTool, neon: SurfaceTool) -> void:
 			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
 		Scenery3D.obox(neon, arm - n3 * sd * 0.3 - Vector3.UP * 0.1, t3, n3, 0.6, 0.12, 0.5,
 			1.0, warm, warm)
+
+
+## Tunely sprintových tratí (`sprint_features` typu "tunnel"): betonová půlelipsa přes vozovku od `from`
+## do `to` s žebry, portály na koncích a řadou svítidel pod stropem. Jen vzhled (zeď řeší fyzika).
+func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
+	var lamp: Color = _theme()["lamp"]
+	var inner := Color(0.16, 0.17, 0.2)
+	var inner_hi := Color(0.3, 0.31, 0.36)
+	var outer := Color(0.36, 0.34, 0.33)
+	var rib := Scenery3D.CONCRETE_DARK
+	var portal := Scenery3D.CONCRETE
+	var w_in := (track.half_width + track.runoff_width) + 12.0   # px (vnitřní poloosa)
+	var w_out := w_in + 14.0
+	var h_in := 8.5
+	var h_out := 10.0
+	var seg := 14
+	for f: Dictionary in track.sprint_features:
+		if f.get("type", "") != "tunnel":
+			continue
+		var o0: float = f["from"]
+		var o1: float = f["to"]
+		var idx: Array[int] = []
+		var last := -1.0e9
+		for i in _pts.size():
+			if _off[i] < o0 or _off[i] > o1:
+				continue
+			if _off[i] - last >= 40.0:
+				idx.append(i)
+				last = _off[i]
+		if idx.size() < 3:
+			continue
+		for k in idx.size() - 1:
+			var i: int = idx[k]
+			var j: int = idx[k + 1]
+			for s in seg:
+				var a0 := PI * s / seg
+				var a1 := PI * (s + 1) / seg
+				var am := (a0 + a1) * 0.5
+				var out := Vector3(_nrm[i].x * cos(am), sin(am), _nrm[i].y * cos(am)).normalized()
+				var c_in := inner_hi if s % 3 == 1 else inner
+				st_quad(st, i, j, a0, a1, w_in, h_in, -out, c_in)
+				st_quad(st, i, j, a0, a1, w_out, h_out, out, outer)
+			# Svítidla: dvě řady pod stropem.
+			for am: float in [PI * 0.36, PI * 0.64]:
+				var wd := 0.05
+				var pa := _tun_pt(i, am - wd, w_in - 4.0, h_in - 0.1)
+				var pb := _tun_pt(i, am + wd, w_in - 4.0, h_in - 0.1)
+				var pc := _tun_pt(j, am - wd, w_in - 4.0, h_in - 0.1)
+				var pd := _tun_pt(j, am + wd, w_in - 4.0, h_in - 0.1)
+				Scenery3D.quad(neon, pa, pb, pc, pd, Vector3.DOWN, lamp, lamp)
+			# Žebro každý 5. prstenec.
+			if k % 5 == 0:
+				for s in seg:
+					var a0 := PI * s / seg
+					var a1 := PI * (s + 1) / seg
+					var fwd := Vector3(_tan[i].x, 0.0, _tan[i].y) * 0.7
+					Scenery3D.quad(st, _tun_pt(i, a0, w_in - 3.0, h_in - 0.3) + fwd, _tun_pt(i, a1, w_in - 3.0, h_in - 0.3) + fwd,
+						_tun_pt(i, a0, w_in - 3.0, h_in - 0.3) - fwd, _tun_pt(i, a1, w_in - 3.0, h_in - 0.3) - fwd,
+						Vector3.DOWN, rib, rib)
+		# Portály: čelní věnec mezi vnitřní a vnější elipsou + neonový lem.
+		for end_i: int in [idx[0], idx[idx.size() - 1]]:
+			var tdir := Vector3(_tan[end_i].x, 0.0, _tan[end_i].y)
+			if end_i == idx[0]:
+				tdir = -tdir
+			for s in seg:
+				var a0 := PI * s / seg
+				var a1 := PI * (s + 1) / seg
+				Scenery3D.quad(st, _tun_pt(end_i, a0, w_in, h_in), _tun_pt(end_i, a1, w_in, h_in),
+					_tun_pt(end_i, a0, w_out, h_out), _tun_pt(end_i, a1, w_out, h_out), tdir, portal, portal)
+				Scenery3D.quad(neon, _tun_pt(end_i, a0, w_in - 3.0, h_in - 0.3) + tdir * 0.05,
+					_tun_pt(end_i, a1, w_in - 3.0, h_in - 0.3) + tdir * 0.05,
+					_tun_pt(end_i, a0, w_in - 8.0, h_in - 0.8) + tdir * 0.05,
+					_tun_pt(end_i, a1, w_in - 8.0, h_in - 0.8) + tdir * 0.05, tdir, lamp, lamp)
+
+
+## Bod půlelipsy tunelu: `a` úhel 0…PI (zprava doleva), `w` poloosa v px, `h` výška v m.
+func _tun_pt(i: int, a: float, w: float, h: float) -> Vector3:
+	return _p(i, cos(a) * w, sin(a) * h)
+
+
+func st_quad(st: SurfaceTool, i: int, j: int, a0: float, a1: float, w: float, h: float,
+		normal: Vector3, col: Color) -> void:
+	Scenery3D.quad(st, _tun_pt(i, a0, w, h), _tun_pt(i, a1, w, h), _tun_pt(j, a0, w, h),
+		_tun_pt(j, a1, w, h), normal, col, col)
 
 
 ## Startovní semafor: `lit` rozsvítí tolik červených lamp zleva; `green` rozsvítí všechny zeleně

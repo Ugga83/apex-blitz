@@ -502,11 +502,11 @@ func _update_slow(dt: float) -> void:
 	var grip := 1.0
 	var drag := 0.0
 	if kind == SplineTrack.SLOW_SLICK:
-		grip = 0.55
-		drag = 0.05
+		grip = 0.4
+		drag = 0.15
 	elif kind == SplineTrack.SLOW_ROUGH:
-		grip = 0.85
-		drag = 0.35
+		grip = 0.75
+		drag = 0.7
 	v3.hazard_grip = move_toward(v3.hazard_grip, grip, dt * 6.0)
 	v3.hazard_drag = move_toward(v3.hazard_drag, drag, dt * 3.0)
 	if kind != _slow_kind:

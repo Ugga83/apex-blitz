@@ -125,7 +125,9 @@ func add(time: float, ghost := {}) -> int:
 	# Do příchodu čerstvé sezónní tabulky (RaceDb ji stáhne po odeslání) nech časy ostatních ze serveru
 	# a přidej k nim právě dojetý čas; bez serverových dat ukaž lokální časy měsíce.
 	_reload()
-	if from_server:
+	# _reload už právě dojetou jízdu (neodeslanou, ale uloženou v RaceDb) přidal přes _merge_unsent;
+	# druhé přidání dělalo duplicitní řádek, který zmizel až s příchodem serverové tabulky.
+	if from_server and index_of(time) < 0:
 		var dd := Time.get_date_dict_from_system()
 		entries = entries.duplicate()
 		entries.append({"time": time, "name": GameSettings.pilot_name, "date": "%d. %d. %d" % [dd["day"], dd["month"], dd["year"]],

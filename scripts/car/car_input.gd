@@ -21,6 +21,9 @@ const TILT_DEADZONE_DEG := 3.0
 const TILT_FULL_DEG_MAX := 40.0
 const TILT_FULL_DEG_MIN := 14.0
 
+## Síla zatočení dotykem při citlivosti 0 (při 1 je plných 1.0).
+const TOUCH_STEER_MIN := 0.4
+
 ## Horní pruh displeje (podíl výšky), kde se dotyky ignorují – HUD tlačítka.
 @export_range(0.0, 0.4) var ignore_top_fraction := 0.16
 ## Okno pro „současný“ stisk obou palců (tiky po 1/60 s).
@@ -112,6 +115,8 @@ func sample() -> CarInputFrame:
 	elif right:
 		_frame.steer = 1.0 if (not _touches.is_empty() or tilt_mode) else 1.0
 
+	if not tilt_mode:
+		_frame.steer *= lerpf(TOUCH_STEER_MIN, 1.0, GameSettings.touch_sens)
 	if Input.is_action_pressed(&"brake"):
 		_frame.brake = true
 	_frame.boost = Input.is_action_pressed(&"boost")

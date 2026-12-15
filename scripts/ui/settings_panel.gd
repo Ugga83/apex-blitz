@@ -52,6 +52,10 @@ func _ready() -> void:
 		ctl.focus_mode = Control.FOCUS_NONE
 		ctl.add_theme_font_size_override("font_size", 22)
 		ctl.custom_minimum_size = Vector2(0, 46)
+		var touch_box := VBoxContainer.new()
+		touch_box.visible = GameSettings.control_mode == 0
+		touch_box.add_child(_slider("Citlivost zatáčení", GameSettings.touch_sens,
+			func(v: float) -> void: GameSettings.touch_sens = v))
 		var tilt_box := VBoxContainer.new()
 		tilt_box.add_theme_constant_override("separation", 8)
 		tilt_box.visible = GameSettings.control_mode == 1
@@ -59,8 +63,10 @@ func _ready() -> void:
 			AudioManager.click()
 			GameSettings.control_mode = i
 			tilt_box.visible = i == 1
+			touch_box.visible = i == 0
 			GameSettings.save())
 		right.add_child(ctl)
+		right.add_child(touch_box)
 		tilt_box.add_child(_slider("Citlivost náklonu", GameSettings.tilt_range,
 			func(v: float) -> void: GameSettings.tilt_range = v))
 		tilt_box.add_child(_check("Obrátit směr náklonu", GameSettings.tilt_invert,

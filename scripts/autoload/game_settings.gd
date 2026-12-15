@@ -35,6 +35,7 @@ var onboarded := false
 ## Ovládání: 0 = dotyk (palce), 1 = náklon telefonu, 2 = posuvník dole (u 1 a 2 dotyk = brzda).
 var control_mode := 0
 var tilt_range := 0.5  ## citlivost náklonu 0..1 (0 = velký náklon, 1 = malý)
+var touch_sens := 1.0  ## citlivost zatáčení dotykem 0..1 (1 = plné zatočení, výchozí)
 var tilt_invert := false  ## obrátit směr náklonu (kdyby senzor hlásil opačně)
 var show_online := true  ## ukazovat přátelům, že jsem online
 var push_enabled := true  ## upozornění (předjetí, přátelé, pozvánky do turnaje)
@@ -93,6 +94,7 @@ func load_settings() -> void:
 	show_online = bool(cfg.get_value("game", "show_online", true))
 	control_mode = clampi(int(cfg.get_value("game", "control_mode", 0)), 0, 1)
 	tilt_range = clampf(float(cfg.get_value("game", "tilt_range", 0.5)), 0.0, 1.0)
+	touch_sens = clampf(float(cfg.get_value("game", "touch_sens", 1.0)), 0.0, 1.0)
 	tilt_invert = bool(cfg.get_value("game", "tilt_invert", false))
 	quality = clampi(int(cfg.get_value("game", "quality", quality)), 0, 2)
 	master = clampf(float(cfg.get_value("audio", "master", master)), 0.0, 1.0)
@@ -132,6 +134,7 @@ func save() -> void:
 	cfg.set_value("game", "show_online", show_online)
 	cfg.set_value("game", "control_mode", control_mode)
 	cfg.set_value("game", "tilt_range", tilt_range)
+	cfg.set_value("game", "touch_sens", touch_sens)
 	cfg.set_value("game", "tilt_invert", tilt_invert)
 	cfg.set_value("game", "quality", quality)
 	cfg.set_value("player", "name", pilot_name)

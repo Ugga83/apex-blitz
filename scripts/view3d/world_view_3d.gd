@@ -39,6 +39,30 @@ const TUBE_STEP := 80.0  # vzdálenost prstenců (px) = 8 m
 
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 
+## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
+const CURBS := {
+	"night": [Color(0.85, 0.28, 0.94), Color(0.21, 0.82, 0.94)],
+	"snow": [Color(0.2, 0.55, 0.85), WHITE],
+	"sea": [Color(0.05, 0.6, 0.75), WHITE],
+	"sky": [Color(1.0, 0.75, 0.25), WHITE],
+	"jungle": [Color(0.2, 0.62, 0.3), Color(0.9, 0.85, 0.5)],
+	"space": [Color(0.3, 0.55, 1.0), WHITE],
+	"grid": [Color(0.04, 0.5, 1.0), Color(1.0, 0.3, 0.05)],
+	"volcano": [Color(1.0, 0.42, 0.1), Color(0.1, 0.08, 0.08)],
+	"sakura": [Color(0.9, 0.2, 0.3), WHITE],
+	"aurora": [Color(0.2, 0.85, 0.6), WHITE],
+}
+## Barva oblouků nad tratí podle tématu (témata bez záznamu: beton).
+const ARCH_COLORS := {
+	"sunset": [Color(0.5, 0.34, 0.25), Color(0.66, 0.48, 0.34)],
+	"night": [Color(0.12, 0.1, 0.2), Color(0.24, 0.2, 0.36)],
+	"snow": [Color(0.62, 0.7, 0.8), Color(0.88, 0.93, 0.98)],
+	"sky": [Color(0.8, 0.8, 0.88), Color(0.97, 0.95, 0.9)],
+	"jungle": [Color(0.24, 0.17, 0.11), Color(0.4, 0.3, 0.18)],
+	"volcano": [Color(0.1, 0.07, 0.07), Color(0.28, 0.14, 0.1)],
+	"aurora": [Color(0.5, 0.6, 0.78), Color(0.82, 0.92, 1.0)],
+}
+
 ## Vzhled prostředí podle `theme` tratě (TrackLayouts.CATALOG).
 const THEMES := {
 	"sunset": {
@@ -432,6 +456,7 @@ func _build_track() -> void:
 	var segs := n if not track.open_track else n - 1
 	var th_runoff: Color = _theme()["runoff"]
 	var th_wall: Color = _theme()["wall"]
+	var curb: Array = CURBS.get(_theme_id(), [RED, WHITE])
 	for i in segs:
 		var j := (i + 1) % n
 		var asph := (ASPHALT_A if (i / 6) % 2 == 0 else ASPHALT_B) * ASPHALT_BRIGHT
@@ -453,7 +478,7 @@ func _build_track() -> void:
 					_p(j, s * a * 0.45 - 2.5, 0.05), _p(j, s * a * 0.45 + 2.5, 0.05), up, NEON_PURPLE)
 		if (i / 4) % 2 == 0:
 			_q(road, _p(i, -1.5, 0.06), _p(i, 1.5, 0.06), _p(j, -1.5, 0.06), _p(j, 1.5, 0.06), up, WHITE)
-		var stripe := RED if (i / 3) % 2 == 0 else WHITE
+		var stripe: Color = curb[0] if (i / 3) % 2 == 0 else curb[1]
 		var wall_col: Color = th_wall if (i / 4) % 2 == 0 else WHITE
 		for s: float in [-1.0, 1.0]:
 			_q(road, _p(i, s * a, 0.04), _p(i, s * hw, 0.04), _p(j, s * a, 0.04), _p(j, s * hw, 0.04), up, stripe)
@@ -503,6 +528,7 @@ func _build_track() -> void:
 		_build_crowd()
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
+	_build_trackside(road, neon)
 	_build_tunnels(road, neon)
 
 	var asph_tex := Scenery3D.make_asphalt_textures()
@@ -511,7 +537,7 @@ func _build_track() -> void:
 	asph_mat.albedo_texture = asph_tex[0]
 	asph_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	# Světlejší (hrubší) zrno, stopy pneumatik jsou tmavší = lesklejší (roughness z téhož kanálu).
-	asph_mat.roughness = 1.0
+	asph_mat.roughness = 0.55 if _theme_is("night") else 1.0  # Neon = mokrý, lesklejší asfalt
 	asph_mat.roughness_texture = asph_tex[0]
 	asph_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	asph_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -557,6 +583,7 @@ func _build_track() -> void:
 		_build_aurora()
 	else:
 		_build_canyon_and_city()
+	_build_roadside()
 	_build_weather()
 
 
@@ -1957,6 +1984,286 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 		lb.position = c + Vector3.UP * (h + 1.65) - t * 0.85
 		lb.basis = Basis.looking_at(t, Vector3.UP)
 		add_child(lb)
+
+
+func _theme_id() -> String:
+	return TrackLayouts.info(track.track_id).get("theme", "sunset")
+
+
+## True, když ujetá vzdálenost `o` (px) leží v tunelu (± `pad` px).
+func _in_tunnel(o: float, pad := 0.0) -> bool:
+	for f: Dictionary in track.sprint_features:
+		if f.get("type", "") == "tunnel" and o >= float(f["from"]) - pad and o <= float(f["to"]) + pad:
+			return true
+	return false
+
+
+## Vybavení okraje trati (jen vzhled): sloupky s odrazkami podél zdi, šípy v zatáčkách na vnější straně,
+## tabule vzdálenosti do cíle a velké oblouky nad tratí (tvar a barva podle tématu).
+func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
+	var n := _pts.size()
+	if n < 8:
+		return
+	var th: Dictionary = _theme()
+	var th_wall: Color = th["wall"]
+	var lamp: Color = th["lamp"]
+	var hw := track.half_width
+	var rw := track.runoff_width
+	var seg_px := maxf(_off[1] - _off[0], 1.0)
+	var step := maxi(int(120.0 / seg_px), 1)
+	var dark := Color(0.16, 0.16, 0.19)
+
+	# Sloupky s odrazkami (každých ~12 m), mimo tunely.
+	for i in range(2, n - 1, step):
+		if _in_tunnel(_off[i], 40.0):
+			continue
+		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
+		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
+		for sd: float in [-1.0, 1.0]:
+			var base := _p(i, sd * (hw + rw + 4.0), 0.0)
+			Scenery3D.obox(st, base, t3, n3, 0.3, 1.9, 0.3, 0.85, dark, Scenery3D.CONCRETE_DARK)
+			var rc := th_wall if ((i / step) % 2 == 0) == (sd > 0.0) else WHITE
+			Scenery3D.obox(neon, base - n3 * sd * 0.17 + Vector3.UP * 1.3, t3, n3, 0.22, 0.32, 0.05, 1.0, rc, rc)
+
+	# Šípy v zatáčkách: tabule na vnější straně, šípka míří dovnitř zatáčky.
+	var k := maxi(int(600.0 / seg_px), 1)
+	for i in range(k, n - 1 - k, step * 2):
+		if _in_tunnel(_off[i], 40.0):
+			continue
+		var ta := _tan[i - k]
+		var tb := _tan[i + k]
+		var cr := ta.x * tb.y - ta.y * tb.x
+		if absf(cr) < 0.3:
+			continue
+		var turn := signf(cr)  # + = zatáčí ve směru _nrm
+		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
+		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
+		var base := _p(i, -turn * (hw + rw + 12.0), 0.0)
+		Scenery3D.obox(st, base, t3, n3, 0.2, 1.4, 0.2, 1.0, dark, dark)
+		Scenery3D.obox(st, base + Vector3.UP * 1.3, t3, n3, 0.12, 1.5, 2.6, 1.0, dark, dark)
+		var cc := base + Vector3.UP * 2.05 - t3 * 0.09
+		var d3 := n3 * turn
+		var pt := func(x: float, y: float) -> Vector3: return cc + d3 * x + Vector3.UP * y
+		_q(neon, pt.call(-0.8, 0.55), pt.call(-0.4, 0.55), pt.call(-0.05, 0.0), pt.call(0.35, 0.0), -t3, lamp)
+		_q(neon, pt.call(-0.05, 0.0), pt.call(0.35, 0.0), pt.call(-0.8, -0.55), pt.call(-0.4, -0.55), -t3, lamp)
+
+	# Tabule „x m do cíle“ na pravé straně.
+	if track.open_track:
+		for dm: int in [500, 250, 100]:
+			var o := _total - dm * 10.0
+			if o < START_GATE_PX + 400.0 or _in_tunnel(o, 60.0):
+				continue
+			var f := _frame_at(o)
+			var c: Vector3 = f[0]
+			var t: Vector3 = f[1]
+			var nn: Vector3 = f[2]
+			var base := _at(o, hw + rw + 14.0, 0.0)
+			for q: float in [-1.4, 1.4]:
+				Scenery3D.obox(st, base + nn * q, t, nn, 0.22, 2.6, 0.22, 1.0, dark, dark)
+			Scenery3D.obox(st, base + Vector3.UP * 2.2, t, nn, 0.14, 1.5, 3.6, 1.0, dark, dark)
+			Scenery3D.obox(neon, base + Vector3.UP * 2.14 - t * 0.09, t, nn, 0.05, 0.08, 3.6, 1.0, th_wall, th_wall)
+			var lb := Label3D.new()
+			lb.text = "%d m" % dm
+			lb.font = UiKit.number_font()
+			lb.font_size = 96
+			lb.pixel_size = 0.012
+			lb.outline_size = 8
+			lb.modulate = Color(1, 1, 1)
+			lb.outline_modulate = Color(0.0, 0.0, 0.05)
+			lb.shaded = false
+			lb.double_sided = false
+			lb.position = base + Vector3.UP * 2.95 - t * 0.1
+			lb.basis = Basis.looking_at(t, Vector3.UP)
+			add_child(lb)
+
+	# Velké oblouky nad tratí (jinde než u bran sektorů; ne v tunelu, na nadjezdu ani u jiného úseku).
+	if _theme_is("sea", "space", "grid") or _theme_is("sakura"):
+		return
+	var cols: Array = ARCH_COLORS.get(_theme_id(), [Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE])
+	for fr: float in [1.0 / 6.0, 0.5, 5.0 / 6.0]:
+		var o := _total * fr
+		if _in_tunnel(o, 400.0):
+			continue
+		var f := _frame_at(o)
+		var c: Vector3 = f[0]
+		var t: Vector3 = f[1]
+		var nn: Vector3 = f[2]
+		if c.y > 1.5 or _near_other_road(c, o, 60.0):
+			continue
+		var W := (hw + rw + 22.0) * PX_TO_M
+		var H := 14.0
+		var sides := 12
+		for s in sides:
+			var a0 := PI * s / sides
+			var a1 := PI * (s + 1) / sides
+			var p0 := c + nn * cos(a0) * W + Vector3.UP * sin(a0) * H
+			var p1 := c + nn * cos(a1) * W + Vector3.UP * sin(a1) * H
+			Scenery3D.tube(st, p0, p1, 0.9, 0.9, 6, cols[0], cols[1])
+			var q0 := c + nn * cos(a0) * (W - 1.1) + Vector3.UP * sin(a0) * (H - 1.1) - t * 0.3
+			var q1 := c + nn * cos(a1) * (W - 1.1) + Vector3.UP * sin(a1) * (H - 1.1) - t * 0.3
+			Scenery3D.tube(neon, q0, q1, 0.16, 0.16, 4, th_wall, th_wall)
+		for sd: float in [-1.0, 1.0]:
+			Scenery3D.obox(st, c + nn * W * sd, t, nn, 2.6, 1.0, 2.6, 0.85, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+
+
+## Objekty těsně u trati podle tématu (10–40 m za zdí): při rychlosti se míjejí a dávají pocit rychlosti
+## i charakter prostředí. Jen vzhled; stojí na zemi, mimo tunely, mosty a jiné úseky téže tratě.
+func _build_roadside() -> void:
+	var tid := _theme_id()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7007 + absi(hash(track.track_id)) % 1000
+	var st := _new_st()
+	var glow := _new_st()
+	var n := _pts.size()
+	var seg_px := maxf(_off[1] - _off[0], 1.0)
+	var gap := maxi(int(300.0 / seg_px), 1)
+	var edge := track.half_width + track.runoff_width
+	var dark := Color(0.16, 0.16, 0.19)
+	for i in range(4, n - 4, gap):
+		var o := _off[i]
+		if _in_tunnel(o, 60.0) or o < START_GATE_PX + 200.0:
+			continue
+		if _h[i] > 1.5 and tid != "sky":
+			continue
+		var idx := i / gap
+		var sd := 1.0 if rng.randf() < 0.5 else -1.0
+		var lat := edge + rng.randf_range(90.0, 400.0)
+		if tid == "sea":
+			lat = TUBE_R * 10.0 + rng.randf_range(80.0, 500.0)
+		if tid == "space" or tid == "sky":
+			# Řídce a rozptýleně (40–220 m od okraje), ne řada podél trati.
+			if rng.randf() < 0.82:
+				continue
+			lat = edge + rng.randf_range(400.0, 2200.0)
+		var q := _p(i, sd * lat, 0.0)
+		if tid != "sky":
+			q.y = 0.0
+		if _near_other_road(q, o, 25.0):
+			continue
+		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
+		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
+		var r := rng.randf()
+		match tid:
+			"sunset":
+				if r < 0.4:
+					for k in rng.randi_range(2, 4):
+						Scenery3D.rock(st, q + t3 * rng.randf_range(-6.0, 6.0) + n3 * rng.randf_range(-4.0, 4.0), rng,
+							rng.randf_range(2.0, 6.0), rng.randf_range(1.5, 5.0))
+				elif r < 0.7:
+					Scenery3D.cactus(st, q, rng)
+					Scenery3D.cactus(st, q + t3 * 5.0 + n3 * 2.0, rng)
+				# Sloupy vedení po jedné straně, příčník a izolátory.
+				if idx % 2 == 0:
+					var pb := _p(i, edge + 70.0, 0.0)
+					pb.y = 0.0
+					Scenery3D.obox(st, pb, t3, n3, 0.32, 11.0, 0.32, 0.8, Color(0.3, 0.2, 0.14), Color(0.38, 0.27, 0.18))
+					Scenery3D.obox(st, pb + Vector3.UP * 10.2, t3, n3, 0.18, 0.2, 3.4, 1.0, Color(0.3, 0.2, 0.14), Color(0.3, 0.2, 0.14))
+			"night":
+				if r < 0.5:
+					# Billboard: sloup, tmavá deska a svítící plocha.
+					var c1 := Color(0.85, 0.28, 0.94) if idx % 2 == 0 else Color(0.21, 0.82, 0.94)
+					var pbase := q
+					Scenery3D.obox(st, pbase, t3, n3, 0.5, 9.0, 0.5, 0.8, dark, dark)
+					Scenery3D.obox(st, pbase + Vector3.UP * 8.0, t3, n3, 0.35, 3.6, 6.4, 1.0, dark, dark)
+					Scenery3D.obox(glow, pbase + Vector3.UP * 8.3 - t3 * 0.0, t3, n3, 0.5, 3.0, 5.8, 1.0, c1 * 0.8, c1)
+				else:
+					for k in 4:
+						var cc := Color(0.21, 0.82, 0.94) if k % 2 == 0 else Color(0.85, 0.28, 0.94)
+						Scenery3D.obox(glow, q + t3 * (k * 2.5), t3, n3, 0.4, rng.randf_range(1.5, 4.0), 0.4, 1.0, cc, cc)
+			"snow":
+				if r < 0.5:
+					Scenery3D.rock_c(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(1.5, 3.2),
+						Color(0.7, 0.78, 0.9), Color(0.88, 0.93, 1.0), Color(1.0, 1.0, 1.0))
+				else:
+					Scenery3D.pine(st, q, rng, rng.randf_range(9.0, 16.0))
+				var pb := _p(i, sd * (edge + 55.0), 0.0)
+				pb.y = 0.0
+				Scenery3D.obox(st, pb, t3, n3, 0.12, 2.6, 0.12, 1.0, Color(0.15, 0.15, 0.2), Color(0.15, 0.15, 0.2))
+				Scenery3D.obox(glow, pb + Vector3.UP * 2.3, t3, n3, 0.2, 0.4, 0.2, 1.0, Color(1.0, 0.5, 0.1), Color(1.0, 0.5, 0.1))
+			"volcano":
+				if r < 0.55:
+					Scenery3D.rock_c(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(2.5, 6.0),
+						Color(0.07, 0.05, 0.05), Color(0.17, 0.11, 0.1), Color(0.3, 0.18, 0.14))
+					var lv := Color(1.0, 0.4, 0.08)
+					Scenery3D.obox(glow, q + n3 * sd * 2.5 + Vector3.UP * 0.05, t3, n3, rng.randf_range(3.0, 7.0), 0.12, rng.randf_range(0.6, 1.4), 1.0, lv, lv * 1.1)
+				else:
+					Scenery3D.charred_tree(st, q, rng, rng.randf_range(6.0, 14.0))
+			"sakura":
+				if r < 0.5:
+					Scenery3D.sakura_tree(st, q, rng, rng.randf_range(7.0, 13.0))
+				else:
+					# Kamenná lucerna.
+					var stone := Color(0.45, 0.45, 0.5)
+					Scenery3D.obox(st, q, t3, n3, 0.9, 0.35, 0.9, 1.0, stone, stone)
+					Scenery3D.obox(st, q + Vector3.UP * 0.35, t3, n3, 0.4, 1.3, 0.4, 1.0, stone, stone)
+					var wl := Color(1.0, 0.72, 0.4)
+					Scenery3D.obox(glow, q + Vector3.UP * 1.65, t3, n3, 0.7, 0.7, 0.7, 1.0, wl, wl)
+					Scenery3D.obox(st, q + Vector3.UP * 2.35, t3, n3, 1.1, 0.25, 1.1, 0.3, stone, stone)
+			"aurora":
+				if r < 0.65:
+					for k in rng.randi_range(3, 6):
+						var b := q + t3 * rng.randf_range(-3.0, 3.0) + n3 * rng.randf_range(-3.0, 3.0)
+						var hh := rng.randf_range(2.0, 7.0)
+						Scenery3D.tube(st, b, b + Vector3(rng.randf_range(-0.8, 0.8), hh, rng.randf_range(-0.8, 0.8)),
+							rng.randf_range(0.5, 1.1), 0.03, 5, Color(0.45, 0.65, 0.9), Color(0.85, 0.97, 1.0))
+					Scenery3D.obox(glow, q + Vector3.UP * 0.05, t3, n3, 1.4, 0.15, 1.4, 1.0, Color(0.2, 0.9, 0.7), Color(0.4, 1.0, 0.85))
+				else:
+					Scenery3D.pine(st, q, rng, rng.randf_range(8.0, 15.0))
+			"jungle":
+				if r < 0.55:
+					for k in rng.randi_range(2, 4):
+						var b := q + t3 * rng.randf_range(-4.0, 4.0) + n3 * rng.randf_range(-3.0, 3.0)
+						Scenery3D.blob(st, b + Vector3.UP * 0.9, rng.randf_range(1.2, 2.4), rng.randf_range(0.9, 1.6),
+							rng.randf_range(1.2, 2.4), Color(0.08, 0.3, 0.12), Color(0.3, 0.6, 0.22), rng)
+				else:
+					Scenery3D.jungle_tree(st, q, rng, rng.randf_range(10.0, 20.0))
+			"grid":
+				var gc := Color(0.04, 0.5, 1.0) if rng.randf() < 0.5 else Color(1.0, 0.25, 0.04)
+				for k in rng.randi_range(2, 4):
+					var sz := rng.randf_range(0.8, 2.6)
+					Scenery3D.obox(glow, q + t3 * rng.randf_range(-5.0, 5.0) + n3 * rng.randf_range(-3.0, 3.0), t3, n3,
+						sz, sz * rng.randf_range(0.6, 3.0), sz, 1.0, gc * 0.7, gc)
+			"space":
+				if r < 0.7:
+					# Asteroid: hrbolatá zploštělá hrouda se dvěma menšími úlomky okolo (ne skalní věž).
+					var ap := Vector3(q.x, rng.randf_range(12.0, 50.0), q.z)
+					var ar := rng.randf_range(2.5, 7.0)
+					Scenery3D.blob(st, ap, ar * rng.randf_range(1.0, 1.5), ar * rng.randf_range(0.6, 0.9), ar,
+						Color(0.16, 0.15, 0.17), Color(0.5, 0.47, 0.45), rng, 9, 0.3)
+					for k in 2:
+						var fr := ar * rng.randf_range(0.2, 0.4)
+						Scenery3D.blob(st, ap + Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.6, 0.8), rng.randf_range(-1.0, 1.0)) * ar * 2.0,
+							fr, fr * 0.8, fr, Color(0.14, 0.13, 0.15), Color(0.45, 0.42, 0.4), rng, 7, 0.3)
+				else:
+					Scenery3D.obox(st, q, t3, n3, 0.3, 8.0, 0.3, 1.0, Color(0.45, 0.48, 0.55), Color(0.45, 0.48, 0.55))
+					Scenery3D.obox(glow, q + Vector3.UP * 8.0, t3, n3, 0.9, 0.9, 0.9, 1.0, Color(0.4, 0.8, 1.0), Color(0.8, 1.0, 1.0))
+			"sky":
+				# Barevné balóny vznášející se u mostu.
+				if r < 0.6:
+					var by := q.y + rng.randf_range(6.0, 30.0)
+					var bc: Color = [Color(1.0, 0.45, 0.3), Color(1.0, 0.85, 0.3), Color(0.4, 0.8, 1.0), Color(0.9, 0.5, 1.0)][rng.randi() % 4]
+					var bp := Vector3(q.x, by, q.z)
+					# Horkovzdušný balón: hladká obálka, kuželová sukně, koš a čtyři lana.
+					Scenery3D.blob(glow, bp + Vector3.UP * 1.2, 3.6, 3.6, 3.6, bc * 0.85, bc, rng, 14, 0.015)
+					Scenery3D.tube(glow, bp - Vector3.UP * 1.2, bp - Vector3.UP * 3.6, 2.2, 0.9, 14, bc * 0.7, bc * 0.85)
+					Scenery3D.obox(st, bp - Vector3.UP * 5.6, t3, n3, 1.4, 0.9, 1.4, 1.0, Color(0.4, 0.28, 0.18), Color(0.5, 0.36, 0.22))
+					for k in 4:
+						var la := TAU * k / 4.0 + 0.78
+						Scenery3D.tube(st, bp - Vector3.UP * 3.6 + Vector3(cos(la), 0.0, sin(la)) * 0.9,
+							bp - Vector3.UP * 4.7 + Vector3(cos(la), 0.0, sin(la)) * 0.65, 0.04, 0.04, 3, dark, dark)
+			"sea":
+				# Medúzy ve vodě za sklem: svítící kopule s chapadly.
+				if r < 0.55:
+					var jp := Vector3(q.x, rng.randf_range(6.0, 30.0), q.z)
+					var jc := Color(0.4, 0.95, 1.0) if rng.randf() < 0.5 else Color(1.0, 0.5, 0.9)
+					var jr := rng.randf_range(1.2, 3.0)
+					Scenery3D.blob(glow, jp, jr, jr * 0.7, jr, jc * 0.7, jc, rng, 8)
+					for k in 4:
+						var a := TAU * k / 4.0
+						Scenery3D.tube(glow, jp + Vector3(cos(a), -0.3, sin(a)) * jr * 0.5,
+							jp + Vector3(cos(a) * jr * 0.7, -jr * 2.6, sin(a) * jr * 0.7), 0.08, 0.02, 3, jc * 0.6, jc * 0.3)
+	_commit_toon(st)
+	_commit_toon(glow, true)
 
 
 ## Sloupy veřejného osvětlení se žlutým světlem, střídavě po obou stranách.

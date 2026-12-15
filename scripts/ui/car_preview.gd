@@ -11,6 +11,9 @@ var _drag := false
 var _cam: Camera3D
 var _t := 0.0
 var _spin_ring: Node3D
+## Zleva zabraná šířka (px): kontejner je přes celé okno, aby se podstavec neořízl,
+## a auto se kamerou posune doprava od panelu.
+var left_pad := 0.0
 
 
 func _ready() -> void:
@@ -202,6 +205,9 @@ func _process(dt: float) -> void:
 	# Jemné vznášení kamery (živý záběr).
 	_cam.look_at_from_position(Vector3(8.4 + sin(_t * 0.4) * 0.35, 3.0 + sin(_t * 0.55) * 0.15, 9.6),
 		Vector3(1.0, 1.5, 0))
+	# Střed záběru se posune o polovinu zabrané šířky (vzdálenost auta od kamery je asi 12,3 m).
+	var world_per_px := 2.0 * 12.3 * tan(deg_to_rad(_cam.fov * 0.5)) / maxf(size.y, 1.0)
+	_cam.h_offset = -left_pad * 0.5 * world_per_px
 
 
 func _gui_input(event: InputEvent) -> void:

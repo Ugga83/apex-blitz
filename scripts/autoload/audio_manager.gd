@@ -3,12 +3,17 @@ extends Node
 ## obrubníky, odpočet, nitro, cíl) a UI. Vzorky jsou v res://audio (viz tools/gen_audio.py).
 ## Hlasitosti řeší sběrnice Music a SFX (zakládá GameSettings).
 ##
-## Motor: simulace 6 převodů – otáčky stoupají v rámci převodu a po řazení klesnou,
-## výška tónu = pitch_scale smyčky motoru.
+## Motor: simulace 6 převodů – otáčky stoupají v rámci převodu a po řazení klesnou.
+## Zvuk = 4 smyčky (engine_0..3) pro různé otáčky, mezi nimi se plynule prolíná
+## (rovnoměrný výkon) a každá se doladí pitch_scale; barva se tak mění s otáčkami.
 
 const SFX_VOICES := 8
 const GEARS := 6
 const AUDIO_DIR := "res://audio/"
+## Otáčky (ot/min), pro které jsou nahrány vrstvy motoru (gen_audio.py: počet zážehů × 20).
+const ENGINE_LAYER_RPM := [4560.0, 6960.0, 9960.0, 13560.0]
+const ENGINE_RPM_MIN := 3800.0  # volnoběh / nejnižší otáčky
+const ENGINE_RPM_MAX := 13800.0
 
 var _music_a: AudioStreamPlayer
 var _music_b: AudioStreamPlayer  # druhý přehrávač pro crossfade
@@ -16,7 +21,7 @@ var _music_cur := ""
 var _sfx: Array[AudioStreamPlayer] = []
 var _sfx_next := 0
 var _streams := {}
-var _engine: AudioStreamPlayer
+var _engine: Array[AudioStreamPlayer] = []
 var _skid: AudioStreamPlayer
 var _wind: AudioStreamPlayer
 var _amb: AudioStreamPlayer  # ambient podmoří (jen na tratích s theme "sea")
@@ -24,6 +29,11 @@ var _amb_on := false
 var _car: Car
 var _rpm := 0.0
 var _gear := 0
+var _prev_speed := 0.0
+var _acc_s := 0.0  # vyhlazené zrychlení (−1 brzdí … 1 zrychluje)
+var _load := 1.0  # zátěž motoru 0.55–1
+var _nitro_v := 0.0  # 0–1, jede se nad max. rychlostí (nitro)
+var _t := 0.0
 var _skid_vol := 0.0
 var _engine_on := false
 ## Po dojetí do cíle (a mimo závod) motor i smyk ztichnou.
@@ -32,7 +42,8 @@ var engine_muted := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for n in ["music_race", "music_menu", "engine", "skid", "wall_hit", "curb", "beep",
+	for n in ["music_race", "music_menu", "engine_0", "engine_1", "engine_2", "engine_3",
+			"skid", "wall_hit", "curb", "beep",
 			"go", "boost", "finish", "click", "metal_hit", "shift", "wind", "cheer",
 			"sea_hum", "glass_creak", "sector", "record"]:
 		var s := load(AUDIO_DIR + n + ".wav") as AudioStreamWAV
@@ -41,15 +52,18 @@ func _ready() -> void:
 			continue
 		_streams[n] = s
 	# Smyčky: hudba, motor a smyk.
-	for n in ["music_race", "music_menu", "engine", "skid", "wind", "sea_hum"]:
+	for n in ["music_race", "music_menu", "engine_0", "engine_1", "engine_2", "engine_3",
+			"skid", "wind", "sea_hum"]:
 		_make_loop(n)
 
 	_music_a = _player(GameSettings.BUS_MUSIC)
 	_music_b = _player(GameSettings.BUS_MUSIC)
 	for i in SFX_VOICES:
 		_sfx.append(_player(GameSettings.BUS_SFX))
-	_engine = _player(GameSettings.BUS_SFX)
-	_engine.stream = _streams.get("engine")
+	for i in ENGINE_LAYER_RPM.size():
+		var ep := _player(GameSettings.BUS_SFX)
+		ep.stream = _streams.get("engine_%d" % i)
+		_engine.append(ep)
 	_skid = _player(GameSettings.BUS_SFX)
 	_skid.stream = _streams.get("skid")
 	_wind = _player(GameSettings.BUS_SFX)
@@ -153,24 +167,58 @@ func attach_car(c: Car) -> void:
 	if _engine_on:
 		_rpm = 0.0
 		_gear = 0
-		if not _engine.playing:
-			_engine.play()
+		for ep in _engine:
+			if not ep.playing:
+				ep.play()
 		if not _skid.playing:
 			_skid.play()
 		_skid.volume_db = -80.0
 		_wind.volume_db = -80.0
 		_wind.play()
 	else:
-		_engine.stop()
+		for ep in _engine:
+			ep.stop()
 		_skid.stop()
 		_wind.stop()
 		_amb.stop()
+
+
+## Nastaví hlasitost a výšku vrstev motoru pro dané otáčky: dvě sousední vrstvy
+## se prolínají (rovnoměrný výkon), ostatní jsou ticho.
+func _update_engine_layers(real_rpm: float, paused: bool) -> void:
+	var n := ENGINE_LAYER_RPM.size()
+	var w: Array[float] = []
+	w.resize(n)
+	w.fill(0.0)
+	if real_rpm <= ENGINE_LAYER_RPM[0]:
+		w[0] = 1.0
+	elif real_rpm >= ENGINE_LAYER_RPM[n - 1]:
+		w[n - 1] = 1.0
+	else:
+		for i in n - 1:
+			var a: float = ENGINE_LAYER_RPM[i]
+			var b: float = ENGINE_LAYER_RPM[i + 1]
+			if real_rpm >= a and real_rpm <= b:
+				var t := (log(real_rpm) - log(a)) / (log(b) - log(a))
+				w[i] = cos(t * PI * 0.5)
+				w[i + 1] = sin(t * PI * 0.5)
+				break
+	# Hlasitost: zátěž + pomalé „dýchání“, nitro je o něco hlasitější.
+	var breathe := 1.0 + 0.10 * sin(_t * 1.9) + 0.06 * sin(_t * 4.3 + 2.0)
+	var loud := (0.5 + 0.4 * _rpm) * (0.6 + 0.4 * _load) * breathe * (1.0 + 0.2 * _nitro_v)
+	for i in n:
+		var ep := _engine[i]
+		ep.pitch_scale = real_rpm / float(ENGINE_LAYER_RPM[i])
+		ep.volume_db = -80.0 if (paused or w[i] < 0.01) else linear_to_db(loud * w[i]) - 7.0
 
 
 func _process(dt: float) -> void:
 	if not _engine_on or _car == null:
 		return
 	var paused := get_tree().paused or engine_muted
+	# Před startem (auto stojí, ovládání ještě vypnuté) je motor úplně ticho; ozve se až po zelené.
+	if _car.frozen and not _car.input.enabled:
+		paused = true
 	if _amb_on:
 		_amb.volume_db = -80.0 if get_tree().paused else -14.0
 	var st := _car.state
@@ -183,17 +231,29 @@ func _process(dt: float) -> void:
 	var target := 0.18 + 0.82 * in_gear if st.speed > 8.0 else 0.0
 	if _car.frozen and not _car.input.enabled:
 		target = 0.05 + 0.04 * sin(Time.get_ticks_msec() * 0.01)  # volnoběh na startu
+	# Zátěž motoru: zrychlení z rozdílu rychlosti (vyhlazené). Při uvolnění plynu / brzdění
+	# otáčky klesnou a motor ztichne, takže se zvuk nelepí na jednu výšku.
+	var acc := (st.speed - _prev_speed) / maxf(dt, 0.0001)
+	_prev_speed = st.speed
+	_acc_s = lerpf(_acc_s, clampf(acc / 250.0, -1.0, 1.0), 1.0 - exp(-4.0 * dt))
+	var lift := clampf(-_acc_s, 0.0, 1.0)
+	var nitro := clampf((ratio - 1.0) / 0.12, 0.0, 1.0)
+	_load = lerpf(_load, 1.0 - 0.45 * lift, 1.0 - exp(-5.0 * dt))
+	_nitro_v = lerpf(_nitro_v, nitro, 1.0 - exp(-6.0 * dt))
+	target = clampf(target - 0.22 * lift, 0.0, 1.0)
 	_rpm = lerpf(_rpm, target, 1.0 - exp(-(10.0 if g == _gear else 22.0) * dt))
 	if g > _gear and st.speed > 100.0 and not paused:
 		sfx("shift", -14.0, randf_range(0.95, 1.1))
 	_gear = g
 	_wind.volume_db = -80.0 if paused else linear_to_db(clampf(ratio * ratio, 0.0, 1.0) + 0.001) - 12.0
 	_wind.pitch_scale = 0.8 + 0.5 * ratio
-	var rpm_pitch := lerpf(0.7, 2.0, _rpm) * (0.92 if _amb_on else 1.0)  # pod vodou o něco hlouběji
-	_engine.pitch_scale = rpm_pitch
-	var loud := 0.55 + 0.45 * _rpm
-	var vol := linear_to_db(loud) - 7.0
-	_engine.volume_db = -80.0 if paused else vol
+	var real_rpm := lerpf(ENGINE_RPM_MIN, ENGINE_RPM_MAX, _rpm) * (0.92 if _amb_on else 1.0)  # pod vodou o něco hlouběji
+	# Pomalé kolísání otáček (několik nesouměrných vln), nejvíc při vysokých otáčkách,
+	# kde by jinak motor držel jeden tón; nitro přidá výšku.
+	_t += dt
+	var wob := sin(_t * 2.3) * 0.020 + sin(_t * 5.1 + 1.7) * 0.012 + sin(_t * 0.7 + 0.4) * 0.025
+	real_rpm *= 1.0 + wob * (0.5 + 0.8 * _rpm) * (0.4 + 0.6 * _load) + 0.04 * _nitro_v
+	_update_engine_layers(real_rpm, paused)
 	# Smyk: hlasitost podle míry skluzu, jen při pohybu.
 	var want := 0.0
 	if st.is_sliding and st.speed > 150.0 and not _car.frozen:

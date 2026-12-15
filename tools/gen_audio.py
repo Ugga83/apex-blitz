@@ -290,6 +290,47 @@ def engine():
     return np.tanh(sig * 1.7) * 0.85
 
 
+def engine_layers():
+    """Motor formule po vrstvach: 4 smycky pri ruznych otackach (V6, 3 zazehy na otacku).
+    Vyfukove rezonance jsou pevne v Hz, meni se jen frekvence zazehu, takze se
+    s otackami meni i barva zvuku (ne jen vyska). Hra mezi vrstvami plynule prolina
+    a doladuje vysku (pitch_scale = skutecne otacky / otacky vrstvy).
+    Pocet zazehu je nasobek 6 => 1 s smycka je presne periodicka."""
+    r2 = np.random.default_rng(11)  # vlastni generator: ostatni zvuky se nezmeni
+    out = []
+    for firings in (228, 348, 498, 678):
+        n = SR
+        f_rev = firings / 3.0                      # otacky klikovky v Hz (cele cislo)
+        hi = firings / 678.0                       # 0..1 jak "vysoke" otacky
+        cyl = 1.0 + 0.10 * (1.0 - 0.85 * hi) * np.array([0.0, 0.7, -0.5, 0.35, -0.8, 0.45])
+        jit = 0.25 * (1.0 - 0.8 * hi) * np.array([0.0, 0.6, -0.4, 0.3, -0.7, 0.2])
+        L = int(0.030 * SR)
+        t = np.arange(L) / SR
+        pulse = np.zeros(L)
+        for f, a, d in [(230, 0.9, 520), (520, 1.4, 560), (900, 1.2, 640), (1500, 0.8, 800),
+                        (2700, 0.5, 1000), (4600, 0.3, 1300), (7400, 0.14, 1700),
+                        (11000, 0.05, 2200)]:
+            pulse += a * np.sin(2 * np.pi * f * t + 0.5) * np.exp(-t * d)
+        pulse *= np.minimum(t / 0.00025, 1.0)
+        sig = np.zeros(n)
+        for i in range(firings):
+            c = i % 6
+            start = int(round(i * n / firings + jit[c]))
+            burst = r2.standard_normal(L) * np.exp(-t * 900) * (0.35 + 0.25 * hi)
+            add_wrap(sig, start, (pulse + burst) * cyl[c])
+        tt_ = tt(n)
+        # zakladni otacky klikovky a jeji harmonicke (tenky spodek, formule nema bas)
+        sig += (0.16 * np.sin(2 * np.pi * f_rev * tt_) + 0.09 * np.sin(2 * np.pi * 2 * f_rev * tt_)) * (1.0 - 0.9 * hi) * (228.0 / firings)
+        # sani / hybridni jednotka: syceni a hvizd v radu motoru
+        hiss = fft_filter(r2.standard_normal(n), lambda f: band(f, 2500, 9000))
+        sig += hiss / np.std(hiss) * (0.05 + 0.05 * hi) * np.std(sig)
+        sig += 0.04 * np.std(sig) * np.sin(2 * np.pi * 6 * f_rev * tt_)
+        sig -= np.mean(sig)                      # pulzy davaji stejnosmernou slozku
+        sig = sig / np.std(sig) * 0.30           # stejna hlasitost vsech vrstev
+        out.append(np.tanh(sig * 1.6) * 0.8)
+    return out
+
+
 def loop_noise(seconds, cutoff_lo=None, bright=1.0):
     """Bezešvý šum: crossfade konce na začátek."""
     n = int(seconds * SR)
@@ -508,6 +549,8 @@ def main():
     save("glass_creak", glass_creak())
     save("sector", sector())
     save("record", record())
+    for i, layer in enumerate(engine_layers()):
+        save("engine_%d" % i, layer)
     print("OK ->", os.path.abspath(OUT))
 
 

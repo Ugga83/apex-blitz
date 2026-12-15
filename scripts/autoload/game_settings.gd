@@ -32,6 +32,10 @@ var pilot_name := "Pilot"
 ## Úvodní obrazovka (přihlášení, přezdívka, lakování) proběhla. Nová instalace (bez settings.cfg) = false,
 ## existující soubor bez klíče (starší verze hry) = true, ať se stávajícím hráčům neukáže.
 var onboarded := false
+## Ovládání: 0 = dotyk (palce), 1 = náklon telefonu, 2 = posuvník dole (u 1 a 2 dotyk = brzda).
+var control_mode := 0
+var tilt_range := 0.5  ## citlivost náklonu 0..1 (0 = velký náklon, 1 = malý)
+var tilt_invert := false  ## obrátit směr náklonu (kdyby senzor hlásil opačně)
 var show_online := true  ## ukazovat přátelům, že jsem online
 var push_enabled := true  ## upozornění (předjetí, přátelé, pozvánky do turnaje)
 ## Lakování formule: karoserie, doplňky (křídla, prahy) a přilba / koncové desky.
@@ -87,6 +91,9 @@ func load_settings() -> void:
 	onboarded = bool(cfg.get_value("game", "onboarded", true))
 	push_enabled = bool(cfg.get_value("game", "push_enabled", true))
 	show_online = bool(cfg.get_value("game", "show_online", true))
+	control_mode = clampi(int(cfg.get_value("game", "control_mode", 0)), 0, 2)
+	tilt_range = clampf(float(cfg.get_value("game", "tilt_range", 0.5)), 0.0, 1.0)
+	tilt_invert = bool(cfg.get_value("game", "tilt_invert", false))
 	quality = clampi(int(cfg.get_value("game", "quality", quality)), 0, 2)
 	master = clampf(float(cfg.get_value("audio", "master", master)), 0.0, 1.0)
 	music = clampf(float(cfg.get_value("audio", "music", music)), 0.0, 1.0)
@@ -123,6 +130,9 @@ func save() -> void:
 	cfg.set_value("game", "onboarded", onboarded)
 	cfg.set_value("game", "push_enabled", push_enabled)
 	cfg.set_value("game", "show_online", show_online)
+	cfg.set_value("game", "control_mode", control_mode)
+	cfg.set_value("game", "tilt_range", tilt_range)
+	cfg.set_value("game", "tilt_invert", tilt_invert)
 	cfg.set_value("game", "quality", quality)
 	cfg.set_value("player", "name", pilot_name)
 	cfg.set_value("car", "livery_version", LIVERY_VERSION)

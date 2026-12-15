@@ -152,6 +152,6 @@ func add(time: float, ghost := {}) -> int:
 			"color": GameSettings.color_primary.to_html(false), "ts": Time.get_unix_time_from_system()})
 		entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
 		entries = entries.slice(0, MAX_ENTRIES)
-	else:
+	elif not from_server:
 		entries = _local_season()
 	return index_of(time)

@@ -179,12 +179,23 @@ static func make_snow_texture() -> ImageTexture:
 	noise.frequency = 0.03
 	noise.fractal_octaves = 3
 	var img := noise.get_seamless_image(128, 128)
+	# Jemné vlny (závěje) a třpytky navíc k základnímu šumu.
+	var drift := FastNoiseLite.new()
+	drift.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	drift.frequency = 0.012
+	var dimg := drift.get_seamless_image(128, 128)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 424
 	var out := Image.create_empty(128, 128, false, Image.FORMAT_RGB8)
-	var a := Color(0.96, 0.98, 1.0)
-	var b := Color(0.74, 0.82, 0.93)
+	var a := Color(0.97, 0.985, 1.0)
+	var b := Color(0.72, 0.81, 0.93)
 	for y in 128:
 		for x in 128:
-			out.set_pixel(x, y, a.lerp(b, img.get_pixel(x, y).r))
+			var k := img.get_pixel(x, y).r * 0.55 + dimg.get_pixel(x, y).r * 0.6
+			var c := a.lerp(b, clampf(k - 0.1, 0.0, 1.0))
+			if rng.randf() < 0.012:
+				c = Color(1, 1, 1)  # jiskřičky
+			out.set_pixel(x, y, c)
 	out.generate_mipmaps()
 	return ImageTexture.create_from_image(out)
 

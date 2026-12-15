@@ -73,10 +73,10 @@ const THEMES := {
 	},
 	# Zima: studená obloha a mlha, nízké slunce; zrychlovače ledově modré. (Hory a stromy: _build_snow.)
 	"snow": {
-		"sky_top": Color(0.3, 0.45, 0.7), "sky_horizon": Color(0.82, 0.88, 0.95),
+		"sky_top": Color(0.16, 0.34, 0.68), "sky_horizon": Color(0.9, 0.88, 0.9),
 		"ground_horizon": Color(0.8, 0.86, 0.93), "ground_bottom": Color(0.45, 0.5, 0.6),
 		"ambient": Color(0.75, 0.85, 1.0), "ambient_energy": 0.55,
-		"fog": Color(0.78, 0.85, 0.94), "fog_density": 0.0003,
+		"fog": Color(0.78, 0.85, 0.94), "fog_density": 0.0003, "fog_sky": 0.25,
 		"sun": Color(1.0, 0.9, 0.78), "sun_energy": 1.2, "sun_rot": Vector3(-14.0, 30.0, 0.0),
 		"ground_tint": Color(1, 1, 1), "halo": true, "lamp": Color(1.0, 0.75, 0.4),
 		"runoff": Color(0.85, 0.9, 0.96), "wall": Color(0.2, 0.55, 0.85),
@@ -296,6 +296,7 @@ func _build_environment() -> void:
 	env.fog_light_color = th["fog"]
 	env.fog_density = th["fog_density"]
 	env.fog_sun_scatter = 0.35
+	env.fog_sky_affect = th.get("fog_sky", 1.0)  # mlha nesmí vybělit celou oblohu (zima)
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
 	env.glow_strength = 1.0
@@ -463,9 +464,20 @@ func _build_track() -> void:
 				_p(j, off, -DECK_THICKNESS), outward, Scenery3D.CONCRETE_DARK)
 		# Spodek mostovky (vidět zespodu, když pod ním projíždíš).
 		if _h[i] > 1.5 or _h[j] > 1.5:
+			# U tratě s křížením je spodek nadjezdu světlejší a má dvě řady svítících pásů,
+			# jinak by podjezd byl obrovská tmavá plocha.
+			var under_col: Color = Scenery3D.CONCRETE_DARK
+			if track.bridge_offset >= 0.0:
+				under_col = Color(0.6, 0.65, 0.73)
+				if (i / 3) % 2 == 0:
+					for s: float in [-1.0, 1.0]:
+						var lc := s * (hw * 0.55)
+						_q(neon, _p(i, lc - 0.6, -DECK_THICKNESS - 0.03), _p(i, lc + 0.6, -DECK_THICKNESS - 0.03),
+							_p(j, lc - 0.6, -DECK_THICKNESS - 0.03), _p(j, lc + 0.6, -DECK_THICKNESS - 0.03), -up,
+							Color(0.75, 0.95, 1.0))
 			_q(road, _p(i, -(hw + rw), -DECK_THICKNESS), _p(i, hw + rw, -DECK_THICKNESS),
 				_p(j, -(hw + rw), -DECK_THICKNESS), _p(j, hw + rw, -DECK_THICKNESS), -up,
-				Scenery3D.CONCRETE_DARK)
+				under_col)
 
 	# Zrychlovače (nitro pady) přes celou šířku asfaltu, vzhled podle stylu trati.
 	_build_boost_pads(road, neon)
@@ -727,21 +739,40 @@ func _build_snow() -> void:
 	var placed := 0
 	var tries := 0
 	var lim := track.half_width + track.runoff_width + 70.0
-	while placed < 220 and tries < 8000:
+	# Lesíky: střed shluku mimo trať, kolem něj 6–14 stromů (menší na okrajích) a občas kámen.
+	while placed < 320 and tries < 12000:
 		tries += 1
-		var q := Vector3(lo.x + rng.randf() * span, 0.0, lo.z + rng.randf() * span)
-		var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
-		var best := INF
+		var cq := Vector3(lo.x + rng.randf() * span, 0.0, lo.z + rng.randf() * span)
+		var cp := Vector2(cq.x, cq.z) / PX_TO_M - _origin
+		var cbest := INF
 		for k in range(0, _pts.size(), 2):
-			best = minf(best, _pts[k].distance_squared_to(p2))
-		if best < lim * lim or best > 3000.0 * 3000.0:
+			cbest = minf(cbest, _pts[k].distance_squared_to(cp))
+		if cbest < (lim + 20.0) * (lim + 20.0) or cbest > 2500.0 * 2500.0:
 			continue
-		if placed % 6 == 5:
-			Scenery3D.rock_c(peaks, q, rng, rng.randf_range(3.0, 10.0), rng.randf_range(2.0, 7.0),
+		var grove := rng.randi_range(6, 14)
+		var gr := rng.randf_range(18.0, 40.0)
+		for g in grove:
+			var a2 := rng.randf() * TAU
+			var rr := gr * sqrt(rng.randf())
+			var q := cq + Vector3(cos(a2), 0.0, sin(a2)) * rr
+			var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
+			var best := INF
+			for k in range(0, _pts.size(), 2):
+				best = minf(best, _pts[k].distance_squared_to(p2))
+			if best < lim * lim:
+				continue
+			Scenery3D.pine(trees, q, rng, rng.randf_range(7.0, 16.0) * (1.15 - 0.5 * rr / gr))
+			placed += 1
+		if rng.randf() < 0.4:
+			Scenery3D.rock_c(peaks, cq, rng, rng.randf_range(3.0, 10.0), rng.randf_range(2.0, 7.0),
 				Color(0.3, 0.34, 0.42), Color(0.6, 0.66, 0.74), Color(0.97, 0.98, 1.0))
-		else:
-			Scenery3D.pine(trees, q, rng, rng.randf_range(7.0, 16.0))
-		placed += 1
+	# Dálná řada vyšších hor v mlze (světlá, modrá); leží daleko za prstencem.
+	for i in 26:
+		var fa := TAU * i / 26.0 + rng.randf_range(-0.1, 0.1)
+		var fpos := _center + Vector3(cos(fa), 0.0, sin(fa)) * (_radius + 1500.0 + rng.randf_range(0.0, 900.0))
+		Scenery3D.rock_c(peaks, fpos, rng, rng.randf_range(350.0, 700.0), rng.randf_range(300.0, 620.0),
+			Color(0.45, 0.55, 0.72), Color(0.66, 0.74, 0.88), Color(1.0, 1.0, 1.0))
+	_build_snow_clouds(rng)
 	for st: SurfaceTool in [peaks, trees]:
 		var m := StandardMaterial3D.new()
 		m.vertex_color_use_as_albedo = true
@@ -751,6 +782,36 @@ func _build_snow() -> void:
 		mi.mesh = st.commit()
 		mi.material_override = m
 		add_child(mi)
+
+
+## Vysoké řídké mraky nad zimní krajinou (zploštělé koule v MultiMesh, bez stínu).
+func _build_snow_clouds(rng: RandomNumberGenerator) -> void:
+	var count := 46
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var sph := SphereMesh.new()
+	sph.radial_segments = 12
+	sph.rings = 6
+	mm.mesh = sph
+	mm.instance_count = count
+	for i in count:
+		var ang := TAU * i / count + rng.randf_range(-0.1, 0.1)
+		var d := _radius + rng.randf_range(300.0, 3200.0)
+		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * d
+		pos.y = rng.randf_range(380.0, 620.0)
+		var w := rng.randf_range(260.0, 620.0)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(
+			Vector3(w, w * rng.randf_range(0.12, 0.2), w * rng.randf_range(0.5, 0.9))).rotated(Vector3.UP, rng.randf() * TAU), pos))
+	var cm := StandardMaterial3D.new()
+	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cm.albedo_color = Color(1.0, 1.0, 1.0, 0.55)
+	cm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var cmi := MultiMeshInstance3D.new()
+	cmi.multimesh = mm
+	cmi.material_override = cm
+	cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cmi)
 
 
 # --- Další prostředí: Sky Bridge, Jungle, Orbital, Grid -----------------------

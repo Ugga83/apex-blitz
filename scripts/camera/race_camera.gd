@@ -25,6 +25,7 @@ const PX_TO_M := 0.1
 @export var fov_slow := 68.0
 @export var fov_fast := 88.0
 @export var brake_fov_in := 4.0
+@export var nitro_fov_kick := 7.0
 
 @export_group("Vyhlazení")
 @export var yaw_sharpness := 4.0
@@ -45,6 +46,7 @@ var _lead := 0.0
 var _dist := 8.0
 var _height := 3.0
 var _shake := 0.0
+var _nitro_k := 0.0
 var _ground := 0.0  # vyhlazená výška vozovky pod autem (m)
 var _rng := RandomNumberGenerator.new()
 
@@ -73,6 +75,9 @@ func _physics_process(dt: float) -> void:
 	var want_fov := lerpf(fov_slow, fov_fast, smoothstep(0.0, 1.0, ratio))
 	if s.is_braking:
 		want_fov -= brake_fov_in
+	# Nitro: krátké rozšíření záběru (pocit zrychlení).
+	_nitro_k = lerpf(_nitro_k, 1.0 if target.last_input.boost and not target.frozen else 0.0, _k(5.0, dt))
+	want_fov += nitro_fov_kick * _nitro_k
 	fov = lerpf(fov, want_fov, _k(fov_sharpness, dt))
 
 	var trk := target.track as SplineTrack
@@ -82,8 +87,10 @@ func _physics_process(dt: float) -> void:
 	_place()
 
 	_shake = move_toward(_shake, 0.0, shake_decay * dt * max_shake)
-	h_offset = _rng.randf_range(-1.0, 1.0) * _shake
-	v_offset = _rng.randf_range(-1.0, 1.0) * _shake
+	# Jemné chvění při vysoké rychlosti a nitru (nikdy při stání).
+	var rumble := pow(clampf(ratio, 0.0, 1.3), 3.0) * 0.012 + _nitro_k * 0.02
+	h_offset = _rng.randf_range(-1.0, 1.0) * (_shake + rumble)
+	v_offset = _rng.randf_range(-1.0, 1.0) * (_shake + rumble)
 
 
 ## 0..1 – síla otřesu (náraz, obrubník).
@@ -102,6 +109,7 @@ func snap_to_target() -> void:
 	_ground = (trk.get_height(target.get_track_sample().progress) + trk.bank_lift(target.get_track_sample().progress)) if trk != null else 0.0
 	fov = fov_slow
 	_shake = 0.0
+	_nitro_k = 0.0
 	h_offset = 0.0
 	v_offset = 0.0
 	_place()

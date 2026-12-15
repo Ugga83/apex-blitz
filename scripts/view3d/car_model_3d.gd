@@ -16,6 +16,7 @@ var _track: SplineTrack
 var _flames: Array[CPUParticles3D] = []
 var _smokes: Array[CPUParticles3D] = []
 var _sparks: CPUParticles3D
+var _shadow: MeshInstance3D
 ## 0..1 – síla boostu (zvětší plameny z výfuků); nastavuje sandbox.
 var boost := 0.0
 var _rim_color := Color(0.12, 0.12, 0.14)
@@ -149,6 +150,7 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	_rim_color = Color(0.12, 0.12, 0.14)
 	_accent_color = accent
 	_build_effects()
+	_build_blob_shadow()
 	# Kola: zadní širší, přední se natáčejí.
 	for side: float in [-1.0, 1.0]:
 		_wheel(Vector3(-1.45, 0.36, 0.95 * side), 0.36, 0.4, false)
@@ -222,6 +224,9 @@ func preview_flames() -> void:
 
 ## Pro statický náhled (garáž/menu): odstraní částice plamenů a kouře.
 func strip_effects() -> void:
+	if _shadow != null:
+		_shadow.queue_free()
+		_shadow = null
 	for n in _flames + _smokes:
 		n.queue_free()
 	if _sparks != null:
@@ -237,6 +242,36 @@ func snap() -> void:
 	_prev_fs = 0.0
 	sync_to_car(0.0)
 	reset_physics_interpolation()
+
+
+## Měkký stín pod autem (levný „blob“ – funguje na všech tématech i bez stínů slunce).
+func _build_blob_shadow() -> void:
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0, 0, 0, 0.62))
+	grad.set_color(1, Color(0, 0, 0, 0.0))
+	grad.add_point(0.55, Color(0, 0, 0, 0.35))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 64
+	tex.height = 64
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = tex
+	mat.disable_fog = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var quad := QuadMesh.new()
+	quad.size = Vector2(5.4, 3.0)  # x = délka vozu, y -> příčně
+	_shadow = MeshInstance3D.new()
+	_shadow.mesh = quad
+	_shadow.material_override = mat
+	_shadow.rotation_degrees = Vector3(-90, 0, 0)
+	_shadow.position = Vector3(0.0, 0.05, 0.0)
+	_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shadow)
 
 
 func _physics_process(dt: float) -> void:

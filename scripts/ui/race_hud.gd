@@ -152,8 +152,6 @@ func _draw() -> void:
 	_draw_timer()
 	_draw_run_panel()
 	_draw_speed_panel(vp)
-	if GameSettings.control_mode == 2 and not finished:
-		_draw_slider(vp)
 	if _show_table and not finished:
 		_draw_table(_table_rect(vp * 0.5, vp), -1)
 	if _flash_t > 0.0 and not finished:
@@ -192,21 +190,6 @@ func show_sector(idx: int, split: float, delta: float) -> void:
 
 
 ## Barevný záblesk přes celou obrazovku: závoj + zářivé okraje, rychle doznívá.
-## Posuvník řízení (ovládání „Posuvník dole“): pruh se značkou středu a palcem.
-func _draw_slider(vp: Vector2) -> void:
-	var r := CarInput.slider_rect(vp)
-	var active: bool = car.input.slider_active
-	var cy := r.get_center().y
-	var bar := Rect2(r.position.x, cy - 7.0, r.size.x, 14.0)
-	draw_rect(bar, Color(0.02, 0.05, 0.1, 0.55 if active else 0.35))
-	draw_rect(bar, Color(0.21, 0.82, 0.94, 0.8 if active else 0.45), false, 2.0)
-	draw_line(Vector2(r.get_center().x, cy - 22.0), Vector2(r.get_center().x, cy + 22.0), Color(1, 1, 1, 0.5), 2.0)
-	var kx := r.get_center().x + float(car.input.slider_value) * r.size.x * 0.5
-	var col := Color(0.99, 0.55, 0.12) if active else Color(0.21, 0.82, 0.94)
-	draw_circle(Vector2(kx, cy), 34.0, Color(col, 0.85 if active else 0.55))
-	draw_arc(Vector2(kx, cy), 34.0, 0.0, TAU, 32, Color(1, 1, 1, 0.7), 2.0)
-
-
 func _draw_flash(vp: Vector2) -> void:
 	var k := _flash_k * _flash_t * _flash_t
 	draw_rect(Rect2(Vector2.ZERO, vp), Color(_flash_col, 0.30 * k))

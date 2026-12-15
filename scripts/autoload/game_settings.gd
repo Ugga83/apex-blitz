@@ -91,7 +91,7 @@ func load_settings() -> void:
 	onboarded = bool(cfg.get_value("game", "onboarded", true))
 	push_enabled = bool(cfg.get_value("game", "push_enabled", true))
 	show_online = bool(cfg.get_value("game", "show_online", true))
-	control_mode = clampi(int(cfg.get_value("game", "control_mode", 0)), 0, 2)
+	control_mode = clampi(int(cfg.get_value("game", "control_mode", 0)), 0, 1)
 	tilt_range = clampf(float(cfg.get_value("game", "tilt_range", 0.5)), 0.0, 1.0)
 	tilt_invert = bool(cfg.get_value("game", "tilt_invert", false))
 	quality = clampi(int(cfg.get_value("game", "quality", quality)), 0, 2)

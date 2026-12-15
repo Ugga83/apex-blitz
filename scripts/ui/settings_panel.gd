@@ -46,7 +46,7 @@ func _ready() -> void:
 	right.add_child(UiKit.label("OVLÁDÁNÍ", 20, UiKit.DIM))
 	if OS.has_feature("mobile"):
 		var ctl := OptionButton.new()
-		for n: String in ["Dotyk (palce)", "Náklon telefonu", "Posuvník dole"]:
+		for n: String in ["Dotyk (palce)", "Náklon telefonu"]:
 			ctl.add_item(n)
 		ctl.selected = GameSettings.control_mode
 		ctl.focus_mode = Control.FOCUS_NONE
@@ -55,14 +55,10 @@ func _ready() -> void:
 		var tilt_box := VBoxContainer.new()
 		tilt_box.add_theme_constant_override("separation", 8)
 		tilt_box.visible = GameSettings.control_mode == 1
-		var slider_hint := UiKit.label("Posouvej palec doleva a doprava po pruhu dole. Dotek jinde na displeji brzdí.", 15, UiKit.DIM)
-		slider_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		slider_hint.visible = GameSettings.control_mode == 2
 		ctl.item_selected.connect(func(i: int) -> void:
 			AudioManager.click()
 			GameSettings.control_mode = i
 			tilt_box.visible = i == 1
-			slider_hint.visible = i == 2
 			GameSettings.save())
 		right.add_child(ctl)
 		tilt_box.add_child(_slider("Citlivost náklonu", GameSettings.tilt_range,
@@ -73,7 +69,6 @@ func _ready() -> void:
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tilt_box.add_child(hint)
 		right.add_child(tilt_box)
-		right.add_child(slider_hint)
 	right.add_child(UiKit.label("HRA", 20, UiKit.DIM))
 	right.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))

@@ -1032,22 +1032,22 @@ func _build_aurora() -> void:
 	# Záclony polární záře: kruhový pás okolo scény, výška i jas se vlní.
 	var curtains := _new_st()
 	var segs := 72
-	for b in 3:
-		var rad := _radius + 700.0 + b * 400.0
+	for b in 4:
+		var rad := _radius + 450.0 + b * 260.0
 		var ph := rng.randf() * TAU
-		var low := 40.0 + b * 30.0
+		var low := 60.0 + b * 35.0
 		for s in segs:
 			var a0 := TAU * s / segs
 			var a1 := TAU * (s + 1) / segs
 			var p0 := _center + Vector3(cos(a0), 0.0, sin(a0)) * rad
 			var p1 := _center + Vector3(cos(a1), 0.0, sin(a1)) * rad
-			var h0 := 200.0 + 110.0 * sin(a0 * 3.0 + ph) + 40.0 * sin(a0 * 11.0 + b)
-			var h1 := 200.0 + 110.0 * sin(a1 * 3.0 + ph) + 40.0 * sin(a1 * 11.0 + b)
-			var al0 := clampf(0.95 * (0.45 + 0.55 * sin(a0 * 5.0 + ph * 1.7)), 0.0, 1.0)
-			var al1 := clampf(0.95 * (0.45 + 0.55 * sin(a1 * 5.0 + ph * 1.7)), 0.0, 1.0)
+			var h0 := 330.0 + 150.0 * sin(a0 * 3.0 + ph) + 50.0 * sin(a0 * 11.0 + b)
+			var h1 := 330.0 + 150.0 * sin(a1 * 3.0 + ph) + 50.0 * sin(a1 * 11.0 + b)
+			var al0 := clampf(1.1 * (0.6 + 0.4 * sin(a0 * 5.0 + ph * 1.7)), 0.0, 1.0)
+			var al1 := clampf(1.1 * (0.6 + 0.4 * sin(a1 * 5.0 + ph * 1.7)), 0.0, 1.0)
 			var g0 := Color(0.2, 1.0, 0.55, al0)
 			var g1 := Color(0.2, 1.0, 0.55, al1)
-			var t0 := Color(0.6, 0.3, 1.0, 0.0)
+			var t0 := Color(0.6, 0.3, 1.0, 0.25)
 			var a := p0 + Vector3.UP * low
 			var bb := p1 + Vector3.UP * low
 			var c := p0 + Vector3.UP * (low + h0)
@@ -1745,7 +1745,7 @@ func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
 	var inner := Color(0.16, 0.17, 0.2)
 	var inner_hi := Color(0.3, 0.31, 0.36)
 	var outer := Color(0.36, 0.34, 0.33)
-	var rib := Scenery3D.CONCRETE_DARK
+	var rib := Color(0.5, 0.5, 0.56)
 	var portal := Scenery3D.CONCRETE
 	var w_in := (track.half_width + track.runoff_width) + 12.0   # px (vnitřní poloosa)
 	var w_out := w_in + 14.0
@@ -1780,14 +1780,16 @@ func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
 				st_quad(st, i, j, a0, a1, w_out, h_out, out, outer)
 			# Svítidla: dvě řady pod stropem.
 			for am: float in [PI * 0.36, PI * 0.64]:
-				var wd := 0.05
+				if k % 2 == 1:
+					continue
+				var wd := 0.028
 				var pa := _tun_pt(i, am - wd, w_in - 4.0, h_in - 0.1)
 				var pb := _tun_pt(i, am + wd, w_in - 4.0, h_in - 0.1)
 				var pc := _tun_pt(j, am - wd, w_in - 4.0, h_in - 0.1)
 				var pd := _tun_pt(j, am + wd, w_in - 4.0, h_in - 0.1)
 				Scenery3D.quad(neon, pa, pb, pc, pd, Vector3.DOWN, lamp, lamp)
 			# Žebro každý 5. prstenec.
-			if k % 5 == 0:
+			if k % 4 == 0:
 				for s in seg:
 					var a0 := PI * s / seg
 					var a1 := PI * (s + 1) / seg

@@ -139,6 +139,165 @@ static func make_checker_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## Obecný hranol/komolý kužel mezi dvěma body (kruhový nebo eliptický průřez, `squash` = (svisle, vodorovně)).
+## Barva vrcholu se mění od `cb` (spodek průřezu) po `ct` (vršek). r1 <= 0 = špička.
+static func tube(st: SurfaceTool, p0: Vector3, p1: Vector3, r0: float, r1: float, sides: int,
+		cb: Color, ct: Color, squash := Vector2.ONE, cap0 := false, cap1 := false) -> void:
+	var dir := (p1 - p0).normalized()
+	var s := dir.cross(Vector3.UP)
+	if s.length() < 0.01:
+		s = dir.cross(Vector3.RIGHT)
+	s = s.normalized()
+	var u := s.cross(dir).normalized()
+	var a0: Array[Vector3] = []
+	var a1: Array[Vector3] = []
+	var cols: Array[Color] = []
+	for i in sides:
+		var a := TAU * i / sides
+		var ca := cos(a)
+		var sa := sin(a)
+		a0.append(p0 + s * (ca * r0 * squash.y) + u * (sa * r0 * squash.x))
+		a1.append(p1 + s * (ca * r1 * squash.y) + u * (sa * r1 * squash.x))
+		cols.append(cb.lerp(ct, (sa + 1.0) * 0.5))
+	for i in sides:
+		var j := (i + 1) % sides
+		var cen := (a0[i] + a0[j] + a1[i] + a1[j]) * 0.25
+		var axis := p0 + dir * (cen - p0).dot(dir)
+		if r1 <= 0.0005:
+			var nr := (a0[j] - a0[i]).cross(p1 - a0[i]).normalized()
+			if nr.dot((a0[i] + a0[j]) * 0.5 - axis) < 0.0:
+				nr = -nr
+			tri(st, a0[i], a0[j], p1, nr, cols[i], cols[j], ct)
+		else:
+			var n2 := (a0[j] - a0[i]).cross(a1[i] - a0[i]).normalized()
+			if n2.dot(cen - axis) < 0.0:
+				n2 = -n2
+			tri(st, a0[i], a0[j], a1[i], n2, cols[i], cols[j], cols[i])
+			tri(st, a0[j], a1[j], a1[i], n2, cols[j], cols[j], cols[i])
+	if cap1 and r1 > 0.0005:
+		for i in sides:
+			tri(st, p1, a1[i], a1[(i + 1) % sides], dir, ct, cols[i], cols[(i + 1) % sides])
+	if cap0:
+		for i in sides:
+			tri(st, p0, a0[i], a0[(i + 1) % sides], -dir, cb, cols[i], cols[(i + 1) % sides])
+
+
+## Rovný kužel se špičkou nahoře; poloměr patní kružnice se lehce chvěje (organický tvar), strany mají mírně jiný odstín.
+static func cone(st: SurfaceTool, base: Vector3, r: float, h: float, sides: int, cb: Color, ct: Color,
+		rng: RandomNumberGenerator, jit := 0.1) -> void:
+	var apex := base + Vector3.UP * h
+	var rot := rng.randf() * TAU
+	var ring: Array[Vector3] = []
+	for i in sides:
+		var a := rot + TAU * i / sides
+		var rr := r * (1.0 + rng.randf_range(-jit, jit))
+		ring.append(base + Vector3(cos(a) * rr, rng.randf_range(-jit, jit) * h * 0.25, sin(a) * rr))
+	for i in sides:
+		var j := (i + 1) % sides
+		var nr := (ring[j] - ring[i]).cross(apex - ring[i]).normalized()
+		var mid := (ring[i] + ring[j]) * 0.5
+		if nr.dot(mid - base) < 0.0:
+			nr = -nr
+		var sh := rng.randf_range(0.92, 1.06)
+		tri(st, ring[i], ring[j], apex, nr, cb * sh, cb * sh, ct)
+
+
+## Nepravidelná „koule“ (koruna stromu): pól, tři kruhy a pól, každý vrchol lehce posunutý.
+static func blob(st: SurfaceTool, c: Vector3, rx: float, ry: float, rz: float, cb: Color, ct: Color,
+		rng: RandomNumberGenerator, sides := 6, jit := 0.14) -> void:
+	var lats: Array[float] = [-0.55, 0.3, 1.0]  # sin(šířky) kruhů
+	var rings: Array = []
+	for k in lats.size():
+		var y := lats[k]
+		var rr := sqrt(maxf(1.0 - y * y, 0.0))
+		var row: Array[Vector3] = []
+		var rot := k * 0.5 + rng.randf() * 0.3
+		for i in sides:
+			var a := rot + TAU * i / sides
+			var f := 1.0 + rng.randf_range(-jit, jit)
+			row.append(c + Vector3(cos(a) * rx * rr * f, y * ry * f, sin(a) * rz * rr * f))
+		rings.append(row)
+	var bottom := c + Vector3(0.0, -ry * 0.9, 0.0)
+	var top := c + Vector3(0.0, ry * 1.0, 0.0)
+	var shade := func(p: Vector3) -> Color:
+		return cb.lerp(ct, clampf((p.y - c.y) / (2.0 * ry) + 0.5, 0.0, 1.0)) * rng.randf_range(0.94, 1.06)
+	for i in sides:
+		var j := (i + 1) % sides
+		var r0: Array = rings[0]
+		var r1: Array = rings[1]
+		var r2: Array = rings[2]
+		_blob_tri(st, c, bottom, r0[i], r0[j], shade)
+		_blob_tri(st, c, r0[i], r1[i], r0[j], shade)
+		_blob_tri(st, c, r0[j], r1[i], r1[j], shade)
+		_blob_tri(st, c, r1[i], r2[i], r1[j], shade)
+		_blob_tri(st, c, r1[j], r2[i], r2[j], shade)
+		_blob_tri(st, c, r2[i], top, r2[j], shade)
+
+
+static func _blob_tri(st: SurfaceTool, c: Vector3, a: Vector3, b: Vector3, d: Vector3, shade: Callable) -> void:
+	var nr := (b - a).cross(d - a).normalized()
+	if nr.dot((a + b + d) / 3.0 - c) < 0.0:
+		nr = -nr
+	tri(st, a, b, d, nr, shade.call(a), shade.call(b), shade.call(d))
+
+
+## Hora s hřebeny: prstence poloměrů se šumem po obvodu, strmý vrchol, skála dole a sníh nad `snow_line`
+## (0–1 výšky; sníh se na příkrých stěnách ztrácí, takže vzniknou skalní žlaby). `c_light` = barva sněhu / temene.
+static func peak(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, width: float, height: float,
+		c_dark: Color, c_mid: Color, c_light: Color, snow_line := 0.5, sides := 12) -> void:
+	var rings := 7
+	var radius := width * 0.58
+	height = minf(height, width * 0.85)  # žádné jehly: strmost omezena poměrem k šířce
+	var ph: Array[float] = [rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU]
+	var fr: Array[float] = [float(rng.randi_range(2, 3)), float(rng.randi_range(4, 6)), float(rng.randi_range(7, 10))]
+	var lean := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * width * 0.08
+	var grid: Array = []
+	var hs: Array = []
+	for j in rings + 1:
+		var f := float(j) / rings
+		var row: Array[Vector3] = []
+		var hrow: Array[float] = []
+		for i in sides:
+			var a := TAU * i / sides
+			var ridge := 0.5 * sin(a * fr[0] + ph[0]) + 0.3 * sin(a * fr[1] + ph[1]) + 0.2 * sin(a * fr[2] + ph[2])
+			var rr := radius * pow(1.0 - pow(f, 1.5), 0.8) * (1.0 + ridge * 0.32 * (1.0 - f) + rng.randf_range(-0.07, 0.07))
+			var yy := height * pow(f, 1.3) * (1.0 + ridge * 0.12 * f + rng.randf_range(-0.04, 0.04) * f)
+			if j == 0:
+				yy = -height * 0.04
+			if j == rings:
+				rr = 0.0
+				yy = height * 1.0
+			row.append(base + lean * f * f + Vector3(cos(a) * rr, yy, sin(a) * rr))
+			hrow.append(f)
+		grid.append(row)
+		hs.append(hrow)
+	for j in rings:
+		for i in sides:
+			var i2 := (i + 1) % sides
+			var ra: Array = grid[j]
+			var rb: Array = grid[j + 1]
+			if j == rings - 1:
+				_peak_tri(st, base, ra[i], ra[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
+			else:
+				_peak_tri(st, base, ra[i], ra[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
+				_peak_tri(st, base, ra[i2], rb[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
+
+
+static func _peak_tri(st: SurfaceTool, base: Vector3, a: Vector3, b: Vector3, c: Vector3, height: float,
+		c_dark: Color, c_mid: Color, c_light: Color, snow_line: float, rng: RandomNumberGenerator) -> void:
+	var nr := (b - a).cross(c - a).normalized()
+	if nr.y < 0.0:
+		nr = -nr
+	var steep := 1.0 - smoothstep(0.3, 0.8, nr.y)  # 1 = svislá stěna: sníh se neudrží
+	var cols: Array[Color] = []
+	for p: Vector3 in [a, b, c]:
+		var h := clampf((p.y - base.y) / height, 0.0, 1.0)
+		var rock := c_dark.lerp(c_mid, smoothstep(0.0, 0.55, h))
+		var sn := smoothstep(snow_line - 0.08, snow_line + 0.12, h + rng.randf_range(-0.04, 0.04)) * (1.0 - steep * 0.85)
+		cols.append(rock.lerp(c_light, sn))
+	tri(st, a, b, c, nr, cols[0], cols[1], cols[2])
+
+
 ## Kaktus: svislý kmen se dvěma rameny.
 static func cactus(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator) -> void:
 	var g := Color(0.16, 0.38, 0.17)
@@ -152,24 +311,19 @@ static func cactus(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator) -
 		obox(st, base + Vector3(sd * 0.75, y, 0), t, n, 0.25, h * 0.3, 0.25, 0.85, g * 0.8, g)
 
 
-## Jehličnan: kmen a čtyři ustupující patra „větví“ (komolé jehlany) s bílým sněhem na špičkách.
+## Jehličnan: kmen a 5–6 kuželových pater (nepravidelné, tmavší dole, sníh na špičkách).
 static func pine(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var trunk := Color(0.22, 0.14, 0.1)
-	obox(st, base, t, n, height * 0.07, height * 0.22, height * 0.07, 0.9, trunk * 0.8, trunk)
-	var green := Color(0.07, 0.24, 0.17) * rng.randf_range(0.8, 1.25)
+	var trunk := Color(0.24, 0.15, 0.1)
+	tube(st, base, base + Vector3.UP * height * 0.3, height * 0.045, height * 0.03, 5, trunk * 0.7, trunk)
+	var green := Color(0.07, 0.25, 0.17) * rng.randf_range(0.8, 1.25)
 	var snow := Color(0.93, 0.96, 1.0)
-	var y := height * 0.14
-	var w := height * 0.5
-	for i in 4:
-		var h := height * 0.26
-		var yy := yaw + i * 0.5
-		obox(st, base + Vector3.UP * y, Vector3(cos(yy), 0.0, sin(yy)), Vector3(-sin(yy), 0.0, cos(yy)),
-			w, h, w, 0.12, green, green.lerp(snow, 0.55 + 0.1 * i))
-		y += h * 0.7
-		w *= 0.72
+	var tiers := rng.randi_range(5, 6)
+	for i in tiers:
+		var f := float(i) / (tiers - 1)
+		var y := height * (0.1 + 0.62 * f)
+		var th := height * (0.34 - 0.1 * f)
+		var r := height * (0.3 - 0.22 * f) * rng.randf_range(0.92, 1.1)
+		cone(st, base + Vector3.UP * y, r, th, 7, green * 0.78, green.lerp(snow, 0.4 + 0.08 * i), rng, 0.12)
 
 
 ## Textura sněhu s jemným šumem (dlaždicová).
@@ -416,22 +570,98 @@ static func make_boost_texture(p: Dictionary) -> ImageTexture:
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
+## Vodopád: stupňovitá skála z kulatých balvanů a proud vody jako zakřivená stuha, která se po stupních
+## rozlévá, láme přes hrany a dole se rozstřikuje do tůně s pěnou. `dir` míří k trati, `side` podél stěny.
+## Skála jde do `rock`, voda a pěna do `water` (svítící materiál).
+static func waterfall(rock: SurfaceTool, water: SurfaceTool, q: Vector3, dir: Vector3, side: Vector3,
+		width: float, height: float, rng: RandomNumberGenerator) -> void:
+	var rd := Color(0.17, 0.19, 0.15)
+	var rl := Color(0.42, 0.5, 0.31)
+	var tiers := 3
+	var cw := width * 0.2
+	var tops: Array[float] = [height, height * rng.randf_range(0.58, 0.68), height * rng.randf_range(0.25, 0.34), 0.0]
+	var fronts: Array[float] = [-8.0, 6.0, 19.0]
+	# Jádro: stupně jako kvádry a přes ně kulaté balvany, které hrany zaoblí.
+	for i in tiers:
+		var back := -32.0
+		var len := fronts[i] - back
+		Scenery3D.obox(rock, q + dir * (back + len * 0.5), side, dir, width * (1.0 - i * 0.12), tops[i], len, 0.88, rd, rl * 0.9)
+		var nb := 5 + i * 2
+		for k in nb:
+			var sx := (float(k) / (nb - 1) - 0.5) * width * (1.05 - i * 0.1) + rng.randf_range(-2.0, 2.0)
+			if absf(sx) < cw * (0.9 + 0.2 * i) + 4.0:
+				continue  # střed zůstává volný pro proud vody
+			var ry := maxf(tops[i], 6.0) * rng.randf_range(0.28, 0.4)
+			var c := q + dir * (fronts[i] - rng.randf_range(0.0, 4.0)) + side * sx
+			c.y += tops[i] - ry * rng.randf_range(0.3, 0.9)
+			Scenery3D.blob(rock, c, rng.randf_range(7.0, 11.0), ry, rng.randf_range(7.0, 10.0), rd, rl.lerp(Color(0.5, 0.62, 0.34), rng.randf() * 0.6), rng, 9, 0.08)
+	# Boční věnec balvanů u paty a keře na římsách.
+	for sg: float in [-1.0, 1.0]:
+		for k in 3:
+			var c := q + dir * (fronts[2] - 4.0 + k * 3.0) + side * sg * (width * 0.5 + rng.randf_range(0.0, 6.0))
+			Scenery3D.blob(rock, c + Vector3.UP * 2.0, rng.randf_range(6.0, 9.0), rng.randf_range(4.0, 7.0), rng.randf_range(6.0, 9.0), rd, rl, rng, 9, 0.1)
+	for i in 2:
+		for k in 3:
+			var c := q + dir * (fronts[i] - 5.0) + side * rng.randf_range(-width * 0.4, width * 0.4) + Vector3.UP * (tops[i] + 1.5)
+			Scenery3D.blob(rock, c, rng.randf_range(3.0, 5.0), rng.randf_range(2.0, 3.5), rng.randf_range(3.0, 5.0), Color(0.08, 0.3, 0.1), Color(0.3, 0.62, 0.22), rng, 6, 0.2)
+	# Profil proudu (dopředu, výška): start na skále, přes hranu každého stupně, dopad na další.
+	var prof: Array[Vector2] = [Vector2(fronts[0] - 14.0, tops[0] + 0.9)]
+	for i in tiers:
+		var d0: float = fronts[i]
+		var y0: float = tops[i]
+		var y1: float = tops[i + 1]
+		var drop := y0 - y1
+		prof.append(Vector2(d0 - 0.5, y0 + 0.8))
+		prof.append(Vector2(d0 + 1.2, y0 + 0.1))
+		prof.append(Vector2(d0 + 2.3, y0 - drop * 0.35))
+		prof.append(Vector2(d0 + 2.9, y0 - drop * 0.7))
+		prof.append(Vector2(d0 + 3.6, y1 + 1.0))
+		if i < tiers - 1:
+			prof.append(Vector2(fronts[i + 1] - 6.0, y1 + 0.9))
+	prof.append(Vector2(fronts[tiers - 1] + 7.0, 0.5))
+	var n := prof.size()
+	var strips := 4
+	var pts: Array = []   # [střed, šířka] podle bodu profilu
+	for j in n:
+		var s := float(j) / (n - 1)
+		var wob := sin(s * 9.0 + rng.randf()) * cw * 0.1
+		var wd := cw * (0.75 + 0.55 * s) * (1.0 + 0.0)
+		pts.append([q + dir * prof[j].x + Vector3.UP * prof[j].y + side * wob, wd])
+	for j in n - 1:
+		var a: Array = pts[j]
+		var b: Array = pts[j + 1]
+		var steep := absf(prof[j + 1].y - prof[j].y) / maxf(absf(prof[j + 1].x - prof[j].x), 0.1)
+		var nrm := (dir + Vector3.UP * clampf(1.0 / maxf(steep, 0.2), 0.0, 3.0)).normalized()
+		for k in strips:
+			var u0 := float(k) / strips * 2.0 - 1.0
+			var u1 := float(k + 1) / strips * 2.0 - 1.0
+			var foam := clampf(0.05 + (0.3 if k % 2 == 0 else 0.0) + (0.0 if steep > 0.8 else 0.35), 0.0, 1.0)
+			var cl := Color(0.03, 0.38, 0.9).lerp(Color(0.8, 0.95, 1.0), foam)
+			var cl2 := Color(0.03, 0.38, 0.9).lerp(Color(0.8, 0.95, 1.0), clampf(foam + 0.1, 0.0, 1.0))
+			Scenery3D.quad(water, b[0] + side * b[1] * u0, b[0] + side * b[1] * u1, a[0] + side * a[1] * u0, a[0] + side * a[1] * u1,
+				nrm, cl2, cl)
+	# Pěna a tůně: u paty každého stupně rozstřik, dole široká tůň.
+	for i in tiers:
+		var land := q + dir * (fronts[i] + 3.8) + Vector3.UP * (tops[i + 1] + 0.7)
+		Scenery3D.blob(water, land, cw * 1.1, 1.6, 3.5, Color(0.65, 0.82, 0.92), Color(0.9, 0.97, 1.0), rng, 7, 0.2)
+	var pool := q + dir * (fronts[tiers - 1] + 12.0)
+	Scenery3D.cone(water, pool + Vector3.UP * 0.3, cw * 2.2, 0.5, 14, Color(0.03, 0.28, 0.5), Color(0.08, 0.5, 0.72), rng, 0.12)
+	Scenery3D.blob(water, pool + Vector3.UP * 2.0, cw * 1.3, 3.0, 5.0, Color(0.7, 0.85, 0.93), Color(0.92, 0.98, 1.0), rng, 8, 0.25)
 
-## Strom deštného pralesa: kmen a tři široké ustupující koruny.
+
+## Strom deštného pralesa: štíhlý kmen, kořenové náběhy a husté koruny z několika kopců listí.
 static func jungle_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
 	var trunk := Color(0.28, 0.2, 0.12)
-	obox(st, base, t, n, height * 0.09, height * 0.7, height * 0.09, 0.7, trunk * 0.7, trunk)
+	var top := base + Vector3.UP * height * 0.66
+	tube(st, base, top, height * 0.06, height * 0.028, 5, trunk * 0.65, trunk)
 	var leaf := Color(0.1, 0.38, 0.14) * rng.randf_range(0.8, 1.3)
-	var y := height * 0.5
-	var w := height * 0.7
-	for i in 3:
-		var h := height * 0.22
-		obox(st, base + Vector3.UP * y, t, n, w, h, w, 0.55, leaf * 0.7, leaf.lerp(Color(0.5, 0.8, 0.3), 0.3 + 0.15 * i))
-		y += h * 0.8
-		w *= 0.7
+	var lit := Color(0.5, 0.8, 0.3)
+	for i in 4:
+		var a := rng.randf() * TAU
+		var d := height * (0.0 if i == 0 else rng.randf_range(0.12, 0.3))
+		var c := top + Vector3(cos(a) * d, height * (0.12 if i == 0 else rng.randf_range(-0.05, 0.1)), sin(a) * d)
+		var r := height * rng.randf_range(0.2, 0.3)
+		blob(st, c, r * 1.15, r * 0.7, r * 1.15, leaf * 0.65, leaf.lerp(lit, 0.2 + 0.1 * i), rng, 6, 0.15)
 
 
 ## Textura mřížky (dlaždicová): tmavý podklad se svítícími čarami.
@@ -495,24 +725,21 @@ static func make_petal_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(out)
 
 
-## Strom sakury: tmavý křivý kmen a tři široké růžové koruny.
+## Strom sakury: tmavý kmen s větvemi a 4 kulaté růžové koruny.
 static func sakura_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
 	var trunk := Color(0.25, 0.15, 0.13)
-	obox(st, base, t, n, height * 0.1, height * 0.55, height * 0.1, 0.65, trunk * 0.7, trunk)
+	var top := base + Vector3(rng.randf_range(-0.06, 0.06), 0.0, rng.randf_range(-0.06, 0.06)) * height + Vector3.UP * height * 0.55
+	tube(st, base, top, height * 0.055, height * 0.03, 5, trunk * 0.7, trunk)
 	var pink := Color(1.0, 0.62, 0.76) * rng.randf_range(0.88, 1.08)
-	var y := height * 0.4
-	var w := height * 0.95
-	for i in 3:
-		var h := height * 0.24
-		var yy := yaw + i * 0.7
-		var off := Vector3(rng.randf_range(-0.1, 0.1) * w, 0.0, rng.randf_range(-0.1, 0.1) * w)
-		obox(st, base + Vector3.UP * y + off, Vector3(cos(yy), 0.0, sin(yy)), Vector3(-sin(yy), 0.0, cos(yy)),
-			w, h, w, 0.5, pink * 0.82, pink.lerp(Color(1.0, 0.9, 0.94), 0.25 + 0.15 * i))
-		y += h * 0.75
-		w *= 0.68
+	var light := Color(1.0, 0.9, 0.94)
+	for i in 4:
+		var a := rng.randf() * TAU
+		var d := height * (0.0 if i == 0 else rng.randf_range(0.18, 0.34))
+		var c := top + Vector3(cos(a) * d, height * (0.05 + 0.04 * i) * (1.0 if i > 0 else 1.8), sin(a) * d)
+		if i > 0:
+			tube(st, top - Vector3.UP * height * 0.08, c - Vector3.UP * height * 0.1, height * 0.02, height * 0.012, 4, trunk * 0.7, trunk)
+		var r := height * rng.randf_range(0.26, 0.36)
+		blob(st, c, r, r * 0.75, r, pink * 0.78, pink.lerp(light, 0.35), rng, 6, 0.16)
 
 
 ## Brána torii: dva sloupy, dva příčné trámy a zahnutá stříška. `t` = směr trámu, `n` kolmo na něj.
@@ -581,7 +808,7 @@ static func _vnoise(x: float, y: float, seed_value: int) -> float:
 
 ## Textura zpomalovače (RGBA, barva se přidává přes albedo_color): u = napříč, v = podél trati.
 ## Kluzká skvrna (kaluž / led / olej) je hladká se světlými odlesky, drsná (písek / štěrk / bláto) je zrnitá.
-static func make_slow_texture(kind: int) -> ImageTexture:
+static func make_slow_texture(kind: int, tint: Color = Color(1, 1, 1)) -> ImageTexture:
 	const W := 64
 	const H := 192
 	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
@@ -605,7 +832,14 @@ static func make_slow_texture(kind: int) -> ImageTexture:
 				a *= 0.7 + 0.3 * grain
 				if r > 0.7 and grain < 0.35:
 					a = 0.0  # kameny rozstříklé u okraje
-			img.set_pixel(x, y, Color(lum, lum, lum, clampf(a, 0.0, 1.0)))
+			var col := Color(lum * tint.r, lum * tint.g, lum * tint.b, clampf(a, 0.0, 1.0))
+			# Varovný přerušovaný okraj (oranžový / červený), aby se zpomalovač nepletl se zrychlovačem.
+			var warn_dash := fposmod(float(y) / 12.0, 1.0) < 0.6
+			var ring := smoothstep(0.66, 0.74, r) * smoothstep(0.98, 0.9, r)
+			if warn_dash and ring > 0.0 and a > 0.02:
+				var warn := Color(1.0, 0.45, 0.05) if kind == 0 else Color(0.95, 0.12, 0.08)
+				col = col.lerp(Color(warn.r, warn.g, warn.b, 1.0), ring)
+			img.set_pixel(x, y, col)
 	return ImageTexture.create_from_image(img)
 
 
@@ -617,6 +851,9 @@ static func spectator_mesh() -> ArrayMesh:
 	var w := Color(1, 1, 1)
 	obox(st, Vector3.ZERO, Vector3.RIGHT, Vector3.BACK, 0.5, 1.15, 0.32, 0.82, w, w)
 	obox(st, Vector3(0.0, 1.17, 0.0), Vector3.RIGHT, Vector3.BACK, 0.28, 0.3, 0.28, 0.9, w, w)
+	# Ruce zdvižené po stranách (končí pod výškou hlavy 1,1, aby je shader nebarvil jako pleť).
+	for sx in [-1.0, 1.0]:
+		obox(st, Vector3(sx * 0.33, 0.6, 0.0), Vector3.RIGHT, Vector3.BACK, 0.13, 0.48, 0.13, 1.0, w, w)
 	return st.commit()
 
 

@@ -28,6 +28,7 @@ const CHECKPOINTS := 3
 const CHECKPOINT_COL := Color(0.25, 1.0, 0.55)
 const RUNUP_STEPS := 20  # rozjezd před startem: 20 × 4 m
 const RUNUP_STEP_PX := 40.0
+const RUNOUT_STEPS := 40  # dojezd za cílem: 40 × 4 m
 const ASPHALT_TILE_M := 20.0  # délka jedné dlaždice textury asfaltu (m)
 const SAND := Color(0.78, 0.5, 0.28)
 const TUBE_R := 26.0  # poloměr skleněného tubusu na Undersea (m)
@@ -227,6 +228,7 @@ var _origin := Vector2.ZERO
 var _total := 1.0
 var _radius := 500.0  # poloměr scény okolo středu (m)
 var _center := Vector3.ZERO
+var waterfall_spots: Array = []  # [pozice, směr k trati] (pro snímky)
 var _stand_slots: Array = []  # [střed, tečna, kolmice, strana] každé tribuny (pro diváky)
 var _weather: CPUParticles3D
 var _weather_dir := Vector3.FORWARD
@@ -379,6 +381,13 @@ func _build_track() -> void:
 	if track.open_track and last % STRIDE != 0:
 		_pts.append(baked[last])
 		_pts_off.append(cum[last])
+	# Dojezd za cílem: rovný úsek se zdmi (jen vizuálně, offsety nad délku tratě), aby silnice
+	# nekončila hned za cílovou čárou.
+	if track.open_track and baked.size() > 2:
+		var fwd := (baked[last] - baked[maxi(last - 2, 0)]).normalized()
+		for k in range(1, RUNOUT_STEPS + 1):
+			_pts.append(baked[last] + fwd * RUNUP_STEP_PX * float(k))
+			_pts_off.append(cum[last] + RUNUP_STEP_PX * float(k))
 	var n := _pts.size()
 	if n < 3:
 		return
@@ -399,8 +408,8 @@ func _build_track() -> void:
 		_tan[i] = t
 		_nrm[i] = Vector2(-t.y, t.x)
 		_off[i] = _pts_off[i]
-		_h[i] = track.get_height(maxf(_off[i], 0.0))
-		_bank[i] = track.get_bank(maxf(_off[i], 0.0))
+		_h[i] = track.get_height(clampf(_off[i], 0.0, _total))
+		_bank[i] = track.get_bank(clampf(_off[i], 0.0, _total))
 		lo = lo.min(_pts[i])
 		hi = hi.max(_pts[i])
 	var c2 := (lo + hi) * 0.5 + _origin
@@ -488,8 +497,9 @@ func _build_track() -> void:
 	if track.open_track:
 		_start_line(road, _total, false)
 	_build_pillars(road)
+	_build_start_grid(road)
 	if not _is_sea() and not _theme_is("sky", "space", "grid"):
-		_build_stands(road)
+		_build_stands(road, neon)
 		_build_crowd()
 	_build_gantries(road, neon)
 	_build_lamps(road, neon)
@@ -731,8 +741,8 @@ func _build_snow() -> void:
 				break
 			dist += 60.0
 			pos = _center + dir3 * dist
-		Scenery3D.rock_c(peaks, pos, rng, pw, ph,
-			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0))
+		Scenery3D.peak(peaks, pos, rng, pw, ph,
+			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0), 0.42, 14)
 	# Stromy a kameny podél trati (nikdy na ní ani v dosahu zdí).
 	var lo := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
 	var span := _radius * 2.6
@@ -770,8 +780,8 @@ func _build_snow() -> void:
 	for i in 26:
 		var fa := TAU * i / 26.0 + rng.randf_range(-0.1, 0.1)
 		var fpos := _center + Vector3(cos(fa), 0.0, sin(fa)) * (_radius + 1500.0 + rng.randf_range(0.0, 900.0))
-		Scenery3D.rock_c(peaks, fpos, rng, rng.randf_range(350.0, 700.0), rng.randf_range(300.0, 620.0),
-			Color(0.45, 0.55, 0.72), Color(0.66, 0.74, 0.88), Color(1.0, 1.0, 1.0))
+		Scenery3D.peak(peaks, fpos, rng, rng.randf_range(350.0, 700.0), rng.randf_range(300.0, 620.0),
+			Color(0.45, 0.55, 0.72), Color(0.66, 0.74, 0.88), Color(1.0, 1.0, 1.0), 0.38, 14)
 	_build_snow_clouds(rng)
 	for st: SurfaceTool in [peaks, trees]:
 		var m := StandardMaterial3D.new()
@@ -928,8 +938,8 @@ func _build_jungle() -> void:
 		var ang := TAU * i / 20.0 + rng.randf_range(-0.06, 0.06)
 		var dist := r0 + rng.randf_range(0.0, 700.0)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
-		Scenery3D.rock_c(rocks, pos, rng, rng.randf_range(140.0, 260.0), rng.randf_range(120.0, 260.0),
-			Color(0.1, 0.18, 0.12), Color(0.22, 0.4, 0.22), Color(0.4, 0.62, 0.3))
+		Scenery3D.peak(rocks, pos, rng, rng.randf_range(140.0, 260.0), rng.randf_range(120.0, 260.0),
+			Color(0.1, 0.18, 0.12), Color(0.22, 0.4, 0.22), Color(0.4, 0.62, 0.3), 0.7, 12)
 	# Vodopády: útesy 80–250 m od trati s pruhem vody na straně k trati, tůní a mlhou dole.
 	for q: Vector3 in _scatter(rng, 26, 450.0, 1600.0):
 		var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
@@ -945,13 +955,16 @@ func _build_jungle() -> void:
 		var side := Vector3(-dir.z, 0.0, dir.x)
 		var w := rng.randf_range(50.0, 90.0)
 		var h := rng.randf_range(70.0, 130.0)
-		Scenery3D.obox(rocks, q, side, dir, w, h, 36.0, 0.9, Color(0.12, 0.2, 0.12), Color(0.3, 0.5, 0.25))
-		var face := q + dir * 18.5
-		Scenery3D.obox(falls, face, side, dir, 16.0, h * 0.95, 1.5, 1.0, Color(0.1, 0.55, 1.0), Color(0.35, 0.8, 1.0))
-		Scenery3D.obox(falls, face + dir * 4.0, side, dir, 30.0, 4.0, 14.0, 0.6, Color(0.75, 0.95, 1.0), Color(0.95, 1.0, 1.0))
+		# Skála se tůní sahá ~45 m směrem k trati: od osy musí zůstat aspoň 100 m volných.
+		var q3 := q - dir * maxf(0.0, 100.0 - sqrt(best) * PX_TO_M)
+		Scenery3D.waterfall(rocks, falls, q3, dir, side, w, h * 0.8, rng)
+		waterfall_spots.append([q3, dir])
+		for k in 5:
+			var tp := q3 + dir * rng.randf_range(-10.0, 30.0) + side * (1.0 if k % 2 == 0 else -1.0) * (w * 0.6 + rng.randf_range(5.0, 40.0))
+			Scenery3D.jungle_tree(trees, tp, rng, rng.randf_range(14.0, 28.0))
 	_commit_toon(trees)
 	_commit_toon(rocks)
-	_commit_toon(falls, true)
+	_commit_toon(falls)
 
 
 ## Orbital Loop: hvězdy, Země na obzoru, stanice a prstence u trati.
@@ -1055,8 +1068,8 @@ func _build_sakura() -> void:
 	for i in 18:
 		var ang := TAU * i / 18.0 + rng.randf_range(-0.08, 0.08)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * (r0 + rng.randf_range(0.0, 700.0))
-		Scenery3D.rock_c(peaks, pos, rng, rng.randf_range(180.0, 380.0), rng.randf_range(160.0, 380.0),
-			Color(0.3, 0.33, 0.55), Color(0.5, 0.52, 0.75), Color(0.98, 0.95, 1.0))
+		Scenery3D.peak(peaks, pos, rng, rng.randf_range(180.0, 380.0), rng.randf_range(160.0, 380.0),
+			Color(0.3, 0.33, 0.55), Color(0.5, 0.52, 0.75), Color(0.98, 0.95, 1.0), 0.5, 12)
 	var lim := track.half_width + track.runoff_width + 50.0
 	for q: Vector3 in _scatter(rng, 240, lim, 2500.0):
 		Scenery3D.sakura_tree(trees, q, rng, rng.randf_range(10.0, 24.0))
@@ -1135,8 +1148,8 @@ func _build_aurora() -> void:
 	for i in 30:
 		var ang := TAU * i / 30.0 + rng.randf_range(-0.07, 0.07)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * (r0 + rng.randf_range(0.0, 600.0))
-		Scenery3D.rock_c(peaks, pos, rng, rng.randf_range(120.0, 300.0), rng.randf_range(90.0, 300.0),
-			Color(0.1, 0.18, 0.3), Color(0.3, 0.45, 0.62), Color(0.85, 0.95, 1.0))
+		Scenery3D.peak(peaks, pos, rng, rng.randf_range(120.0, 300.0), rng.randf_range(90.0, 300.0),
+			Color(0.1, 0.18, 0.3), Color(0.3, 0.45, 0.62), Color(0.85, 0.95, 1.0), 0.4, 12)
 	var lim := track.half_width + track.runoff_width + 70.0
 	var n := 0
 	for q: Vector3 in _scatter(rng, 200, lim, 2800.0):
@@ -1616,15 +1629,31 @@ func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 	var t0: Vector3 = f[1]
 	var n0: Vector3 = f[2]
 	var sgn := 1.0 if is_start else -1.0  # start: pruh dopředu; cíl: pruh dozadu (před cílem)
-	Scenery3D.quad(st, _at(o, -a, 0.07), _at(o, a, 0.07), _at(o + 20.0 * sgn, -a, 0.07),
-		_at(o + 20.0 * sgn, a, 0.07), Vector3.UP, WHITE, WHITE)
+	# Šachovnice napříč vozovkou (2 řady) + bílé pruhy před ní.
+	var flat := SurfaceTool.new()
+	flat.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Scenery3D.quad(flat, _at(o, -a, 0.09), _at(o, a, 0.09), _at(o + 36.0 * sgn, -a, 0.09),
+		_at(o + 36.0 * sgn, a, 0.09), Vector3.UP, WHITE, WHITE, Vector2(2.0 * a / 18.0, 2.0))
+	var fmi := MeshInstance3D.new()
+	fmi.mesh = flat.commit()
+	fmi.material_override = _checker_material()
+	add_child(fmi)
+	Scenery3D.quad(st, _at(o - 30.0 * sgn, -a, 0.07), _at(o - 30.0 * sgn, a, 0.07), _at(o - 38.0 * sgn, -a, 0.07),
+		_at(o - 38.0 * sgn, a, 0.07), Vector3.UP, WHITE, WHITE)
 	# Brána: dva sloupy a nad nimi pruh s šachovnicí (samostatný mesh).
 	var post_lat := track.half_width + track.runoff_width * 0.6
 	var h := 7.0
+	var neon_gate := _new_st()
 	for s: float in [-1.0, 1.0]:
 		var p := _at(o, s * post_lat, 0.0)
 		_add_obstacle(o, s * post_lat, 9.0)
 		Scenery3D.obox(st, p, t0, n0, 1.6, h, 1.6, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+	# Příčné ocelové vzpěry mezi sloupy a trámem + svítící lišta (barva podle startu/cíle).
+	var gate_col := Color(1.0, 0.5, 0.1) if is_start else Color(0.3, 1.0, 0.6)
+	for s: float in [-1.0, 1.0]:
+		var p := _at(o, s * post_lat, 0.0)
+		Scenery3D.obox(neon_gate, p - t0 * 0.85, t0, n0, 0.12, h, 0.5, 1.0, gate_col, gate_col)
+		Scenery3D.obox(st, p, t0, n0, 2.6, 1.0, 2.6, 0.8, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
 	var left := _at(o, -post_lat, h)
 	var right := _at(o, post_lat, h)
 	var beam_n := (right - left).normalized()
@@ -1661,16 +1690,87 @@ func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 	var tl := left - Vector3.UP * 1.2 - t0 * 0.9
 	var tr := right - Vector3.UP * 1.2 - t0 * 0.9
 	Scenery3D.quad(chk, bl, br, tl, tr, -t0, WHITE, WHITE, Vector2(8.0, 1.0))
+	var cmi := MeshInstance3D.new()
+	cmi.mesh = chk.commit()
+	cmi.material_override = _checker_material()
+	add_child(cmi)
+	_commit_toon(neon_gate, true)
+	# Nápis nad bránou (čte se při příjezdu, tedy čelem proti směru jízdy).
+	var sign_ctr := _at(o, 0.0, h + 2.6)
+	Scenery3D.obox(st, sign_ctr - Vector3.UP * 1.6, t0, n0, 0.5, 3.2, 16.0, 1.0, Color(0.04, 0.04, 0.07), Color(0.06, 0.06, 0.1))
+	var lb := Label3D.new()
+	lb.text = "START" if is_start else "CÍL"
+	lb.font = UiKit.number_font()
+	lb.font_size = 160
+	lb.pixel_size = 0.016
+	lb.outline_size = 14
+	lb.modulate = gate_col
+	lb.outline_modulate = Color(0.05, 0.03, 0.02)
+	lb.shaded = false
+	lb.double_sided = false
+	lb.position = sign_ctr - t0 * 0.3
+	lb.basis = Basis.looking_at(t0, Vector3.UP)
+	add_child(lb)
+	# Vlajky na tyčích u brány.
+	for s: float in [-1.0, 1.0]:
+		var fp := _at(o, s * (post_lat + 30.0), 0.0)
+		Scenery3D.obox(st, fp, t0, n0, 0.2, 10.0, 0.2, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+		for k in 3:
+			var fc := WHITE if k % 2 == 0 else RED
+			Scenery3D.obox(st, fp + Vector3.UP * (8.2 - k * 1.2) + t0 * 0.15, t0, n0, 2.2, 1.0, 0.06, 1.0, fc, fc)
+
+
+func _checker_material() -> StandardMaterial3D:
 	var cm := StandardMaterial3D.new()
 	cm.albedo_texture = Scenery3D.make_checker_texture()
 	cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	cm.vertex_color_use_as_albedo = true
 	cm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	cm.texture_repeat = true
-	var cmi := MeshInstance3D.new()
-	cmi.mesh = chk.commit()
-	cmi.material_override = cm
-	add_child(cmi)
+	return cm
+
+
+## Rozestavení na startu: rošt (pole + střídavé řady), boxy garáží po straně rozjezdu a nízká zeď.
+## Rozjezd je jen vizuální rovný úsek před offsetem 0 (indexy 0..RUNUP_STEPS-1).
+func _build_start_grid(st: SurfaceTool) -> void:
+	if not track.open_track or _pts_off.size() <= RUNUP_STEPS or _pts_off[0] >= 0.0:
+		return
+	var i0 := RUNUP_STEPS
+	var base := _p(i0, 0.0, 0.0)
+	var fwd := Vector3(_tan[i0].x, 0.0, _tan[i0].y)
+	var nrm := Vector3(_nrm[i0].x, 0.0, _nrm[i0].y)
+	var y := Vector3.UP * 0.075
+	for r in 6:
+		var lat := 0.0 if r == 0 else (3.0 if r % 2 == 1 else -3.0)
+		var c := base + fwd * (-1.0 - 8.0 * r) + nrm * lat
+		_slot_lines(st, c, fwd, nrm, 5.4, 2.7, 0.16, y)
+		if r > 0:
+			# Číslo pozice jako svítící tečky nelze, ale „T“ stopka před boxem zvýrazní řadu.
+			Scenery3D.quad(st, c + fwd * 3.2 - nrm * 0.9 + y, c + fwd * 3.2 + nrm * 0.9 + y,
+				c + fwd * 3.5 - nrm * 0.9 + y, c + fwd * 3.5 + nrm * 0.9 + y, Vector3.UP, WHITE, WHITE)
+	# Garáže (jen vpravo od jízdy): řada boxů za zdí, tmavé vrata + barevný pruh na střeše.
+	var side_lat := (track.half_width + track.runoff_width) + 100.0
+	var hues := [Color(0.9, 0.25, 0.2), Color(0.2, 0.55, 0.95), Color(0.95, 0.75, 0.15), Color(0.3, 0.8, 0.4)]
+	for k in 4:
+		var gi := i0 - 3 * k - 2
+		if gi < 1:
+			break
+		var gp := _p(gi, side_lat / 1.0, 0.0)
+		var gt := Vector3(_tan[gi].x, 0.0, _tan[gi].y)
+		var gn := Vector3(_nrm[gi].x, 0.0, _nrm[gi].y)
+		Scenery3D.obox(st, gp, gt, gn, 11.0, 5.5, 9.0, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+		Scenery3D.obox(st, gp + Vector3.UP * 5.5, gt, gn, 11.4, 0.5, 9.4, 1.0, hues[k], hues[k])
+		Scenery3D.obox(st, gp - gn * 4.55 + Vector3.UP * 0.1, gt, gn, 8.0, 3.8, 0.3, 1.0, Color(0.05, 0.05, 0.08), Color(0.08, 0.08, 0.12))
+		Scenery3D.obox(st, gp - gn * 4.6 + Vector3.UP * 4.1, gt, gn, 8.0, 1.0, 0.2, 1.0, hues[k], hues[k])
+
+
+func _slot_lines(st: SurfaceTool, c: Vector3, f: Vector3, n: Vector3, len: float, wid: float, th: float, y: Vector3) -> void:
+	var hl := len * 0.5
+	var hw := wid * 0.5
+	# Dvě příčné a dvě podélné bílé čáry (U-tvar: zadní strana otevřená).
+	for e: Array in [[-hl, -hw, hl, -hw + th], [-hl, hw - th, hl, hw], [hl - th, -hw, hl, hw]]:
+		Scenery3D.quad(st, c + f * e[0] + n * e[1] + y, c + f * e[0] + n * e[3] + y,
+			c + f * e[2] + n * e[1] + y, c + f * e[2] + n * e[3] + y, Vector3.UP, WHITE, WHITE)
 
 
 ## Betonové pilíře pod zvýšenými úseky.
@@ -1711,10 +1811,19 @@ func _build_pillars(st: SurfaceTool) -> void:
 
 
 ## Tribuny a barevné davy na vnější straně trati (jen u země).
-func _build_stands(st: SurfaceTool) -> void:
+const STAND_ROWS := 6
+const STAND_DEPTH := 1.9
+const STAND_RISE := 1.25
+const STAND_W := 36.0
+
+
+## Tribuny na vnější straně trati (jen u země): stupňovitá sedadla po sekcích, zadní stěna, nosníky,
+## střecha s lištou světel, reklamní panely před první řadou a vlajky.
+func _build_stands(st: SurfaceTool, neon: SurfaceTool) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
 	var count := 14
+	var lamp: Color = _theme()["lamp"]
 	for k in count:
 		var o := _total * (k + 0.3) / count
 		if track.get_height(o) > 1.0 or track.get_height(o - 300.0) > 1.0 \
@@ -1727,15 +1836,46 @@ func _build_stands(st: SurfaceTool) -> void:
 		tan3.y = 0.0
 		tan3 = tan3.normalized()
 		var nrm3 := Vector3(-tan3.z, 0.0, tan3.x)
+		# Trať s křížením: tribuna nesmí stát na jiném úseku téže tratě (most, podjezd).
+		if _near_other_road(base + nrm3 * side * 8.0, o, 30.0):
+			continue
 		_stand_slots.append([base, tan3, nrm3, side])
-		for row in 4:
-			var col := Color.from_hsv(rng.randf(), 0.7, 0.9)
-			Scenery3D.obox(st, base + nrm3 * side * float(row) * 2.2, tan3, nrm3, 36.0,
-				1.4 + row * 1.4, 2.2, 1.0, col.darkened(0.3), col)
-		# Střecha na čtyřech sloupcích.
-		Scenery3D.obox(st, base + nrm3 * side * 3.5 + Vector3.UP * 7.0, tan3, nrm3, 38.0, 0.4,
-			10.0, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
-		# Vlajkové tyče s šachovnicovými prapory.
+		var hue := rng.randf()
+		var col := Color.from_hsv(hue, 0.65, 0.85)
+		var col2 := Color.from_hsv(fposmod(hue + 0.5, 1.0), 0.55, 0.9)
+		var sect := 4
+		var sw := STAND_W / sect
+		for row in STAND_ROWS:
+			var top := STAND_RISE * (row + 1)
+			for q in sect:
+				var c := col if (q + row) % 2 == 0 else col.lerp(col2, 0.55)
+				Scenery3D.obox(st, base + nrm3 * side * float(row) * STAND_DEPTH + tan3 * ((q + 0.5) * sw - STAND_W * 0.5),
+					tan3, nrm3, sw - 0.15, top, STAND_DEPTH, 1.0, c.darkened(0.35), c)
+		# Betonová zadní stěna a schodiště uprostřed.
+		var back := base + nrm3 * side * (STAND_ROWS * STAND_DEPTH)
+		Scenery3D.obox(st, back, tan3, nrm3, STAND_W + 1.0, STAND_RISE * STAND_ROWS + 3.5, 0.6, 1.0,
+			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+		for row in STAND_ROWS:
+			Scenery3D.obox(st, base + nrm3 * side * float(row) * STAND_DEPTH, tan3, nrm3, 1.6, STAND_RISE * (row + 1) + 0.06, STAND_DEPTH + 0.02,
+				1.0, Scenery3D.CONCRETE, Scenery3D.CONCRETE)
+		# Střecha: deska nad řadami, nakloněná přední hrana, 4 sloupy a lišta světel.
+		var roof_y := STAND_RISE * STAND_ROWS + 4.6
+		Scenery3D.obox(st, base + nrm3 * side * (STAND_ROWS * STAND_DEPTH * 0.5 + 0.5) + Vector3.UP * roof_y, tan3, nrm3, STAND_W + 3.0, 0.5,
+			STAND_ROWS * STAND_DEPTH + 3.0, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+		Scenery3D.obox(st, base + nrm3 * side * (-0.6) + Vector3.UP * (roof_y + 0.5), tan3, nrm3, STAND_W + 3.0, 0.9, 0.5, 1.0, col2, col2)
+		Scenery3D.obox(neon, base + nrm3 * side * (-0.35) + Vector3.UP * (roof_y - 0.12), tan3, nrm3, STAND_W - 2.0, 0.12, 0.3, 1.0, lamp, lamp)
+		for q in 4:
+			var cx := (float(q) / 3.0 - 0.5) * (STAND_W + 1.0)
+			Scenery3D.obox(st, base + tan3 * cx + nrm3 * side * (STAND_ROWS * STAND_DEPTH + 0.2), tan3, nrm3, 0.5, roof_y, 0.5, 1.0,
+				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+		# Reklamní panely a zábradlí před první řadou.
+		for q in sect * 2:
+			var pc := Color.from_hsv(rng.randf(), 0.7, 0.9) if q % 3 else Color(0.95, 0.95, 0.95)
+			Scenery3D.obox(st, base - nrm3 * side * 0.9 + tan3 * ((q + 0.5) * STAND_W / (sect * 2) - STAND_W * 0.5), tan3, nrm3,
+				STAND_W / (sect * 2) - 0.1, 1.1, 0.12, 1.0, pc, pc)
+		Scenery3D.obox(st, base - nrm3 * side * 0.75 + Vector3.UP * 1.1, tan3, nrm3, STAND_W, 0.08, 0.08, 1.0,
+			Scenery3D.CONCRETE, Scenery3D.CONCRETE)
+		# Vlajkové tyče s prapory.
 		for q in 4:
 			var po := base - tan3 * 16.0 + tan3 * q * 10.5 - nrm3 * side * 3.0
 			Scenery3D.obox(st, po, tan3, nrm3, 0.25, 6.5, 0.25, 1.0, Scenery3D.CONCRETE_DARK,
@@ -1743,6 +1883,19 @@ func _build_stands(st: SurfaceTool) -> void:
 			var fcol := RED if q % 2 == 0 else Color(0.2, 0.45, 1.0)
 			Scenery3D.obox(st, po + Vector3.UP * 4.6 + tan3 * 0.7, tan3, nrm3, 1.4, 1.6, 0.06,
 				1.0, fcol, fcol)
+
+
+## True, když je v okruhu `r` m od bodu `pos` vozovka úseku vzdáleného od `o` o víc než 600 px
+## (jiný průjezd téže tratě, např. u křížení).
+func _near_other_road(pos: Vector3, o: float, r: float) -> bool:
+	var lim := r + (track.half_width + track.runoff_width) * PX_TO_M
+	for k in _pts.size():
+		if absf(_off[k] - o) < 600.0:
+			continue
+		var q := (_pts[k] + _origin) * PX_TO_M
+		if Vector2(q.x - pos.x, q.y - pos.z).length() < lim:
+			return true
+	return false
 
 
 ## Orientace trati v ujeté vzdálenosti: [střed (m), tečna, kolmice] ve vodorovné rovině.
@@ -1779,6 +1932,31 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 			reach * 2.0, 1.0, CHECKPOINT_COL, CHECKPOINT_COL)
 		Scenery3D.obox(neon, c + Vector3.UP * (h + 1.65) - t * 0.75, t, n, 0.1, 1.5,
 			reach * 2.0 - 1.0, 1.0, CHECKPOINT_COL.darkened(0.55), CHECKPOINT_COL.darkened(0.55))
+		# Svítící čára přes vozovku (kde se měří sektor), šikmé šípy na sloupech, patky a nápis.
+		var aa := track.half_width - track.curb_width
+		Scenery3D.quad(neon, _at(o, -aa, 0.1), _at(o, aa, 0.1), _at(o + 8.0, -aa, 0.1), _at(o + 8.0, aa, 0.1), Vector3.UP,
+			CHECKPOINT_COL.darkened(0.2), CHECKPOINT_COL.darkened(0.2))
+		for sd: float in [-1.0, 1.0]:
+			var pc := c + n * reach * sd
+			Scenery3D.obox(st, pc, t, n, 2.4, 0.9, 2.4, 0.85, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+			for q in 3:
+				Scenery3D.obox(neon, pc - t * 0.66 + Vector3.UP * (2.0 + q * 2.4), t, n, 0.08, 0.9, 0.7, 1.0,
+					CHECKPOINT_COL, CHECKPOINT_COL)
+			Scenery3D.obox(st, pc + Vector3.UP * (h - 1.6) + n * (-sd * 0.4), t, n, 1.5, 1.6, 1.4, 0.9,
+				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+		var lb := Label3D.new()
+		lb.text = "SEKTOR %d" % k
+		lb.font = UiKit.number_font()
+		lb.font_size = 96
+		lb.pixel_size = 0.014
+		lb.outline_size = 10
+		lb.modulate = CHECKPOINT_COL
+		lb.outline_modulate = Color(0.0, 0.08, 0.04)
+		lb.shaded = false
+		lb.double_sided = false
+		lb.position = c + Vector3.UP * (h + 1.65) - t * 0.85
+		lb.basis = Basis.looking_at(t, Vector3.UP)
+		add_child(lb)
 
 
 ## Sloupy veřejného osvětlení se žlutým světlem, střídavě po obou stranách.
@@ -1802,6 +1980,8 @@ func _build_lamps(st: SurfaceTool, neon: SurfaceTool) -> void:
 ## Tunely sprintových tratí (`sprint_features` typu "tunnel"): betonová půlelipsa přes vozovku od `from`
 ## do `to` s žebry, portály na koncích a řadou svítidel pod stropem. Jen vzhled (zeď řeší fyzika).
 func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
+	if _is_sea():
+		return  # v Undersea je trať ve skleněném tubusu, tunely jsou zbytečné
 	var lamp: Color = _theme()["lamp"]
 	var inner := Color(0.16, 0.17, 0.2)
 	var inner_hi := Color(0.3, 0.31, 0.36)
@@ -1956,8 +2136,7 @@ func _build_slow_patches() -> void:
 	for kind in 2:
 		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_texture = Scenery3D.make_slow_texture(kind)
-		mat.albedo_color = look[kind]
+		mat.albedo_texture = Scenery3D.make_slow_texture(kind, look[kind])
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat.roughness = 0.1 if kind == SplineTrack.SLOW_SLICK else 1.0
@@ -1982,24 +2161,24 @@ func _build_crowd() -> void:
 		var t: Vector3 = sl[1]
 		var n: Vector3 = sl[2]
 		var side: float = sl[3]
-		for row in 4:
-			var rb := base + n * side * float(row) * 2.2 + Vector3.UP * (1.4 + row * 1.4)
-			var cnt := 26
+		for row in STAND_ROWS:
+			var rb := base + n * side * (float(row) + 0.5) * STAND_DEPTH + Vector3.UP * (STAND_RISE * (row + 1))
+			var cnt := 30
 			for k in cnt:
 				if rng.randf() < 0.12:
 					continue
-				var p := rb + t * (-17.0 + (k + rng.randf() * 0.7) * 34.0 / cnt) + n * (rng.randf() - 0.5) * 0.9
+				var p := rb + t * (-STAND_W * 0.5 + 1.0 + (k + rng.randf() * 0.7) * (STAND_W - 2.0) / cnt) + n * (rng.randf() - 0.5) * 0.7
 				_add_spectator(rng, xfs, cols, cus, p)
 	for o: float in [START_GATE_PX, _total]:
 		if track.get_height(o) > 1.0:
 			continue
 		for side: float in [-1.0, 1.0]:
-			for row in 3:
-				var lat := side * (track.half_width + track.runoff_width + 55.0 + row * 14.0)
-				for k in 36:
+			for row in 4:
+				var lat := side * (track.half_width + track.runoff_width + 55.0 + row * 12.0)
+				for k in 44:
 					if rng.randf() < 0.15:
 						continue
-					var p := _at(o + (float(k) - 18.0) * 10.5 + rng.randf() * 6.0, lat + (rng.randf() - 0.5) * 6.0, 0.0)
+					var p := _at(o + (float(k) - 22.0) * 9.0 + rng.randf() * 5.0, lat + (rng.randf() - 0.5) * 6.0, 0.0)
 					_add_spectator(rng, xfs, cols, cus, p)
 	if xfs.is_empty():
 		return

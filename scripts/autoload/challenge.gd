@@ -30,6 +30,8 @@ var _fetched_at := 0.0
 # Místní stav.
 var done_day := ""
 var best_today := INF
+## Nejlepší čas dne ještě nepotvrzený serverem (odeslání selhalo) – posílá se znovu.
+var unsent := false
 var streak := 0
 var last_done_num := 0
 
@@ -128,8 +130,32 @@ func fetch() -> void:
 		loaded = true
 		if done_day != day:
 			best_today = INF
+			unsent = false
+		elif unsent and best_today < INF:
+			_post(best_today)
 		updated.emit())
 	if http.request(URL) != OK:
+		http.queue_free()
+
+
+## Odešle nejlepší čas dne; 2xx nebo trvalé odmítnutí (4xx) ho vyřídí, jinak se zkusí znovu.
+func _post(time: float) -> void:
+	var payload := {"day": day, "track": track, "mod": mod, "time": time,
+		"name": GameSettings.pilot_name, "color": GameSettings.color_primary.to_html(false)}
+	var http := HTTPRequest.new()
+	http.timeout = 15.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
+		http.queue_free()
+		if result == HTTPRequest.RESULT_SUCCESS and ((code >= 200 and code < 300) or (code >= 400 and code < 500 and code != 401 and code != 429)):
+			unsent = false
+			_save()
+			if code >= 400:
+				push_warning("Výzva dne: server čas odmítl (%d)" % code)
+		fetch())
+	var headers := Account.auth_headers()
+	headers.append("Content-Type: application/json")
+	if http.request(URL, headers, HTTPClient.METHOD_POST, JSON.stringify(payload)) != OK:
 		http.queue_free()
 
 
@@ -147,18 +173,10 @@ func submit(time: float) -> Dictionary:
 	elif improved:
 		best_today = time
 	_save()
-	var payload := {"day": day, "track": track, "mod": mod, "time": time,
-		"name": GameSettings.pilot_name, "color": GameSettings.color_primary.to_html(false)}
-	var http := HTTPRequest.new()
-	http.timeout = 15.0
-	add_child(http)
-	http.request_completed.connect(func(_r: int, _c: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
-		http.queue_free()
-		fetch())
-	var headers := Account.auth_headers()
-	headers.append("Content-Type: application/json")
-	if http.request(URL, headers, HTTPClient.METHOD_POST, JSON.stringify(payload)) != OK:
-		http.queue_free()
+	if first or improved:
+		unsent = true
+		_save()
+		_post(time)
 	return {"first_today": first, "improved": improved, "streak": streak}
 
 
@@ -181,6 +199,7 @@ func _load() -> void:
 	best_today = float(cfg.get_value("c", "best", INF))
 	streak = int(cfg.get_value("c", "streak", 0))
 	last_done_num = int(cfg.get_value("c", "last_num", 0))
+	unsent = bool(cfg.get_value("c", "unsent", false))
 
 
 func _save() -> void:
@@ -188,5 +207,6 @@ func _save() -> void:
 	cfg.set_value("c", "done_day", done_day)
 	cfg.set_value("c", "best", best_today)
 	cfg.set_value("c", "streak", streak)
+	cfg.set_value("c", "unsent", unsent)
 	cfg.set_value("c", "last_num", last_done_num)
 	cfg.save(FILE)

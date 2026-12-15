@@ -51,8 +51,10 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	_b(body, Vector3(-1.95, 0.15, 0), 0.8, 0.3, 0.9, 0.8, diff, diff)
 	# --- Monokok a nos (klínovitý, bílý pruh nahoře) ---
 	_b(body, Vector3(0.55, 0.14, 0), 2.1, 0.46, 0.78, 0.85, P_lo, P)
-	_b(body, Vector3(1.75, 0.22, 0), 1.4, 0.26, 0.62, 0.55, P_lo, P)
-	_b(body, Vector3(2.35, 0.24, 0), 0.7, 0.16, 0.34, 0.6, P_lo, P)
+	# Zaoblený nos: eliptický průřez se zužuje k přednímu křídlu.
+	Scenery3D.tube(body, Vector3(1.5, 0.36, 0), Vector3(2.75, 0.29, 0), 0.3, 0.1, 12, P_lo, P, Vector2(0.5, 1.0), false, true)
+	for sd: float in [-1.0, 1.0]:
+		_b(body, Vector3(2.5, 0.1, 0.13 * sd), 0.16, 0.2, 0.05, 0.8, carbon, carbon)  # pylony nosu
 	_b(body, Vector3(1.7, 0.485, 0), 1.9, 0.015, 0.26, 0.9, S, S)
 	_b(body, Vector3(2.3, 0.405, 0), 0.5, 0.012, 0.2, 0.8, S, S)
 	for sd: float in [-1.0, 1.0]:
@@ -82,6 +84,20 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	_b(body, Vector3(-1.05, 0.38, 0), 1.7, 0.42, 0.6, 0.45, P_lo, P)
 	_b(body, Vector3(-0.85, 0.805, 0), 1.2, 0.015, 0.16, 1.0, S, S)
 	_b(body, Vector3(-0.7, 0.55, 0.28), 0.5, 0.03, 0.12, 1.0, S, S)
+	# --- Přilba pilota s hledím ---
+	Scenery3D.blob(body, Vector3(0.52, 0.7, 0), 0.15, 0.14, 0.14, A.darkened(0.25), A.lightened(0.15), _helmet_rng(), 8, 0.03)
+	_b(body, Vector3(0.64, 0.72, 0), 0.05, 0.07, 0.17, 1.0, glass, glass)
+	# --- Zavěšení kol (příčná ramena a tlačné tyče) ---
+	for sd: float in [-1.0, 1.0]:
+		for dy: float in [0.0, 0.1]:
+			Scenery3D.tube(body, Vector3(1.6, 0.17 + dy, 0.32 * sd), Vector3(1.43, 0.3 + dy * 0.6, 0.82 * sd), 0.016, 0.016, 4, carbon, carbon)
+			Scenery3D.tube(body, Vector3(1.2, 0.17 + dy, 0.32 * sd), Vector3(1.37, 0.3 + dy * 0.6, 0.82 * sd), 0.016, 0.016, 4, carbon, carbon)
+			Scenery3D.tube(body, Vector3(-1.2, 0.2 + dy, 0.36 * sd), Vector3(-1.4, 0.33 + dy * 0.6, 0.84 * sd), 0.018, 0.018, 4, carbon, carbon)
+			Scenery3D.tube(body, Vector3(-1.7, 0.2 + dy, 0.36 * sd), Vector3(-1.5, 0.33 + dy * 0.6, 0.84 * sd), 0.018, 0.018, 4, carbon, carbon)
+		Scenery3D.tube(body, Vector3(1.4, 0.45, 0.3 * sd), Vector3(1.41, 0.26, 0.8 * sd), 0.014, 0.014, 4, carbon, carbon)
+		# Výfukové koncovky (kov) pod zadním křídlem.
+		var pipe := Color(0.34, 0.3, 0.28)
+		Scenery3D.tube(body, Vector3(-1.75, 0.4, 0.45 * sd), Vector3(-2.33, 0.4, 0.45 * sd), 0.065, 0.085, 8, pipe * 0.5, pipe, Vector2.ONE, true, true)
 	# --- Přední křídlo (karbon, modré klapky, oranžové koncovky) ---
 	_b(body, Vector3(2.6, 0.08, 0), 0.5, 0.035, 2.0, 1.0, carbon, carbon)
 	_b(body, Vector3(2.5, 0.15, 0), 0.36, 0.03, 1.8, 1.0, P, P)
@@ -155,6 +171,12 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	for side: float in [-1.0, 1.0]:
 		_wheel(Vector3(-1.45, 0.36, 0.95 * side), 0.36, 0.4, false)
 		_wheel(Vector3(1.4, 0.34, 0.93 * side), 0.34, 0.34, true)
+
+
+static func _helmet_rng() -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = 7
+	return r
 
 
 ## Kvádr/jehlan karoserie v lokálních osách auta (+X vpřed).
@@ -287,57 +309,50 @@ func _wheel(pos: Vector3, radius: float, width: float, steered: bool) -> void:
 		_front_pivots.append(pivot)
 	var spin := Node3D.new()
 	pivot.add_child(spin)
-	var tyre := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = radius
-	cyl.bottom_radius = radius
-	cyl.height = width
-	cyl.radial_segments = 16
-	tyre.mesh = cyl
-	tyre.material_override = Comic3D.toon(_mat(TYRE))
-	tyre.rotation_degrees.x = 90.0  # osa válce -> podél Z
-	spin.add_child(tyre)
-	# Ráfek a tři dvojité paprsky (vidět točení kola).
-	var rim := MeshInstance3D.new()
-	var rc := CylinderMesh.new()
-	rc.top_radius = radius * 0.68
-	rc.bottom_radius = radius * 0.68
-	rc.height = width + 0.03
-	rc.radial_segments = 16
-	rim.mesh = rc
-	rim.material_override = Comic3D.toon(_metal(_rim_color), false)
-	rim.rotation_degrees.x = 90.0
-	spin.add_child(rim)
-	var ring := MeshInstance3D.new()
-	var rg := CylinderMesh.new()
-	rg.top_radius = radius * 0.74
-	rg.bottom_radius = radius * 0.74
-	rg.height = width + 0.012
-	rg.radial_segments = 20
-	ring.mesh = rg
-	ring.material_override = Comic3D.toon(_mat(_accent_color), false)
-	ring.rotation_degrees.x = 90.0
-	spin.add_child(ring)
-	var hub := MeshInstance3D.new()
-	var hc := CylinderMesh.new()
-	hc.top_radius = radius * 0.62
-	hc.bottom_radius = radius * 0.62
-	hc.height = width + 0.03
-	hc.radial_segments = 20
-	hub.mesh = hc
-	hub.material_override = Comic3D.toon(_metal(_rim_color), false)
-	hub.rotation_degrees.x = 90.0
-	spin.add_child(hub)
+	var out := 1.0 if pos.z > 0.0 else -1.0  # vnější strana kola
+	# Pneumatika: široký slick se zaoblenými rameny (užší boční válce).
+	_cyl(spin, radius, width * 0.78, 0.0, _mat(TYRE), 32)
+	for e: float in [-1.0, 1.0]:
+		_cyl(spin, radius * 0.955, width * 0.14, e * width * 0.43, _mat(TYRE), 32)
+	# Barevný pruh směsi na boku pneumatiky (vnější strana).
+	_cyl(spin, radius * 0.9, 0.012, out * (width * 0.5 + 0.003), _mat(_accent_color), 32)
+	# Tmavý bok pod ráfkem a malý ráfek s hlubokým dnem.
+	_cyl(spin, radius * 0.7, width * 0.7, 0.0, _metal(Color(0.07, 0.07, 0.08)), 28)
+	_cyl(spin, radius * 0.66, 0.02, out * (width * 0.5 + 0.012), _metal(_rim_color), 28)
+	# Vnitřní brzdový kotouč (vidět mezi paprsky).
+	_cyl(spin, radius * 0.5, 0.03, -out * width * 0.2, _metal(Color(0.5, 0.5, 0.55)), 24)
+	# Kryt kola s pěti plochými paprsky a matící uprostřed.
+	var face := out * (width * 0.5 + 0.03)
+	_cyl(spin, radius * 0.48, 0.03, face, _metal(Color(0.1, 0.1, 0.12)), 28)
 	for k in 5:
 		var sp := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(radius * 1.2, 0.045, width + 0.04)
+		bm.size = Vector3(radius * 1.2, radius * 0.16, 0.03)
 		sp.mesh = bm
-		sp.material_override = Comic3D.toon(_metal(Color(0.3, 0.3, 0.34)), false)
-		sp.rotation.z = k * PI / 5.0
+		sp.material_override = Comic3D.toon(_metal(Color(0.36, 0.37, 0.42)), false)
+		sp.rotation.z = k * TAU / 5.0
+		sp.position.z = face + out * 0.02
 		spin.add_child(sp)
+	_cyl(spin, radius * 0.17, 0.05, face + out * 0.03, _mat(_accent_color), 6)
 	_spins.append(spin)
 	_spin_radius.append(radius)
+
+
+## Válec s osou podél Z kola, posunutý o z.
+func _cyl(parent: Node3D, radius: float, height: float, z: float, mat: StandardMaterial3D,
+		segments: int) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = radius
+	c.bottom_radius = radius
+	c.height = height
+	c.radial_segments = segments
+	m.mesh = c
+	m.material_override = Comic3D.toon(mat, false)
+	m.rotation_degrees.x = 90.0
+	m.position.z = z
+	parent.add_child(m)
+	return m
 
 
 func _box(size: Vector3, pos: Vector3, mat: Material) -> void:

@@ -72,6 +72,12 @@ var _adapt_frames := 0
 var _adapt_warm := 3.0
 var _adapt_cap := 1.0
 var _sector_ref := PackedFloat32Array()
+## Přelet tratí před prvním startem (náhled): čas v s, -1 = neběží.
+const FLY_TIME := 7.0
+var _fly_t := -1.0
+var _fly_layer: CanvasLayer
+var _fly_fade: ColorRect
+var _fly_label: Label
 
 
 ## Trať se nastaví PŘED _ready() uzlu Track (rodič dostane _enter_tree dřív než děti _ready).
@@ -174,6 +180,8 @@ func _ready() -> void:
 	race_hud.mod_label = "TURNAJ" if _tournament else "VÝZVA"
 	_refresh_target()
 	race_hud.track_length_m = track.get_length() * 0.1
+	if get_tree().current_scene == self:  # nástroje (snímky, testy) scénu vkládají jinam
+		_start_flyover.call_deferred()
 
 	_restart()
 
@@ -308,6 +316,9 @@ func _physics_process(dt: float) -> void:
 	if _finished:
 		return
 
+	if _fly_t >= 0.0:
+		_update_flyover(dt)
+		return
 	if _countdown > 0.0:
 		_countdown = maxf(_countdown - dt, 0.0)
 		race_hud.countdown = _countdown
@@ -517,7 +528,105 @@ func _update_slow(dt: float) -> void:
 			Haptics.curb(0.8)
 
 
+## Bod na ose trati v metrech (x, výška, z) pro dráhu kamery přeletu.
+func _fly_point(o: float) -> Vector3:
+	var oo := clampf(o, 0.0, track.get_length())
+	var p := track.curve.sample_baked(oo) + track.global_position
+	return Vector3(p.x * 0.1, track.get_height(oo) + track.bank_lift(oo), p.y * 0.1)
+
+
+func _start_flyover() -> void:
+	if _fly_t >= 0.0 or not is_inside_tree():
+		return
+	_fly_t = 0.0
+	$HUD.visible = false
+	_fly_layer = CanvasLayer.new()
+	_fly_layer.layer = 5
+	add_child(_fly_layer)
+	var f := UiKit.number_font()
+	var bar_top := ColorRect.new()
+	bar_top.color = Color(0, 0, 0, 0.85)
+	bar_top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar_top.offset_bottom = 54
+	bar_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_layer.add_child(bar_top)
+	var bar_bot := ColorRect.new()
+	bar_bot.color = Color(0, 0, 0, 0.85)
+	bar_bot.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bar_bot.offset_top = -54
+	bar_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_layer.add_child(bar_bot)
+	var nm := Label.new()
+	nm.text = "%s  ·  %.1f km" % [String(TrackLayouts.info(track.track_id)["name"]).to_upper(), track.get_length() * 0.1 / 1000.0]
+	nm.add_theme_font_override("font", f)
+	nm.add_theme_font_size_override("font_size", 30)
+	nm.add_theme_color_override("font_color", UiKit.NEON_CYAN)
+	nm.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	nm.position = Vector2(28, 8)
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_layer.add_child(nm)
+	_fly_label = Label.new()
+	_fly_label.text = "NÁHLED TRATĚ  ·  klepnutím přeskočíš"
+	_fly_label.add_theme_font_override("font", f)
+	_fly_label.add_theme_font_size_override("font_size", 22)
+	_fly_label.add_theme_color_override("font_color", Color(0.85, 0.88, 1.0, 0.85))
+	_fly_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_fly_label.position = Vector2(28, -42)
+	_fly_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_layer.add_child(_fly_label)
+	_fly_fade = ColorRect.new()
+	_fly_fade.color = Color(0, 0, 0, 1)
+	_fly_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fly_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fly_layer.add_child(_fly_fade)
+	camera.manual = true
+	_update_flyover(0.0)
+
+
+func _update_flyover(dt: float) -> void:
+	_fly_t += dt
+	var u := clampf(_fly_t / FLY_TIME, 0.0, 1.0)
+	var e := lerpf(u, smoothstep(0.0, 1.0, u), 0.6)
+	var o := track.get_length() * e
+	var h := 20.0 + 34.0 * sin(PI * u)
+	var from := _fly_point(o - 320.0) + Vector3.UP * h
+	var to := _fly_point(o + 700.0) + Vector3.UP * 1.0
+	camera.fov = 72.0
+	camera.look_at_from_position(from, to, Vector3.UP)
+	# Zatmívačka: náběh na začátku, zhasnutí na konci.
+	_fly_fade.color.a = maxf(1.0 - _fly_t / 0.6, smoothstep(0.9, 1.0, u))
+	if u >= 1.0:
+		_end_flyover()
+
+
+func _end_flyover() -> void:
+	if _fly_t < 0.0:
+		return
+	_fly_t = -1.0
+	camera.manual = false
+	camera.snap_to_target()
+	$HUD.visible = true
+	if _fly_layer != null:
+		var l := _fly_layer
+		_fly_layer = null
+		var fade := _fly_fade
+		fade.color.a = 1.0
+		var tw := create_tween()
+		tw.tween_property(fade, "color:a", 0.0, 0.5)
+		tw.tween_callback(l.queue_free)
+
+
+func _input(event: InputEvent) -> void:
+	if _fly_t < 0.3:
+		return
+	if (event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.pressed) \
+			or (event is InputEventKey and event.pressed and not event.echo):
+		_end_flyover()
+		get_viewport().set_input_as_handled()
+
+
 func _restart() -> void:
+	_end_flyover()
 	var t0 := Time.get_ticks_usec()
 	car.frozen = true
 	AudioManager.engine_muted = false

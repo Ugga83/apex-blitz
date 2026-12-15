@@ -404,27 +404,62 @@ func _process(dt: float) -> void:
 	_layout()
 
 
+func _sky_col(f: float) -> Color:
+	# f 0 = zenit, 1 = obzor: indigo -> fialová -> růžová -> oranžová.
+	var c0 := Color(0.03, 0.04, 0.13)
+	var c1 := Color(0.27, 0.1, 0.4)
+	var c2 := Color(0.85, 0.28, 0.42)
+	var c3 := Color(1.0, 0.62, 0.3)
+	if f < 0.45:
+		return c0.lerp(c1, f / 0.45)
+	if f < 0.8:
+		return c1.lerp(c2, (f - 0.45) / 0.35)
+	return c2.lerp(c3, (f - 0.8) / 0.2)
+
+
 func _draw() -> void:
-	# Pozadí: poušť při západu slunce (nebe, slunce, tři vrstvy mesas, písek); kreslí se jen
-	# při změně velikosti/stránky, ne každý snímek.
-	var steps := 28
+	# Pozadí: večerní poušť v neonovém stylu (hvězdy, pruhované slunce, siluety hor, mřížka
+	# k obzoru); kreslí se jen při změně velikosti/stránky, ne každý snímek.
 	var hz := size.y * 0.6
-	var top := Color(0.24, 0.3, 0.52)
-	var mid := Color(0.9, 0.5, 0.4)
-	var low := Color(1.0, 0.7, 0.4)
+	var steps := 48
 	for i in steps:
-		var f := float(i) / (steps - 1)
-		var c := top.lerp(mid, smoothstep(0.0, 0.75, f)).lerp(low, smoothstep(0.7, 1.0, f))
-		draw_rect(Rect2(0, hz * i / steps, size.x, hz / steps + 1.0), c)
-	var sun := Vector2(size.x * 0.62, hz - size.y * 0.09)
-	for k in 6:
-		draw_circle(sun, size.y * (0.34 - k * 0.05), Color(1.0, 0.8, 0.5, 0.1 + k * 0.05))
+		draw_rect(Rect2(0, hz * i / steps, size.x, hz / steps + 1.0), _sky_col(float(i) / (steps - 1)))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77
+	for i in 130:
+		var sp := Vector2(rng.randf() * size.x, rng.randf() * hz * 0.62)
+		var a := rng.randf_range(0.25, 0.9) * (1.0 - sp.y / (hz * 0.7))
+		draw_circle(sp, rng.randf_range(0.6, 1.6), Color(0.85, 0.9, 1.0, a))
+	# Slunce se zářivým okolím a vodorovnými pruhy u spodku.
+	var sc := Vector2(size.x * 0.66, hz - size.y * 0.1)
+	var sr := size.y * 0.2
+	for k in 9:
+		draw_circle(sc, sr * (2.1 - k * 0.12), Color(1.0, 0.45, 0.5, 0.025 + k * 0.012))
+	var sun_n := 64
+	for i in sun_n:
+		var f0 := float(i) / sun_n
+		var f1 := float(i + 1) / sun_n
+		var y0 := sc.y - sr + 2.0 * sr * f0
+		var y1 := sc.y - sr + 2.0 * sr * f1
+		if y0 > hz:
+			break
+		var h0 := sqrt(maxf(sr * sr - (y0 - sc.y) * (y0 - sc.y), 0.0))
+		var h1 := sqrt(maxf(sr * sr - (y1 - sc.y) * (y1 - sc.y), 0.0))
+		draw_colored_polygon(PackedVector2Array([Vector2(sc.x - h0, y0), Vector2(sc.x + h0, y0),
+			Vector2(sc.x + h1, y1), Vector2(sc.x - h1, y1)]),
+			Color(1.0, 0.92, 0.45).lerp(Color(1.0, 0.25, 0.55), smoothstep(0.1, 0.95, f0)))
+	var bar_y := sc.y + sr * 0.05
+	var bi := 0
+	while bar_y < hz and bi < 7:
+		var bh := 2.0 + bi * 1.6
+		draw_rect(Rect2(sc.x - sr - 4.0, bar_y, sr * 2.0 + 8.0, bh), _sky_col(bar_y / hz))
+		bar_y += sr * 0.14 + bh
+		bi += 1
+	# Tři vrstvy hor: vzdálené do mlhy, nejbližší téměř černé.
 	var layers := [
-		[Color(0.86, 0.55, 0.4), 0.0, 0.05, 0.13, 0.0],
-		[Color(0.78, 0.4, 0.24), 0.02, 0.08, 0.2, 0.0],
-		[Color(0.55, 0.24, 0.15), 0.05, 0.16, 0.34, 0.62],
+		[Color(0.52, 0.17, 0.38), 0.0, 0.05, 0.13, 0.0],
+		[Color(0.33, 0.11, 0.3), 0.015, 0.08, 0.2, 0.0],
+		[Color(0.16, 0.07, 0.19), 0.04, 0.14, 0.32, 0.62],
 	]
 	for L: Array in layers:
 		var x := -80.0
@@ -438,12 +473,31 @@ func _draw() -> void:
 					Vector2(x + w * 0.22, base - h), Vector2(x + w * 0.78, base - h),
 					Vector2(x + w * 0.84, base - h * 0.7), Vector2(x + w * 0.94, base - h * 0.68),
 					Vector2(x + w, base)]), L[0])
+				# Tenká zářivá hrana na straně ke slunci.
+				draw_line(Vector2(x + w * 0.22, base - h), Vector2(x + w * 0.78, base - h), Color(1.0, 0.5, 0.5, 0.35), 1.5)
 			x += w * rng.randf_range(0.6, 0.95)
-	var sand_top := hz + size.y * 0.04
-	for i in 12:
-		var f := float(i) / 11.0
-		draw_rect(Rect2(0, sand_top + (size.y - sand_top) * i / 12.0, size.x,
-			(size.y - sand_top) / 12.0 + 1.0), Color(0.82, 0.52, 0.3).lerp(Color(0.3, 0.17, 0.16), f))
+	# Země: tmavá s neonovou mřížkou sbíhající se v obzoru.
+	var gy := hz + size.y * 0.04
+	for i in 16:
+		var f := float(i) / 15.0
+		draw_rect(Rect2(0, gy + (size.y - gy) * i / 16.0, size.x, (size.y - gy) / 16.0 + 1.0),
+			Color(0.16, 0.06, 0.2).lerp(Color(0.025, 0.02, 0.06), pow(f, 0.6)))
+	draw_line(Vector2(0, gy), Vector2(size.x, gy), Color(1.0, 0.45, 0.7, 0.8), 2.0)
+	var vp := Vector2(size.x * 0.66, gy)
+	var grid := Color(0.9, 0.25, 0.85, 0.34)
+	for i in range(-22, 23):
+		draw_line(vp, Vector2(vp.x + i * size.x * 0.16, size.y), grid, 1.2)
+	var yy := gy
+	var gap := 6.0
+	while yy < size.y:
+		yy += gap
+		gap *= 1.28
+		draw_line(Vector2(0, yy), Vector2(size.x, yy), Color(0.3, 0.8, 1.0, 0.28), 1.2)
+	# Vinětace.
+	for i in 14:
+		var a := 0.5 * pow(1.0 - float(i) / 14.0, 2.0)
+		draw_rect(Rect2(0, size.y - 70.0 + i * 5.0, size.x, 5.0), Color(0, 0, 0, a * 0.7))
+		draw_rect(Rect2(size.x - 120.0 + i * 8.0, 0, 8.0, size.y), Color(0, 0, 0, a * 0.5))
 	if _current == "main":
 		# Zkosený tmavý panel vlevo (seříznutý roh nahoře, fialový roh dole).
 		var pw := _main_pw

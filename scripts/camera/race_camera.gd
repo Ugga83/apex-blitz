@@ -60,8 +60,12 @@ func _ready() -> void:
 	make_current()
 
 
+## Přelet před startem řídí physics_sandbox; kamera se pak nepřepíná za auto.
+var manual := false
+
+
 func _physics_process(dt: float) -> void:
-	if target == null:
+	if target == null or manual:
 		return
 	var s := target.state
 	var ratio := target.get_speed_ratio()

@@ -47,7 +47,7 @@ func _reload() -> void:
 		return
 	if challenge:
 		from_server = Challenge.loaded
-		entries = Challenge.rows.slice(0, MAX_ENTRIES) if Challenge.loaded else _challenge_local()
+		entries = _challenge_merged() if Challenge.loaded else _challenge_local()
 		return
 	# Server s prázdnou sezónou (nová trať, odmítnuté jízdy) nesmí přepsat lokální časy prázdnou tabulkou.
 	if RaceDb.online_season.has(_track_id) and not (RaceDb.online_season[_track_id]["rows"] as Array).is_empty():
@@ -73,6 +73,24 @@ func _merge_unsent(rows: Array) -> Array:
 			rows.append({"time": r["time"], "name": r["name"], "date": r["date"], "color": r["color"], "ts": r["ts"]})
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
 	return rows
+
+
+## Žebříček ze serveru + vlastní dnešní čas, který tam zatím není (odeslání probíhá nebo selhalo).
+func _challenge_merged() -> Array:
+	var rows: Array = Challenge.rows.duplicate()
+	if Challenge.best_today < INF:
+		var have := false
+		for i in rows.size():
+			if str(rows[i].get("name", "")) == GameSettings.pilot_name:
+				have = true
+				if float(rows[i]["time"]) > Challenge.best_today + 0.0005:
+					rows[i] = rows[i].duplicate()
+					rows[i]["time"] = Challenge.best_today
+				break
+		if not have:
+			rows.append(_challenge_local()[0])
+		rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["time"]) < float(b["time"]))
+	return rows.slice(0, MAX_ENTRIES)
 
 
 ## Bez serveru: jen vlastní dnešní čas výzvy.
@@ -118,8 +136,8 @@ func add(time: float, ghost := {}) -> int:
 		return -1  # pořadí přijde se serverovou tabulkou (signál Tournament.updated)
 	if challenge:
 		challenge_result = Challenge.submit(time)
-		entries = _challenge_local()
-		from_server = false
+		entries = _challenge_merged() if Challenge.loaded else _challenge_local()
+		from_server = Challenge.loaded
 		return index_of(time)
 	RaceDb.add(_track_id, time, MAX_ENTRIES, ghost)
 	# Do příchodu čerstvé sezónní tabulky (RaceDb ji stáhne po odeslání) nech časy ostatních ze serveru

@@ -38,6 +38,8 @@ const SKY_FLOOR := -45.0  # hladina mraků pod mostem (Sky Bridge)
 const TUBE_STEP := 80.0  # vzdálenost prstenců (px) = 8 m
 
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
+## Brána a tribuna z Blenderu (tools/blender/make_track.py).
+const TRACK_MODELS := preload("res://resources/models/track.glb")
 
 ## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
 const CURBS := {
@@ -254,6 +256,7 @@ var _radius := 500.0  # poloměr scény okolo středu (m)
 var _center := Vector3.ZERO
 var waterfall_spots: Array = []  # [pozice, směr k trati] (pro snímky)
 var _stand_slots: Array = []  # [střed, tečna, kolmice, strana] každé tribuny (pro diváky)
+var _model_cache := {}  # díl z track.glb -> [[jméno materiálu, pole povrchu], ...]
 var _weather: CPUParticles3D
 var _weather_dir := Vector3.FORWARD
 var _weather_prev := Vector3.ZERO
@@ -1671,26 +1674,37 @@ func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 	var post_lat := track.half_width + track.runoff_width * 0.6
 	var h := 7.0
 	var neon_gate := _new_st()
+	# Osy modelu: X napříč tratí, +Z proti směru jízdy (čelo brány).
+	var across := Basis(n0, Vector3.UP, -t0)
+	var paint := {
+		"steel": Color(0.34, 0.36, 0.42), "steel_dark": Color(0.05, 0.05, 0.08),
+		"concrete": Scenery3D.CONCRETE, "concrete_dark": Scenery3D.CONCRETE_DARK,
+		"trim": RED, "lamp": _theme()["lamp"],
+	}
 	for s: float in [-1.0, 1.0]:
-		var p := _at(o, s * post_lat, 0.0)
 		_add_obstacle(o, s * post_lat, 9.0)
-		Scenery3D.obox(st, p, t0, n0, 1.6, h, 1.6, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+		_add_model(st, "gate_pillar", Transform3D(across, _at(o, s * post_lat, 0.0)), paint, neon_gate)
 	# Příčné ocelové vzpěry mezi sloupy a trámem + svítící lišta (barva podle startu/cíle).
 	var gate_col := Color(1.0, 0.5, 0.1) if is_start else Color(0.3, 1.0, 0.6)
 	for s: float in [-1.0, 1.0]:
 		var p := _at(o, s * post_lat, 0.0)
 		Scenery3D.obox(neon_gate, p - t0 * 0.85, t0, n0, 0.12, h, 0.5, 1.0, gate_col, gate_col)
-		Scenery3D.obox(st, p, t0, n0, 2.6, 1.0, 2.6, 0.8, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
 	var left := _at(o, -post_lat, h)
 	var right := _at(o, post_lat, h)
-	var beam_n := (right - left).normalized()
-	Scenery3D.obox(st, (left + right) * 0.5 - Vector3.UP * 1.2, t0, beam_n, 1.6, 1.8,
-		left.distance_to(right), 1.0, RED, RED)
+	# Trám: příhradové segmenty po ~2 m roztažené přesně mezi sloupy.
+	var span := left.distance_to(right)
+	var beam_x := (right - left) / span
+	var beam_z := beam_x.cross(Vector3.UP).normalized()
+	if beam_z.dot(t0) > 0.0:
+		beam_z = -beam_z
+	var count := maxi(1, roundi(span / 2.0))
+	var stretch := Basis(beam_x * (span / count / 2.0), Vector3.UP, beam_z)
+	for i in count:
+		_add_model(st, "gate_beam", Transform3D(stretch, left.lerp(right, (i + 0.5) / count)), paint)
 	# Startovní semafor: tmavé pouzdro na přední straně trámu a čtyři lampy (viz start_lights).
 	if is_start:
 		var ctr := _at(o, 0.0, h)
-		Scenery3D.obox(st, ctr + Vector3.UP * -1.25 - t0 * 0.95, t0, n0, 0.35, 1.9, 8.6, 1.0,
-			Color(0.03, 0.03, 0.05), Color(0.05, 0.05, 0.08))
+		_add_model(st, "gate_lights", Transform3D(across, ctr), paint)
 		_start_lamps.clear()
 		for k in 4:
 			var lamp := MeshInstance3D.new()
@@ -1724,7 +1738,7 @@ func _start_line(st: SurfaceTool, o: float, is_start: bool) -> void:
 	_commit_toon(neon_gate, true)
 	# Nápis nad bránou (čte se při příjezdu, tedy čelem proti směru jízdy).
 	var sign_ctr := _at(o, 0.0, h + 2.6)
-	Scenery3D.obox(st, sign_ctr - Vector3.UP * 1.6, t0, n0, 0.5, 3.2, 16.0, 1.0, Color(0.04, 0.04, 0.07), Color(0.06, 0.06, 0.1))
+	_add_model(st, "gate_sign", Transform3D(across, sign_ctr), paint)
 	var lb := Label3D.new()
 	lb.text = "START" if is_start else "CÍL"
 	lb.font = UiKit.number_font()
@@ -1844,13 +1858,11 @@ const STAND_RISE := 1.25
 const STAND_W := 36.0
 
 
-## Tribuny na vnější straně trati (jen u země): stupňovitá sedadla po sekcích, zadní stěna, nosníky,
-## střecha s lištou světel, reklamní panely před první řadou a vlajky.
+## Tribuny na vnější straně trati (jen u země): model z Blenderu, barvy sedaček a lemu se u každé liší.
 func _build_stands(st: SurfaceTool, neon: SurfaceTool) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
 	var count := 14
-	var lamp: Color = _theme()["lamp"]
 	for k in count:
 		var o := _total * (k + 0.3) / count
 		if track.get_height(o) > 1.0 or track.get_height(o - 300.0) > 1.0 \
@@ -1870,46 +1882,43 @@ func _build_stands(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var hue := rng.randf()
 		var col := Color.from_hsv(hue, 0.65, 0.85)
 		var col2 := Color.from_hsv(fposmod(hue + 0.5, 1.0), 0.55, 0.9)
-		var sect := 4
-		var sw := STAND_W / sect
-		for row in STAND_ROWS:
-			var top := STAND_RISE * (row + 1)
-			for q in sect:
-				var c := col if (q + row) % 2 == 0 else col.lerp(col2, 0.55)
-				Scenery3D.obox(st, base + nrm3 * side * float(row) * STAND_DEPTH + tan3 * ((q + 0.5) * sw - STAND_W * 0.5),
-					tan3, nrm3, sw - 0.15, top, STAND_DEPTH, 1.0, c.darkened(0.35), c)
-		# Betonová zadní stěna a schodiště uprostřed.
-		var back := base + nrm3 * side * (STAND_ROWS * STAND_DEPTH)
-		Scenery3D.obox(st, back, tan3, nrm3, STAND_W + 1.0, STAND_RISE * STAND_ROWS + 3.5, 0.6, 1.0,
-			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
-		for row in STAND_ROWS:
-			Scenery3D.obox(st, base + nrm3 * side * float(row) * STAND_DEPTH, tan3, nrm3, 1.6, STAND_RISE * (row + 1) + 0.06, STAND_DEPTH + 0.02,
-				1.0, Scenery3D.CONCRETE, Scenery3D.CONCRETE)
-		# Střecha: deska nad řadami, nakloněná přední hrana, 4 sloupy a lišta světel.
-		var roof_y := STAND_RISE * STAND_ROWS + 4.6
-		Scenery3D.obox(st, base + nrm3 * side * (STAND_ROWS * STAND_DEPTH * 0.5 + 0.5) + Vector3.UP * roof_y, tan3, nrm3, STAND_W + 3.0, 0.5,
-			STAND_ROWS * STAND_DEPTH + 3.0, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
-		Scenery3D.obox(st, base + nrm3 * side * (-0.6) + Vector3.UP * (roof_y + 0.5), tan3, nrm3, STAND_W + 3.0, 0.9, 0.5, 1.0, col2, col2)
-		Scenery3D.obox(neon, base + nrm3 * side * (-0.35) + Vector3.UP * (roof_y - 0.12), tan3, nrm3, STAND_W - 2.0, 0.12, 0.3, 1.0, lamp, lamp)
-		for q in 4:
-			var cx := (float(q) / 3.0 - 0.5) * (STAND_W + 1.0)
-			Scenery3D.obox(st, base + tan3 * cx + nrm3 * side * (STAND_ROWS * STAND_DEPTH + 0.2), tan3, nrm3, 0.5, roof_y, 0.5, 1.0,
-				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
-		# Reklamní panely a zábradlí před první řadou.
-		for q in sect * 2:
-			var pc := Color.from_hsv(rng.randf(), 0.7, 0.9) if q % 3 else Color(0.95, 0.95, 0.95)
-			Scenery3D.obox(st, base - nrm3 * side * 0.9 + tan3 * ((q + 0.5) * STAND_W / (sect * 2) - STAND_W * 0.5), tan3, nrm3,
-				STAND_W / (sect * 2) - 0.1, 1.1, 0.12, 1.0, pc, pc)
-		Scenery3D.obox(st, base - nrm3 * side * 0.75 + Vector3.UP * 1.1, tan3, nrm3, STAND_W, 0.08, 0.08, 1.0,
-			Scenery3D.CONCRETE, Scenery3D.CONCRETE)
-		# Vlajkové tyče s prapory.
-		for q in 4:
-			var po := base - tan3 * 16.0 + tan3 * q * 10.5 - nrm3 * side * 3.0
-			Scenery3D.obox(st, po, tan3, nrm3, 0.25, 6.5, 0.25, 1.0, Scenery3D.CONCRETE_DARK,
-				Scenery3D.CONCRETE_DARK)
-			var fcol := RED if q % 2 == 0 else Color(0.2, 0.45, 1.0)
-			Scenery3D.obox(st, po + Vector3.UP * 4.6 + tan3 * 0.7, tan3, nrm3, 1.4, 1.6, 0.06,
-				1.0, fcol, fcol)
+		# Osy modelu: -Z k trati; X otočené s ním, aby se model nezrcadlil.
+		_add_model(st, "stand", Transform3D(Basis(tan3 * side, Vector3.UP, nrm3 * side), base), {
+			"concrete": Scenery3D.CONCRETE, "concrete_dark": Scenery3D.CONCRETE_DARK,
+			"steel": Color(0.4, 0.42, 0.48), "steel_dark": Color(0.07, 0.07, 0.1),
+			"seat_a": col, "seat_b": col.lerp(col2, 0.55), "trim": col2, "lamp": _theme()["lamp"],
+			"ad_a": Color.from_hsv(rng.randf(), 0.7, 0.9), "ad_b": Color.from_hsv(rng.randf(), 0.7, 0.9),
+			"white": Color(0.92, 0.92, 0.92),
+		}, neon)
+
+
+## Přidá díl z track.glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
+## podle jména materiálu; spodek dílu je o něco tmavší, aby plochy nesplývaly.
+## Plochy "lamp" jdou do `glow` (svítící mesh), pokud je zadán.
+func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictionary,
+		glow: SurfaceTool = null) -> void:
+	if not _model_cache.has(part):
+		var root := TRACK_MODELS.instantiate()
+		var mesh := (root.find_child(part) as MeshInstance3D).mesh
+		var surfaces := []
+		for i in mesh.get_surface_count():
+			surfaces.append([mesh.surface_get_material(i).resource_name, mesh.surface_get_arrays(i)])
+		_model_cache[part] = surfaces
+		root.free()
+	for surf: Array in _model_cache[part]:
+		var col: Color = colors[surf[0]]
+		var lit: bool = surf[0] == "lamp" and glow != null
+		var out := glow if lit else st
+		var verts: PackedVector3Array = surf[1][Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = surf[1][Mesh.ARRAY_NORMAL]
+		var normal_basis := xf.basis.inverse().transposed()
+		for i: int in surf[1][Mesh.ARRAY_INDEX]:
+			var v := xf * verts[i]
+			var shade := 1.0 if lit else lerpf(0.72, 1.0, clampf((v.y - xf.origin.y + 1.5) / 6.0, 0.0, 1.0))
+			out.set_color(Color(col.r * shade, col.g * shade, col.b * shade))
+			out.set_normal((normal_basis * norms[i]).normalized())
+			out.set_uv(Vector2.ZERO)
+			out.add_vertex(v)
 
 
 ## True, když je v okruhu `r` m od bodu `pos` vozovka úseku vzdáleného od `o` o víc než 600 px
@@ -2469,7 +2478,7 @@ func _build_crowd() -> void:
 		var n: Vector3 = sl[2]
 		var side: float = sl[3]
 		for row in STAND_ROWS:
-			var rb := base + n * side * (float(row) + 0.5) * STAND_DEPTH + Vector3.UP * (STAND_RISE * (row + 1))
+			var rb := base + n * side * (float(row) - 0.1) * STAND_DEPTH + Vector3.UP * (STAND_RISE * (row + 1))
 			var cnt := 30
 			for k in cnt:
 				if rng.randf() < 0.12:

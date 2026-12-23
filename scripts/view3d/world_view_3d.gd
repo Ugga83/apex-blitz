@@ -40,6 +40,8 @@ const TUBE_STEP := 80.0  # vzdálenost prstenců (px) = 8 m
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 ## Brána a tribuna z Blenderu (tools/blender/make_track.py).
 const TRACK_MODELS := preload("res://resources/models/track.glb")
+## Balvany, kaktusy a sloup pro Canyon (tools/blender/make_canyon.py).
+const CANYON_MODELS := preload("res://resources/models/canyon.glb")
 
 ## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
 const CURBS := {
@@ -256,7 +258,7 @@ var _radius := 500.0  # poloměr scény okolo středu (m)
 var _center := Vector3.ZERO
 var waterfall_spots: Array = []  # [pozice, směr k trati] (pro snímky)
 var _stand_slots: Array = []  # [střed, tečna, kolmice, strana] každé tribuny (pro diváky)
-var _model_cache := {}  # díl z track.glb -> [[jméno materiálu, pole povrchu], ...]
+var _model_cache := {}  # díl z .glb -> [[jméno materiálu, pole povrchu], ...]
 var _weather: CPUParticles3D
 var _weather_dir := Vector3.FORWARD
 var _weather_prev := Vector3.ZERO
@@ -686,9 +688,9 @@ func _build_canyon_and_city() -> void:
 		if best < lim * lim or best > 2200.0 * 2200.0:
 			continue
 		if placed % 3 == 0:
-			Scenery3D.cactus(rocks, q, rng)
+			_add_cactus(rocks, q, rng)
 		else:
-			Scenery3D.rock(rocks, q, rng, rng.randf_range(3.0, 11.0), rng.randf_range(2.0, 8.0))
+			_add_boulder(rocks, q, rng, rng.randf_range(3.0, 11.0), rng.randf_range(2.0, 8.0))
 		placed += 1
 
 	# Vzdálené vícepatrové dálnice mezi věžáky.
@@ -1892,13 +1894,37 @@ func _build_stands(st: SurfaceTool, neon: SurfaceTool) -> void:
 		}, neon)
 
 
-## Přidá díl z track.glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
+## Balvan z Blenderu roztažený na šířku a výšku v metrech, náhodně natočený.
+func _add_boulder(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, width: float, height: float) -> void:
+	var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(width, height, width))
+	var tone := rng.randf_range(0.88, 1.08)
+	_add_model(st, "boulder_%d" % rng.randi_range(0, 2), Transform3D(basis, pos), {
+		"rock_dark": Scenery3D.ROCK_DARK * tone, "rock_mid": Scenery3D.ROCK_MID * tone,
+		"rock_light": Scenery3D.ROCK_LIGHT * tone,
+	})
+
+
+## Kaktus (model je vysoký 4 m); `k` = měřítko, 0 = náhodné menší.
+func _add_cactus(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, k := 0.0) -> void:
+	if k <= 0.0:
+		k = rng.randf_range(0.6, 1.15)
+	var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(k, k, k))
+	var g := Color(0.16, 0.38, 0.17)
+	_add_model(st, "cactus_%d" % rng.randi_range(0, 2), Transform3D(basis, pos), {
+		"cactus": g * 0.75, "cactus_light": g * 1.15, "flower": Color(0.9, 0.25, 0.45),
+	})
+
+
+## Přidá díl z track.glb / canyon.glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
 ## podle jména materiálu; spodek dílu je o něco tmavší, aby plochy nesplývaly.
 ## Plochy "lamp" jdou do `glow` (svítící mesh), pokud je zadán.
 func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictionary,
 		glow: SurfaceTool = null) -> void:
 	if not _model_cache.has(part):
 		var root := TRACK_MODELS.instantiate()
+		if root.find_child(part) == null:
+			root.free()
+			root = CANYON_MODELS.instantiate()
 		var mesh := (root.find_child(part) as MeshInstance3D).mesh
 		var surfaces := []
 		for i in mesh.get_surface_count():
@@ -1919,6 +1945,17 @@ func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictiona
 			out.set_normal((normal_basis * norms[i]).normalized())
 			out.set_uv(Vector2.ZERO)
 			out.add_vertex(v)
+
+
+## True, když bod leží v tribuně nebo těsně u ní (půdorys 36 × ~12 m + rezerva).
+func _near_stand(pos: Vector3) -> bool:
+	for sl: Array in _stand_slots:
+		var d := pos - (sl[0] as Vector3)
+		var along := absf(d.dot(sl[1]))
+		var out := d.dot((sl[2] as Vector3) * float(sl[3]))
+		if along < 25.0 and out > -14.0 and out < 18.0:
+			return true
+	return false
 
 
 ## True, když je v okruhu `r` m od bodu `pos` vozovka úseku vzdáleného od `o` o víc než 600 px
@@ -2154,19 +2191,30 @@ func _build_roadside() -> void:
 		var r := rng.randf()
 		match tid:
 			"sunset":
-				if r < 0.4:
-					for k in rng.randi_range(2, 4):
-						Scenery3D.rock(st, q + t3 * rng.randf_range(-6.0, 6.0) + n3 * rng.randf_range(-4.0, 4.0), rng,
-							rng.randf_range(2.0, 6.0), rng.randf_range(1.5, 5.0))
-				elif r < 0.7:
-					Scenery3D.cactus(st, q, rng)
-					Scenery3D.cactus(st, q + t3 * 5.0 + n3 * 2.0, rng)
+				# Velké objekty hned za zdí: vzdálenost se počítá od okraje objektu, ne od středu,
+				# aby nic nezasáhlo do trati; tribuny a cílové diváky vynechá.
+				var out := n3 * sd  # směr od trati
+				var wall := _p(i, sd * edge, 0.0)
+				wall.y = 0.0
+				if o < _total - 400.0 and not _near_stand(wall + out * 6.0):
+					if r < 0.4:
+						for k in rng.randi_range(2, 3):
+							var w := rng.randf_range(3.5, 8.0)
+							_add_boulder(st, wall + out * (w * 0.65 + rng.randf_range(0.5, 5.0))
+								+ t3 * rng.randf_range(-7.0, 7.0), rng, w, rng.randf_range(2.5, 6.5))
+					elif r < 0.75:
+						for k in 2:
+							_add_cactus(st, wall + out * rng.randf_range(2.8, 7.0) + t3 * (k * 6.0), rng,
+								rng.randf_range(1.2, 1.9))
 				# Sloupy vedení po jedné straně, příčník a izolátory.
 				if idx % 2 == 0:
-					var pb := _p(i, edge + 70.0, 0.0)
+					var pb := _p(i, edge + 40.0, 0.0)
 					pb.y = 0.0
-					Scenery3D.obox(st, pb, t3, n3, 0.32, 11.0, 0.32, 0.8, Color(0.3, 0.2, 0.14), Color(0.38, 0.27, 0.18))
-					Scenery3D.obox(st, pb + Vector3.UP * 10.2, t3, n3, 0.18, 0.2, 3.4, 1.0, Color(0.3, 0.2, 0.14), Color(0.3, 0.2, 0.14))
+					if not _near_stand(pb) and not _near_other_road(pb, o, 6.0):
+						# Příčníky modelu (osa Z) míří napříč trati.
+						_add_model(st, "pole", Transform3D(Basis(t3, Vector3.UP, n3) * Basis.from_scale(Vector3.ONE * 1.25), pb), {
+							"wood": Color(0.36, 0.25, 0.17), "insulator": Color(0.55, 0.68, 0.72),
+						})
 			"night":
 				if r < 0.5:
 					# Billboard: sloup, tmavá deska a svítící plocha.

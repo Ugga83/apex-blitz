@@ -2051,8 +2051,10 @@ func _near_stand(pos: Vector3) -> bool:
 ## (jiný průjezd téže tratě, např. u křížení).
 func _near_other_road(pos: Vector3, o: float, r: float) -> bool:
 	var lim := r + (track.half_width + track.runoff_width) * PX_TO_M
+	# Vlastní úsek trati (i ten o kus dál po trati) se nepočítá, jinak by velký poloměr vyšel vždy.
+	var own := maxf(600.0, lim / PX_TO_M * 1.5)
 	for k in _pts.size():
-		if absf(_off[k] - o) < 600.0:
+		if absf(_off[k] - o) < own:
 			continue
 		var q := (_pts[k] + _origin) * PX_TO_M
 		if Vector2(q.x - pos.x, q.y - pos.z).length() < lim:
@@ -2162,9 +2164,9 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
 		for sd: float in [-1.0, 1.0]:
 			var base := _p(i, sd * (hw + rw + 4.0), 0.0)
-			Scenery3D.obox(st, base, t3, n3, 0.3, 1.9, 0.3, 0.85, dark, Scenery3D.CONCRETE_DARK)
 			var rc := th_wall if ((i / step) % 2 == 0) == (sd > 0.0) else WHITE
-			Scenery3D.obox(neon, base - n3 * sd * 0.17 + Vector3.UP * 1.3, t3, n3, 0.22, 0.32, 0.05, 1.0, rc, rc)
+			_add_model(st, "post", Transform3D(Basis(t3, Vector3.UP, n3), base),
+				{"stone": Scenery3D.CONCRETE_DARK, "dark": dark, "glow_a": rc}, neon)
 
 	# Šípy v zatáčkách: tabule na vnější straně, šípka míří dovnitř zatáčky.
 	var k := maxi(int(600.0 / seg_px), 1)
@@ -2180,8 +2182,8 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
 		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
 		var base := _p(i, -turn * (hw + rw + 12.0), 0.0)
-		Scenery3D.obox(st, base, t3, n3, 0.2, 1.4, 0.2, 1.0, dark, dark)
-		Scenery3D.obox(st, base + Vector3.UP * 1.3, t3, n3, 0.12, 1.5, 2.6, 1.0, dark, dark)
+		_add_model(st, "chevron_board", Transform3D(Basis(t3, Vector3.UP, n3), base),
+			{"dark": dark, "metal_light": Color(0.4, 0.43, 0.5)})
 		var cc := base + Vector3.UP * 2.05 - t3 * 0.09
 		var d3 := n3 * turn
 		var pt := func(x: float, y: float) -> Vector3: return cc + d3 * x + Vector3.UP * y
@@ -2199,9 +2201,8 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 			var t: Vector3 = f[1]
 			var nn: Vector3 = f[2]
 			var base := _at(o, hw + rw + 14.0, 0.0)
-			for q: float in [-1.4, 1.4]:
-				Scenery3D.obox(st, base + nn * q, t, nn, 0.22, 2.6, 0.22, 1.0, dark, dark)
-			Scenery3D.obox(st, base + Vector3.UP * 2.2, t, nn, 0.14, 1.5, 3.6, 1.0, dark, dark)
+			_add_model(st, "distance_board", Transform3D(Basis(t, Vector3.UP, nn), base),
+				{"dark": dark, "metal_light": Color(0.4, 0.43, 0.5)})
 			Scenery3D.obox(neon, base + Vector3.UP * 2.14 - t * 0.09, t, nn, 0.05, 0.08, 3.6, 1.0, th_wall, th_wall)
 			var lb := Label3D.new()
 			lb.text = "%d m" % dm
@@ -2232,19 +2233,11 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 		if c.y > 1.5 or _near_other_road(c, o, 60.0):
 			continue
 		var W := (hw + rw + 22.0) * PX_TO_M
-		var H := 14.0
-		var sides := 12
-		for s in sides:
-			var a0 := PI * s / sides
-			var a1 := PI * (s + 1) / sides
-			var p0 := c + nn * cos(a0) * W + Vector3.UP * sin(a0) * H
-			var p1 := c + nn * cos(a1) * W + Vector3.UP * sin(a1) * H
-			Scenery3D.tube(st, p0, p1, 0.9, 0.9, 6, cols[0], cols[1])
-			var q0 := c + nn * cos(a0) * (W - 1.1) + Vector3.UP * sin(a0) * (H - 1.1) - t * 0.3
-			var q1 := c + nn * cos(a1) * (W - 1.1) + Vector3.UP * sin(a1) * (H - 1.1) - t * 0.3
-			Scenery3D.tube(neon, q0, q1, 0.16, 0.16, 4, th_wall, th_wall)
-		for sd: float in [-1.0, 1.0]:
-			Scenery3D.obox(st, c + nn * W * sd, t, nn, 2.6, 1.0, 2.6, 0.85, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+		# Model má poloosu 30 m v X (napříč tratí) a 14 m na výšku.
+		_add_model(st, "arch", Transform3D(Basis(nn, Vector3.UP, -t) * Basis.from_scale(Vector3(W / 30.0, 1.0, 1.0)), c), {
+			"arch_a": cols[0], "arch_b": cols[1], "glow_a": th_wall,
+			"stone": Scenery3D.CONCRETE_DARK, "stone_light": Scenery3D.CONCRETE,
+		}, neon)
 
 
 ## Objekty těsně u trati podle tématu (10–40 m za zdí): při rychlosti se míjejí a dávají pocit rychlosti
@@ -2423,13 +2416,10 @@ func _build_lamps(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
 		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
 		var base := _p(i, sd * (track.half_width + track.runoff_width + 6.0), 0.0)
-		Scenery3D.obox(st, base, t3, n3, 0.22, 7.0, 0.22, 0.8, Scenery3D.CONCRETE_DARK,
-			Scenery3D.CONCRETE_DARK)
-		var arm := base + Vector3.UP * 7.0 - n3 * sd * 0.9
-		Scenery3D.obox(st, base + Vector3.UP * 6.9, t3, n3, 0.15, 0.15, 1.8, 1.0,
-			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
-		Scenery3D.obox(neon, arm - n3 * sd * 0.3 - Vector3.UP * 0.1, t3, n3, 0.6, 0.12, 0.5,
-			1.0, warm, warm)
+		# Rameno modelu míří k -Z, tedy k trati.
+		var across := n3 * sd
+		_add_model(st, "lamp_post", Transform3D(Basis(Vector3.UP.cross(across), Vector3.UP, across), base),
+			{"stone": Scenery3D.CONCRETE_DARK, "dark": Color(0.1, 0.1, 0.13), "lamp": warm}, neon)
 
 
 ## Tunely sprintových tratí (`sprint_features` typu "tunnel"): betonová půlelipsa přes vozovku od `from`

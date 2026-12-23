@@ -550,11 +550,106 @@ def garage():
     return p.finish("garage", 30.0)
 
 
+def post():
+    """Směrový sloupek 1,9 m; odrazka (glow_a) míří proti směru jízdy (+X zadní, -X přední)."""
+    p = Part()
+    p.solid([ring(0.0, 0.2, 4, math.pi / 4), ring(1.55, 0.16, 4, math.pi / 4)], "stone")
+    p.solid([ring(1.55, 0.16, 4, math.pi / 4), ring(1.9, 0.09, 4, math.pi / 4)], "dark")
+    p.box(-0.14, 1.3, 0, 0.05, 0.32, 0.2, "glow_a")
+    return p.finish("post", 30.0)
+
+
+def lamp_post():
+    """Pouliční lampa 7 m, rameno míří k -Z (k trati)."""
+    p = Part()
+    p.solid([ring(0.0, 0.3, 8), ring(0.45, 0.2, 8)], "stone")
+    p.tube([(0, 0.4, 0), (0, 5.8, 0), (0, 6.6, -0.25), (0, 6.95, -0.8), (0, 7.0, -1.4)], 0.13, "stone", 6, 0.07)
+    p.solid([[(-0.28, 6.92, -1.3), (0.28, 6.92, -1.3), (0.2, 7.12, -1.3), (-0.2, 7.12, -1.3)],
+             [(-0.34, 6.88, -2.0), (0.34, 6.88, -2.0), (0.14, 7.0, -2.0), (-0.14, 7.0, -2.0)]], "dark")
+    p.box(0, 6.86, -1.65, 0.46, 0.08, 0.55, "lamp")
+    return p.finish("lamp_post", 30.0)
+
+
+def arch():
+    """Příhradový oblouk přes trať: poloosy 30 m (X) a 14 m (Y); hra ho roztáhne v X na šířku."""
+    p = Part()
+    n = 16
+
+    def pt(k, w, h, z):
+        a = math.pi * k / n
+        return (math.cos(a) * w, math.sin(a) * h, z)
+
+    for z in (-0.7, 0.7):
+        p.tube([pt(k, 30.0, 14.0, z) for k in range(n + 1)], 0.34, "arch_a", 5)
+        p.tube([pt(k, 28.6, 12.6, z) for k in range(n + 1)], 0.26, "arch_b", 5)
+        for k in range(n):
+            p.tube([pt(k, 30.0, 14.0, z), pt(k + 1, 28.6, 12.6, z)], 0.12, "arch_b", 3)
+    for k in range(0, n + 1, 2):
+        p.tube([pt(k, 30.0, 14.0, -0.7), pt(k, 30.0, 14.0, 0.7)], 0.14, "arch_a", 3)
+    p.tube([pt(k, 28.1, 12.1, 0.75) for k in range(n + 1)], 0.16, "glow_a", 4)
+    for x in (-29.3, 29.3):
+        p.box(x, 0.5, 0, 3.2, 1.0, 2.8, "stone")
+        p.box(x, 1.1, 0, 2.4, 0.3, 2.2, "stone_light")
+    return p.finish("arch", 30.0)
+
+
+def sign_board(name, w, h, y):
+    """Rám tabule na dvou nohách; plocha leží v rovině YZ (kolmo na jízdu, +X = směr jízdy)."""
+    p = Part()
+    for z in (-w * 0.36, w * 0.36):
+        p.tube([(0, 0, z), (0, y - h / 2 + 0.05, z)], 0.11, "dark", 5)
+    p.box(0.02, y, 0, 0.1, h, w, "dark")
+    for dy in (-h / 2, h / 2):
+        p.box(0, y + dy, 0, 0.18, 0.12, w + 0.12, "metal_light")
+    for dz in (-w / 2, w / 2):
+        p.box(0, y, dz, 0.18, h, 0.12, "metal_light")
+    return p.finish(name, 30.0)
+
+
+def fish():
+    """Rybka délky ~1,3 m, hlava k -Z."""
+    p = Part()
+
+    def sec(z, w, h):
+        return [(math.cos(math.tau * i / 8) * w, math.sin(math.tau * i / 8) * h, z) for i in range(8)]
+
+    p.solid([sec(-0.62, 0.015, 0.02), sec(-0.42, 0.09, 0.17), sec(-0.1, 0.12, 0.25), sec(0.22, 0.08, 0.17),
+             sec(0.5, 0.025, 0.05)], lambda a, j: "belly" if 4 <= j <= 7 else "body")
+    for sign in (1, -1):  # rozeklaná ocasní ploutev
+        p.solid([[(x, 0.0, 0.46), (x, sign * 0.34, 0.8), (x, 0.0, 0.62)] for x in (-0.012, 0.012)], "fin")
+    p.solid([[(x, 0.2, -0.24), (x, 0.42, 0.06), (x, 0.19, 0.16)] for x in (-0.012, 0.012)], "fin")
+    for sd in (-1, 1):
+        p.solid([[(sd * 0.1, y, -0.22), (sd * 0.3, y - 0.1, 0.05), (sd * 0.09, y - 0.04, 0.0)]
+                 for y in (-0.04, -0.02)], "fin")
+        ico(p, sd * 0.075, 0.06, -0.44, 0.025, 0.03, 0.03, "fin", random.Random(1), 1, 0.0)
+    return p.finish("fish", 45.0)
+
+
+def manta():
+    """Rejnok s rozpětím ~7 m, hlava k -Z."""
+    p = Part()
+    stations = [(-3.6, 0.55, 0.02, 0.18), (-2.4, -0.45, 0.06, 0.3), (-1.3, -1.15, 0.14, 0.2),
+                (-0.55, -1.45, 0.34, 0.06), (0.0, -1.35, 0.42, 0.0), (0.55, -1.45, 0.34, 0.06),
+                (1.3, -1.15, 0.14, 0.2), (2.4, -0.45, 0.06, 0.3), (3.6, 0.55, 0.02, 0.18)]
+    rings = []
+    for x, zf, th, y in stations:
+        zb = 0.9 - 0.2 * abs(x) if abs(x) < 3 else zf + 0.15
+        mid = (zf + zb) / 2
+        rings.append([(x, y, zf), (x, y + th, mid), (x, y, zb), (x, y - th * 0.6, mid)])
+    p.solid(rings, lambda a, j: "body" if j < 2 else "belly")
+    for sd in (-1, 1):
+        p.tube([(sd * 0.45, 0.0, -1.3), (sd * 0.6, 0.02, -1.95), (sd * 0.45, -0.05, -2.25)], 0.14, "body", 5, 0.03)
+    p.tube([(0, 0.02, 0.8), (0, 0.05, 2.2), (0, 0.1, 3.8)], 0.11, "body", 4, 0.008)
+    return p.finish("manta", 45.0)
+
+
 def build_all():
     return ([pine(0), pine(1), crystal(), marker(), charred(0), charred(1), sakura(0), sakura(1), lantern(), torii(),
              jungle_tree(0), jungle_tree(1), bush(), coral_branch(0), coral_branch(1), coral_table(), coral_fan(),
              kelp(0), kelp(1), jellyfish(), billboard(), neon_post(), grid_cube(), pylon(), asteroid(0), asteroid(1),
-             beacon(), station(), balloon(), volcano(), mesa(0), mesa(1), mesa(2), garage()])
+             beacon(), station(), balloon(), volcano(), mesa(0), mesa(1), mesa(2), garage(),
+             post(), lamp_post(), arch(), sign_board("chevron_board", 2.6, 1.5, 2.05),
+             sign_board("distance_board", 3.6, 1.5, 2.95), fish(), manta()])
 
 
 def render(objs):
@@ -601,7 +696,7 @@ def render(objs):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for name in ("glow_tip", "screen", "screen_mark", "panel", "lamp"):
+    for name in ("arch_a", "arch_b", "belly", "body", "fin", "glow_tip", "screen", "screen_mark", "panel", "lamp"):
         COLORS.setdefault(name, (0.6, 0.6, 0.6, 0.0, 0.5))
     objs = build_all()
     for ob in objs:

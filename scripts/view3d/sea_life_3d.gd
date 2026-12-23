@@ -41,33 +41,30 @@ func setup(school_pts: Array, vent_pts: Array, center: Vector3, radius: float, r
 
 
 static func _fish_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var z := Vector3(0, 0, 1)
-	var x := Vector3(1, 0, 0)
-	var body := Color(1, 1, 1)
-	var belly := Color(0.8, 0.85, 0.9)
-	var fin := Color(0.72, 0.72, 0.72)
-	# Hlava míří k -Z, ocas k +Z.
-	Scenery3D.obox(st, Vector3(0, -0.22, 0), z, x, 1.0, 0.44, 0.2, 0.75, belly, body)
-	Scenery3D.obox(st, Vector3(0, -0.17, -0.6), z, x, 0.25, 0.34, 0.14, 0.5, body, body)
-	Scenery3D.obox(st, Vector3(0, -0.3, 0.62), z, x, 0.35, 0.6, 0.04, 1.0, fin, fin)
-	Scenery3D.obox(st, Vector3(0, 0.2, -0.05), z, x, 0.4, 0.25, 0.04, 0.4, fin, fin)
-	return st.commit()
+	return _model_mesh("fish", {
+		"body": Color(1, 1, 1), "belly": Color(0.8, 0.85, 0.9), "fin": Color(0.72, 0.72, 0.72),
+	})
 
 
 static func _ray_mesh() -> ArrayMesh:
+	var back := Color(0.1, 0.16, 0.28)
+	return _model_mesh("manta", {"body": back, "belly": Color(0.8, 0.88, 0.95)})
+
+
+## Díl z nature.glb jako jeden mesh s barvami vrcholů (podle jména materiálu).
+static func _model_mesh(part: String, colors: Dictionary) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var z := Vector3(0, 0, 1)
-	var x := Vector3(1, 0, 0)
-	var belly := Color(0.8, 0.88, 0.95)
-	var back := Color(0.1, 0.16, 0.28)
-	Scenery3D.obox(st, Vector3(0, -0.15, 0), z, x, 3.0, 0.5, 1.4, 0.6, belly, back)
-	for sd: float in [-1.0, 1.0]:
-		Scenery3D.obox(st, Vector3(sd * 1.6, -0.08, 0.15), z, x, 2.0, 0.14, 2.6, 0.5, belly, back)
-		Scenery3D.obox(st, Vector3(sd * 0.55, -0.1, -1.7), z, x, 0.7, 0.2, 0.5, 0.5, belly, back)
-	Scenery3D.obox(st, Vector3(0, -0.05, 1.5), z, x, 4.5, 0.08, 0.1, 0.3, back, back)
+	var root := WorldView3D.NATURE_MODELS.instantiate()
+	var node := root.find_child(part) as MeshInstance3D
+	for i in node.mesh.get_surface_count():
+		var col: Color = colors[node.mesh.surface_get_material(i).resource_name]
+		var arr := node.mesh.surface_get_arrays(i)
+		for k: int in arr[Mesh.ARRAY_INDEX]:
+			st.set_color(col)
+			st.set_normal(arr[Mesh.ARRAY_NORMAL][k])
+			st.add_vertex(arr[Mesh.ARRAY_VERTEX][k])
+	root.free()
 	return st.commit()
 
 

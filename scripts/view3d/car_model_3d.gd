@@ -1,11 +1,12 @@
 class_name CarModel3D
 extends Node3D
-## 3D model monopostu poskládaný z primitiv (žádné assety). Sleduje stav
+## 3D model monopostu z Blenderu (tools/blender/make_formula.py). Sleduje stav
 ## 2D simulace: 2D (x, y) px -> 3D (x/10, 0, y/10) m, auto míří na +X.
 
 const PX_TO_M := 0.1
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 const TYRE := Color(0.06, 0.06, 0.06)
+const MODEL := preload("res://resources/models/formula.glb")
 
 var car: Car
 var _front_pivots: Array[Node3D] = []
@@ -30,102 +31,21 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	car = p_car
 	_track = p_car.track as SplineTrack
 	_max_steer = deg_to_rad(car.tuning.max_steer_angle_deg) if car.tuning else 0.5
-	var body := SurfaceTool.new()
-	body.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var glow := SurfaceTool.new()
-	glow.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var fin: Dictionary = Progress.FINISHES[clampi(GameSettings.finish, 0, Progress.FINISHES.size() - 1)]
 	var mono := float(fin.get("mono", 0.0))  # 0..1: povrch přebije barvu karoserie (Chrom = stříbro)
 	var P := primary.lerp(Color(0.74, 0.77, 0.82), mono)  # karoserie
-	var P_lo := P.darkened(0.35)
-	var S := secondary.lerp(Color(0.9, 0.92, 0.96), mono)  # bílé / doplňkové plochy
-	var A := accent                       # oranžové akcenty
-	var carbon := Color(0.045, 0.047, 0.055)
-	var glass := Color(0.03, 0.05, 0.09)
-	var red_glow := Color(2.2, 0.12, 0.08)
-	# --- Podlaha, difuzor a spodní část (karbon) ---
-	_b(body, Vector3(-0.1, 0.05, 0), 3.9, 0.06, 1.95, 1.0, carbon, carbon)
-	# Zadní část podlahy a difuzor v barvě vozu (dřív černé bloky za koly působily jako stíny).
-	var diff := Color(0.2, 0.2, 0.22)
-	_b(body, Vector3(-2.15, 0.1, 0), 0.7, 0.05, 1.2, 1.0, diff, diff)
-	_b(body, Vector3(-1.95, 0.15, 0), 0.8, 0.3, 0.9, 0.8, diff, diff)
-	# --- Monokok a nos (klínovitý, bílý pruh nahoře) ---
-	_b(body, Vector3(0.55, 0.14, 0), 2.1, 0.46, 0.78, 0.85, P_lo, P)
-	# Zaoblený nos: eliptický průřez se zužuje k přednímu křídlu.
-	Scenery3D.tube(body, Vector3(1.5, 0.36, 0), Vector3(2.75, 0.29, 0), 0.3, 0.1, 12, P_lo, P, Vector2(0.5, 1.0), false, true)
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(2.5, 0.1, 0.13 * sd), 0.16, 0.2, 0.05, 0.8, carbon, carbon)  # pylony nosu
-	_b(body, Vector3(1.7, 0.485, 0), 1.9, 0.015, 0.26, 0.9, S, S)
-	_b(body, Vector3(2.3, 0.405, 0), 0.5, 0.012, 0.2, 0.8, S, S)
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(1.65, 0.49, 0.17 * sd), 1.9, 0.012, 0.025, 1.0, A, A)
-	# --- Kokpit a halo ---
-	_b(body, Vector3(0.3, 0.6, 0), 0.9, 0.03, 0.46, 1.0, glass, glass)
-	_b(body, Vector3(-0.15, 0.55, 0), 0.5, 0.06, 0.52, 1.0, P, P)
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(0.5, 0.84, 0.27 * sd), 1.15, 0.045, 0.05, 1.0, carbon, carbon)
-		_b(body, Vector3(-0.05, 0.62, 0.27 * sd), 0.07, 0.24, 0.05, 1.0, carbon, carbon)
-	_b(body, Vector3(1.0, 0.6, 0), 0.07, 0.26, 0.06, 1.0, carbon, carbon)
-	_b(body, Vector3(1.05, 0.84, 0), 0.1, 0.04, 0.55, 1.0, carbon, carbon)
-	# --- Boky (sidepody) s podříznutím, bílý panel a oranžová linka ---
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(-0.15, 0.13, 0.7 * sd), 2.0, 0.42, 0.5, 0.65, P_lo, P)
-		_b(body, Vector3(0.9, 0.16, 0.66 * sd), 0.2, 0.3, 0.42, 1.0, carbon, carbon)
-		_b(body, Vector3(-0.35, 0.558, 0.72 * sd), 1.4, 0.014, 0.28, 1.0, S, S)
-		_b(body, Vector3(-0.35, 0.565, 0.55 * sd), 1.5, 0.012, 0.03, 1.0, A, A)
-		_b(body, Vector3(-0.6, 0.4, 0.97 * sd), 1.0, 0.03, 0.02, 1.0, A, A)
-		# Zrcátka.
-		_b(body, Vector3(0.95, 0.62, 0.52 * sd), 0.16, 0.07, 0.22, 1.0, carbon, carbon)
-		_b(body, Vector3(0.95, 0.66, 0.66 * sd), 0.14, 0.1, 0.06, 1.0, P, P)
-	# --- Airbox a krycí kapota motoru ---
-	_b(body, Vector3(-0.1, 0.55, 0), 0.8, 0.38, 0.4, 0.7, P, P)
-	_b(body, Vector3(0.3, 0.72, 0), 0.05, 0.2, 0.3, 1.0, A, A)
-	_b(body, Vector3(0.33, 0.74, 0), 0.04, 0.16, 0.24, 1.0, carbon, carbon)
-	_b(body, Vector3(-1.05, 0.38, 0), 1.7, 0.42, 0.6, 0.45, P_lo, P)
-	_b(body, Vector3(-0.85, 0.805, 0), 1.2, 0.015, 0.16, 1.0, S, S)
-	_b(body, Vector3(-0.7, 0.55, 0.28), 0.5, 0.03, 0.12, 1.0, S, S)
-	# --- Přilba pilota s hledím ---
-	Scenery3D.blob(body, Vector3(0.52, 0.7, 0), 0.15, 0.14, 0.14, A.darkened(0.25), A.lightened(0.15), _helmet_rng(), 8, 0.03)
-	_b(body, Vector3(0.64, 0.72, 0), 0.05, 0.07, 0.17, 1.0, glass, glass)
-	# --- Zavěšení kol (příčná ramena a tlačné tyče) ---
-	for sd: float in [-1.0, 1.0]:
-		for dy: float in [0.0, 0.1]:
-			Scenery3D.tube(body, Vector3(1.6, 0.17 + dy, 0.32 * sd), Vector3(1.43, 0.3 + dy * 0.6, 0.82 * sd), 0.016, 0.016, 4, carbon, carbon)
-			Scenery3D.tube(body, Vector3(1.2, 0.17 + dy, 0.32 * sd), Vector3(1.37, 0.3 + dy * 0.6, 0.82 * sd), 0.016, 0.016, 4, carbon, carbon)
-			Scenery3D.tube(body, Vector3(-1.2, 0.2 + dy, 0.36 * sd), Vector3(-1.4, 0.33 + dy * 0.6, 0.84 * sd), 0.018, 0.018, 4, carbon, carbon)
-			Scenery3D.tube(body, Vector3(-1.7, 0.2 + dy, 0.36 * sd), Vector3(-1.5, 0.33 + dy * 0.6, 0.84 * sd), 0.018, 0.018, 4, carbon, carbon)
-		Scenery3D.tube(body, Vector3(1.4, 0.45, 0.3 * sd), Vector3(1.41, 0.26, 0.8 * sd), 0.014, 0.014, 4, carbon, carbon)
-		# Výfukové koncovky (kov) pod zadním křídlem.
-		var pipe := Color(0.34, 0.3, 0.28)
-		Scenery3D.tube(body, Vector3(-1.75, 0.4, 0.45 * sd), Vector3(-2.33, 0.4, 0.45 * sd), 0.065, 0.085, 8, pipe * 0.5, pipe, Vector2.ONE, true, true)
-	# --- Přední křídlo (karbon, modré klapky, oranžové koncovky) ---
-	_b(body, Vector3(2.6, 0.08, 0), 0.5, 0.035, 2.0, 1.0, carbon, carbon)
-	_b(body, Vector3(2.5, 0.15, 0), 0.36, 0.03, 1.8, 1.0, P, P)
-	_b(body, Vector3(2.42, 0.22, 0), 0.28, 0.03, 1.5, 1.0, P, P)
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(2.55, 0.17, 1.0 * sd), 0.8, 0.3, 0.04, 1.0, carbon, carbon)
-		_b(body, Vector3(2.75, 0.3, 1.0 * sd), 0.3, 0.05, 0.045, 1.0, A, A)
-		# Přední závěsy.
-		_b(body, Vector3(1.4, 0.3, 0.62 * sd), 0.1, 0.05, 0.6, 1.0, carbon, carbon)
-		_b(body, Vector3(1.3, 0.42, 0.62 * sd), 0.1, 0.04, 0.6, 1.0, carbon, carbon)
-	# --- Zadní křídlo: nosník, hlavní profil, klapka, koncové desky, DRS ---
-	_b(body, Vector3(-2.3, 0.5, 0), 0.12, 0.5, 0.16, 1.0, carbon, carbon)
-	_b(body, Vector3(-2.3, 0.58, 0), 0.4, 0.03, 1.0, 1.0, carbon, carbon)
-	_b(body, Vector3(-2.38, 0.98, 0), 0.5, 0.05, 1.75, 1.0, P, P)
-	_b(body, Vector3(-2.34, 1.1, 0), 0.34, 0.04, 1.75, 1.0, S, S)
-	_b(body, Vector3(-2.38, 1.05, 0), 0.06, 0.01, 1.75, 1.0, A, A)
-	for sd: float in [-1.0, 1.0]:
-		_b(body, Vector3(-2.38, 0.82, 0.9 * sd), 0.8, 0.4, 0.04, 1.0, P, P)
-		_b(body, Vector3(-2.38, 1.0, 0.925 * sd), 0.5, 0.05, 0.012, 1.0, A, A)
-	# --- Svítící prvky: červené podsvícení podlahy, zadní světlo, akcentní linky ---
-	for sd: float in [-1.0, 1.0]:
-		_b(glow, Vector3(-0.75, 0.055, 0.99 * sd), 0.9, 0.03, 0.03, 1.0, red_glow, red_glow)
-		_b(glow, Vector3(-2.35, 0.62, 0.84 * sd), 0.04, 0.14, 0.02, 1.0, red_glow, red_glow)
-	_b(glow, Vector3(-2.15, 0.43, 0), 0.04, 0.12, 0.2, 1.0, red_glow, red_glow)
-	_b(glow, Vector3(1.0, 0.82, 0), 0.04, 0.03, 0.04, 1.0, red_glow, red_glow)
+	var colors := {
+		"paint": P,
+		"paint_dark": P.darkened(0.35),
+		"second": secondary.lerp(Color(0.9, 0.92, 0.96), mono),
+		"accent": accent,
+		"helmet": accent.darkened(0.15),
+		"carbon": Color(0.045, 0.047, 0.055),
+		"glass": Color(0.03, 0.05, 0.09),
+		"metal": Color(0.34, 0.3, 0.28),
+	}
 
 	var body_mat := StandardMaterial3D.new()
-	body_mat.vertex_color_use_as_albedo = true
 	body_mat.metallic = float(fin["metal"])
 	body_mat.metallic_specular = 0.8
 	body_mat.roughness = float(fin["rough"])
@@ -133,56 +53,52 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	body_mat.clearcoat = float(fin["coat"])
 	body_mat.clearcoat_roughness = 0.08
 	Comic3D.toon(body_mat)
-	body_mat.albedo_color = fin.get("tint", Color.WHITE)
 	body_mat.rim_enabled = true
 	body_mat.rim = float(fin.get("rim", 0.5))
 	# Vlastní jas: formule je čitelná i v protisvětle (stín toonu ji jinak zčerná).
 	body_mat.emission_enabled = true
 	body_mat.emission = fin.get("glow", Color(0.15, 0.15, 0.17))
 	body_mat.rim_tint = float(fin.get("rim_tint", 0.6))
-	var mi := MeshInstance3D.new()
-	mi.mesh = body.commit()
-	mi.material_override = body_mat
-	add_child(mi)
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow_mat.vertex_color_use_as_albedo = true
-	var gi := MeshInstance3D.new()
-	gi.mesh = glow.commit()
-	gi.material_override = glow_mat
-	add_child(gi)
+	glow_mat.albedo_color = Color(2.2, 0.12, 0.08)
+	var model := MODEL.instantiate()
+	var mi := MeshInstance3D.new()
+	mi.mesh = (model.find_child("body") as MeshInstance3D).mesh
+	var tint: Color = fin.get("tint", Color.WHITE)
+	for i in mi.mesh.get_surface_count():
+		var key := mi.mesh.surface_get_material(i).resource_name
+		if key == "glow":
+			mi.set_surface_override_material(i, glow_mat)
+			continue
+		var m := body_mat.duplicate() as StandardMaterial3D
+		m.albedo_color = (colors[key] as Color) * tint
+		mi.set_surface_override_material(i, m)
+	add_child(mi)
 	# Startovní číslo na nosu.
 	var num := Label3D.new()
 	num.text = "07"
 	num.font_size = 96
 	num.pixel_size = 0.0018
-	num.modulate = carbon
+	num.modulate = colors["carbon"]
 	num.outline_size = 0
 	num.shaded = true
 	num.double_sided = false
-	num.position = Vector3(1.55, 0.5, 0)
-	num.rotation_degrees = Vector3(-90, -90, 0)
+	# Leží na horní ploše nosu, která se k čumáku svažuje.
+	num.position = Vector3(1.55, 0.548, 0)
+	num.basis = Basis(Vector3.BACK, -0.11) * Basis.from_euler(Vector3(-PI / 2.0, -PI / 2.0, 0.0))
 	add_child(num)
 	_rim_color = Color(0.12, 0.12, 0.14)
 	_accent_color = accent
 	_build_effects()
 	_build_blob_shadow()
 	# Kola: zadní širší, přední se natáčejí.
+	var front := (model.find_child("wheel_front") as MeshInstance3D).mesh
+	var rear := (model.find_child("wheel_rear") as MeshInstance3D).mesh
 	for side: float in [-1.0, 1.0]:
-		_wheel(Vector3(-1.45, 0.36, 0.95 * side), 0.36, 0.4, false)
-		_wheel(Vector3(1.4, 0.34, 0.93 * side), 0.34, 0.34, true)
-
-
-static func _helmet_rng() -> RandomNumberGenerator:
-	var r := RandomNumberGenerator.new()
-	r.seed = 7
-	return r
-
-
-## Kvádr/jehlan karoserie v lokálních osách auta (+X vpřed).
-static func _b(st: SurfaceTool, base: Vector3, sx: float, sy: float, sz: float,
-		top: float, col_b: Color, col_t: Color) -> void:
-	Scenery3D.obox(st, base, Vector3.RIGHT, Vector3.BACK, sx, sy, sz, top, col_b, col_t)
+		_wheel(rear, Vector3(-1.45, 0.36, 0.95 * side), 0.36, false)
+		_wheel(front, Vector3(1.4, 0.34, 0.93 * side), 0.34, true)
+	model.free()
 
 
 ## Přesune model na stav simulace (volat z _physics_process => interpolace).
@@ -301,7 +217,7 @@ func _physics_process(dt: float) -> void:
 		sync_to_car(dt)
 
 
-func _wheel(pos: Vector3, radius: float, width: float, steered: bool) -> void:
+func _wheel(mesh: Mesh, pos: Vector3, radius: float, steered: bool) -> void:
 	var pivot := Node3D.new()
 	pivot.position = pos
 	add_child(pivot)
@@ -309,60 +225,21 @@ func _wheel(pos: Vector3, radius: float, width: float, steered: bool) -> void:
 		_front_pivots.append(pivot)
 	var spin := Node3D.new()
 	pivot.add_child(spin)
-	var out := 1.0 if pos.z > 0.0 else -1.0  # vnější strana kola
-	# Pneumatika: široký slick se zaoblenými rameny (užší boční válce).
-	_cyl(spin, radius, width * 0.78, 0.0, _mat(TYRE), 32)
-	for e: float in [-1.0, 1.0]:
-		_cyl(spin, radius * 0.955, width * 0.14, e * width * 0.43, _mat(TYRE), 32)
-	# Barevný pruh směsi na boku pneumatiky (vnější strana).
-	_cyl(spin, radius * 0.9, 0.012, out * (width * 0.5 + 0.003), _mat(_accent_color), 32)
-	# Tmavý bok pod ráfkem a malý ráfek s hlubokým dnem.
-	_cyl(spin, radius * 0.7, width * 0.7, 0.0, _metal(Color(0.07, 0.07, 0.08)), 28)
-	_cyl(spin, radius * 0.66, 0.02, out * (width * 0.5 + 0.012), _metal(_rim_color), 28)
-	# Vnitřní brzdový kotouč (vidět mezi paprsky).
-	_cyl(spin, radius * 0.5, 0.03, -out * width * 0.2, _metal(Color(0.5, 0.5, 0.55)), 24)
-	# Kryt kola s pěti plochými paprsky a matící uprostřed.
-	var face := out * (width * 0.5 + 0.03)
-	_cyl(spin, radius * 0.48, 0.03, face, _metal(Color(0.1, 0.1, 0.12)), 28)
-	for k in 5:
-		var sp := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(radius * 1.2, radius * 0.16, 0.03)
-		sp.mesh = bm
-		sp.material_override = Comic3D.toon(_metal(Color(0.36, 0.37, 0.42)), false)
-		sp.rotation.z = k * TAU / 5.0
-		sp.position.z = face + out * 0.02
-		spin.add_child(sp)
-	_cyl(spin, radius * 0.17, 0.05, face + out * 0.03, _mat(_accent_color), 6)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	if pos.z < 0.0:
+		mi.rotation.y = PI  # model má vnější stranu na +Z
+	for i in mesh.get_surface_count():
+		var m: StandardMaterial3D
+		match mesh.surface_get_material(i).resource_name:
+			"tyre": m = _mat(TYRE)
+			"band", "accent": m = _mat(_accent_color)
+			"disc": m = _metal(Color(0.5, 0.5, 0.55))
+			_: m = _metal(_rim_color)
+		mi.set_surface_override_material(i, Comic3D.toon(m, false))
+	spin.add_child(mi)
 	_spins.append(spin)
 	_spin_radius.append(radius)
-
-
-## Válec s osou podél Z kola, posunutý o z.
-func _cyl(parent: Node3D, radius: float, height: float, z: float, mat: StandardMaterial3D,
-		segments: int) -> MeshInstance3D:
-	var m := MeshInstance3D.new()
-	var c := CylinderMesh.new()
-	c.top_radius = radius
-	c.bottom_radius = radius
-	c.height = height
-	c.radial_segments = segments
-	m.mesh = c
-	m.material_override = Comic3D.toon(mat, false)
-	m.rotation_degrees.x = 90.0
-	m.position.z = z
-	parent.add_child(m)
-	return m
-
-
-func _box(size: Vector3, pos: Vector3, mat: Material) -> void:
-	var m := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	m.mesh = bm
-	m.material_override = mat
-	m.position = pos
-	add_child(m)
 
 
 static func _metal(c: Color) -> StandardMaterial3D:

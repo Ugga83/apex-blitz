@@ -1,0 +1,616 @@
+# Objekty všech prostředí Apex Blitz. Spuštění (z kořene projektu):
+#   blender --background --python tools/blender/make_nature.py -- [--render]
+# Výstup: resources/models/nature.glb a s --render náhled shots/blender_nature.png.
+# Stromy, krystaly, korály apod. mají výšku 1 m (hra je zvětší), ostatní skutečnou velikost.
+# Osy jako v Godotu (+Y nahoru). Barvy dosazuje hra podle jména materiálu.
+import math
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bmesh
+import bpy
+from make_formula import ARGS, COLORS, ROOT, V, Part
+
+COLORS.update({
+    "trunk": (0.06, 0.03, 0.015, 0.0, 0.9),
+    "leaf_dark": (0.012, 0.09, 0.04, 0.0, 0.8),
+    "leaf": (0.03, 0.18, 0.05, 0.0, 0.8),
+    "leaf_light": (0.15, 0.4, 0.07, 0.0, 0.8),
+    "snow": (0.8, 0.86, 0.95, 0.0, 0.7),
+    "ice": (0.3, 0.55, 0.8, 0.2, 0.2),
+    "stone": (0.18, 0.18, 0.2, 0.0, 0.9),
+    "stone_light": (0.35, 0.35, 0.38, 0.0, 0.9),
+    "red": (0.6, 0.02, 0.01, 0.0, 0.5),
+    "dark": (0.015, 0.012, 0.015, 0.0, 0.7),
+    "metal_light": (0.4, 0.43, 0.5, 0.6, 0.4),
+    "glow_a": (0.1, 0.8, 1.0, 0.0, 0.5),
+    "glow_b": (1.0, 0.1, 0.8, 0.0, 0.5),
+    "rock_dark": (0.16, 0.03, 0.012, 0.0, 0.9),
+    "rock_mid": (0.42, 0.09, 0.02, 0.0, 0.9),
+    "rock_light": (0.75, 0.28, 0.05, 0.0, 0.9),
+})
+
+
+def ico(p, cx, cy, cz, rx, ry, rz, m, rnd, subdiv=1, jit=0.15, pick=None):
+    """Nepravidelná ikosféra; pick(t) vybere materiál podle relativní výšky stěny (-1..1)."""
+    tmp = bmesh.new()
+    bmesh.ops.create_icosphere(tmp, subdivisions=subdiv, radius=1.0)
+    verts = {}
+    for v in tmp.verts:
+        k = 1.0 + rnd.uniform(-jit, jit)
+        verts[v.index] = p.bm.verts.new(V(cx + v.co.x * k * rx, cy + v.co.z * k * ry, cz + v.co.y * k * rz))
+    faces = []
+    for f in tmp.faces:
+        face = p.bm.faces.new([verts[v.index] for v in f.verts])
+        t = sum(v.co.z for v in f.verts) / len(f.verts)
+        face.material_index = p.slot(pick(t) if pick else m)
+        faces.append(face)
+    tmp.free()
+    bmesh.ops.recalc_face_normals(p.bm, faces=faces)
+
+
+def ring(y, r, n, rot=0.0, cx=0.0, cz=0.0, star=1.0, droop=0.0):
+    out = []
+    for i in range(n):
+        a = rot + math.tau * i / n
+        k = 1.0 if i % 2 == 0 else star
+        out.append((cx + math.cos(a) * r * k, y - (droop if i % 2 == 0 else 0.0), cz + math.sin(a) * r * k))
+    return out
+
+
+def pine(index):
+    """Jehličnan: kmen a zubaté sukně, na horní straně špiček sníh."""
+    rnd = random.Random(100 + index)
+    p = Part()
+    p.tube([(0, 0, 0), (0, 0.3, 0)], 0.045, "trunk", 5, 0.03)
+    tiers = 5 if index == 0 else 4
+    for i in range(tiers):
+        f = i / (tiers - 1)
+        y = 0.14 + 0.6 * f
+        r = (0.3 - 0.2 * f) * rnd.uniform(0.92, 1.08) * (1.0 if index == 0 else 1.12)
+        h = 0.29 - 0.07 * f
+        n = 8
+        rot = rnd.uniform(0, 1)
+        low = ring(y, r, n, rot, star=0.62, droop=0.035)
+        mid = ring(y + h * 0.42, r * 0.5, n, rot, star=0.82)
+        tip = ring(y + h, 0.004, n, rot)
+        p.solid([low, mid, tip], lambda a, j: "leaf_dark" if a == 0 else "snow", caps=False)
+        if i == 0:
+            p.solid([ring(y + 0.05, 0.02, n, rot), low], "leaf_dark", caps=False)
+    return p.finish("pine_%d" % index, 28.0)
+
+
+def crystal():
+    """Shluk ledových krystalů, nejvyšší má 1 m."""
+    rnd = random.Random(7)
+    p = Part()
+    spikes = [(0.0, 0.0, 1.0, 0.13, 0.0, 0.0), (0.2, 0.05, 0.62, 0.09, 0.22, 0.05), (-0.18, 0.1, 0.72, 0.1, -0.2, 0.08),
+              (0.04, -0.2, 0.5, 0.08, 0.05, -0.22), (-0.1, -0.1, 0.36, 0.06, -0.15, -0.1), (0.14, -0.14, 0.42, 0.07, 0.2, -0.15)]
+    for x, z, h, r, lx, lz in spikes:
+        rot = rnd.uniform(0, 1)
+        p.solid([ring(0.0, r * 0.8, 6, rot, x, z), ring(h * 0.72, r, 6, rot, x + lx * h * 0.7, z + lz * h * 0.7),
+                 ring(h, 0.004, 6, rot, x + lx * h, z + lz * h)], lambda a, j: "snow" if a == 1 and j % 2 == 0 else "ice")
+    p.solid([ring(0.0, 0.36, 8), ring(0.05, 0.26, 8)], "glow_a")
+    return p.finish("crystal", 1.0)
+
+
+def marker():
+    """Zimní sněhová tyč 2,6 m s pruhy a oranžovým světlem."""
+    p = Part()
+    for i in range(5):
+        p.tube([(0, i * 0.46, 0), (0, (i + 1) * 0.46, 0)], 0.075, "red" if i % 2 else "snow", 6)
+    p.box(0, 2.42, 0, 0.22, 0.26, 0.22, "lamp")
+    p.box(0, 2.62, 0, 0.32, 0.08, 0.32, "dark")
+    ico(p, 0, 0.02, 0, 0.5, 0.2, 0.5, "snow", random.Random(2))
+    return p.finish("marker", 35.0)
+
+
+def charred(index):
+    """Zuhelnatělý strom výšky 1 m: pokroucený kmen a holé větve."""
+    rnd = random.Random(300 + index)
+    p = Part()
+    pts = [(0, 0, 0)]
+    for i in range(1, 5):
+        pts.append((rnd.uniform(-0.05, 0.05), i * 0.23, rnd.uniform(-0.05, 0.05)))
+    pts.append((pts[-1][0] + 0.03, 1.0, pts[-1][2]))
+    p.tube(pts, 0.06, "dark", 6, 0.006)
+    for k in range(5):
+        base = pts[1 + k % 3]
+        a = k * 2.4 + rnd.uniform(-0.3, 0.3)
+        ln = rnd.uniform(0.16, 0.3)
+        mid = (base[0] + math.cos(a) * ln * 0.6, base[1] + ln * 0.35, base[2] + math.sin(a) * ln * 0.6)
+        end = (base[0] + math.cos(a) * ln, base[1] + ln * 0.95, base[2] + math.sin(a) * ln)
+        p.tube([base, mid, end], 0.022, "dark", 4, 0.003)
+    return p.finish("charred_%d" % index, 40.0)
+
+
+def sakura(index):
+    """Rozkvetlá sakura výšky 1 m."""
+    rnd = random.Random(500 + index)
+    p = Part()
+    fork = (rnd.uniform(-0.05, 0.05), 0.36, rnd.uniform(-0.05, 0.05))
+    p.tube([(0, 0, 0), (fork[0] * 0.3, 0.18, fork[2] * 0.3), fork], 0.06, "trunk", 6, 0.04)
+    crowns = [(0.0, 0.82, 0.0, 0.24)]
+    for k in range(5):
+        a = k * math.tau / 5 + rnd.uniform(-0.3, 0.3)
+        d = rnd.uniform(0.24, 0.36)
+        crowns.append((math.cos(a) * d, rnd.uniform(0.58, 0.74), math.sin(a) * d, rnd.uniform(0.16, 0.22)))
+    for x, y, z, r in crowns:
+        p.tube([fork, (x * 0.55, (fork[1] + y) * 0.5 + 0.04, z * 0.55), (x, y - 0.04, z)], 0.026, "trunk", 4, 0.008)
+        ico(p, x, y, z, r, r * 0.68, r, "leaf", rnd, 1, 0.22, lambda t: "leaf_light" if t > 0.2 else "leaf")
+    for k in range(3):  # drobné chomáče na okrajích koruny
+        a = rnd.uniform(0, math.tau)
+        d = rnd.uniform(0.3, 0.46)
+        ico(p, math.cos(a) * d, rnd.uniform(0.55, 0.85), math.sin(a) * d, 0.07, 0.05, 0.07, "leaf_light", rnd)
+    return p.finish("sakura_%d" % index, 20.0)
+
+
+def lantern():
+    """Kamenná lucerna 3 m."""
+    p = Part()
+
+    def block(y0, y1, r0, r1, m, n=6):
+        p.solid([ring(y0, r0, n), ring(y1, r1, n)], m)
+
+    block(0.0, 0.25, 0.62, 0.55, "stone")
+    block(0.25, 0.45, 0.42, 0.3, "stone_light")
+    block(0.45, 1.5, 0.19, 0.17, "stone")
+    block(1.5, 1.75, 0.22, 0.52, "stone_light")
+    block(1.75, 2.2, 0.27, 0.27, "lamp")
+    for i in range(6):
+        a = math.tau * i / 6
+        p.tube([(math.cos(a) * 0.33, 1.75, math.sin(a) * 0.33), (math.cos(a) * 0.33, 2.2, math.sin(a) * 0.33)],
+               0.06, "stone", 4)
+    block(2.2, 2.32, 0.5, 0.78, "stone_light")
+    block(2.32, 2.7, 0.78, 0.16, "stone")
+    ico(p, 0, 2.85, 0, 0.15, 0.2, 0.15, "stone_light", random.Random(1), 1, 0.0)
+    return p.finish("lantern", 35.0)
+
+
+def torii():
+    """Brána torii: rozpětí sloupů 20 m, výška 18 m (hra ji roztáhne na šířku trati)."""
+    p = Part()
+    for x in (-10.0, 10.0):
+        p.solid([ring(0.0, 1.0, 10, cx=x), ring(1.3, 0.95, 10, cx=x)], "dark")
+        p.tube([(x, 1.3, 0), (x * 0.985, 17.0, 0)], 0.68, "red", 10, 0.56)
+    p.box(0, 13.1, 0, 23.0, 0.85, 0.6, "red")
+    for x in (-10.0, 10.0):
+        p.box(x * 1.085, 13.1, 0, 0.35, 1.25, 0.85, "dark")
+    p.box(0, 14.9, 0, 0.9, 2.8, 0.55, "red")
+    p.box(0, 14.9, 0.36, 1.9, 2.0, 0.18, "dark")
+    p.box(0, 16.45, 0, 21.6, 0.7, 0.9, "red")
+    # Zahnutý horní trám (kasagi) se zvednutými konci.
+    xs = [-13.4, -10.5, -7.0, -3.5, 0.0, 3.5, 7.0, 10.5, 13.4]
+    for y0, th, d, m in ((16.8, 0.75, 1.1, "red"), (17.55, 0.6, 1.45, "dark")):
+        rings = []
+        for x in xs:
+            lift = (abs(x) / 13.4) ** 3 * 1.4
+            rings.append([(x, y0 + lift, -d / 2), (x, y0 + lift, d / 2), (x, y0 + lift + th, d / 2),
+                          (x, y0 + lift + th, -d / 2)])
+        p.solid(rings, m)
+    return p.finish("torii", 30.0)
+
+
+def jungle_tree(index):
+    """Deštný strom výšky 1 m: opěrné kořeny, vysoký kmen, patra plochých korun a liány."""
+    rnd = random.Random(700 + index)
+    p = Part()
+    top = (rnd.uniform(-0.04, 0.04), 0.7, rnd.uniform(-0.04, 0.04))
+    p.tube([(0, 0, 0), (top[0] * 0.4, 0.35, top[2] * 0.4), top], 0.05, "trunk", 6, 0.026)
+    for k in range(4):
+        a = k * math.tau / 4 + 0.4
+        p.tube([(math.cos(a) * 0.14, 0.0, math.sin(a) * 0.14), (math.cos(a) * 0.035, 0.14, math.sin(a) * 0.035)],
+               0.024, "trunk", 4, 0.008)
+    crowns = [(top[0], 0.84, top[2], 0.3)]
+    for k in range(4 if index == 0 else 3):
+        a = k * math.tau / (4 if index == 0 else 3) + rnd.uniform(-0.4, 0.4)
+        d = rnd.uniform(0.2, 0.32)
+        crowns.append((math.cos(a) * d, rnd.uniform(0.62, 0.78), math.sin(a) * d, rnd.uniform(0.17, 0.23)))
+    for i, (x, y, z, r) in enumerate(crowns):
+        if i:
+            p.tube([(top[0] * 0.8, 0.56, top[2] * 0.8), (x, y - 0.04, z)], 0.018, "trunk", 4, 0.008)
+        ico(p, x, y, z, r, r * 0.5, r, "leaf", rnd, 1, 0.25,
+            lambda t: "leaf_light" if t > 0.45 else ("leaf" if t > -0.2 else "leaf_dark"))
+        if i:  # liána visící z koruny
+            p.tube([(x * 1.2, y - 0.02, z * 1.2), (x * 1.22, y - rnd.uniform(0.2, 0.38), z * 1.22)], 0.006,
+                   "leaf_dark", 3)
+    return p.finish("jungle_%d" % index, 20.0)
+
+
+def bush():
+    """Keř s listy kapradiny, ~1 m vysoký, 2 m široký."""
+    rnd = random.Random(9)
+    p = Part()
+    ico(p, 0, 0.3, 0, 0.55, 0.4, 0.55, "leaf_dark", rnd, 1, 0.25)
+    for k in range(10):
+        a = k * math.tau / 10 + rnd.uniform(-0.2, 0.2)
+        ln = rnd.uniform(0.75, 1.1)
+        h = rnd.uniform(0.65, 1.05)
+        rings = []
+        for u, w, y in ((0.1, 0.08, 0.35), (0.5, 0.22, h), (0.85, 0.14, h * 0.85), (1.1, 0.01, h * 0.45)):
+            c, s = math.cos(a), math.sin(a)
+            x, z = c * ln * u, s * ln * u
+            rings.append([(x - s * w, y, z + c * w), (x, y + 0.07, z), (x + s * w, y, z - c * w), (x, y - 0.02, z)])
+        p.solid(rings, "leaf" if k % 2 else "leaf_light")
+    return p.finish("bush", 40.0)
+
+
+def coral_branch(index):
+    """Větvený korál výšky 1 m se svítícími špičkami."""
+    rnd = random.Random(900 + index)
+    p = Part()
+    p.tube([(0, 0, 0), (rnd.uniform(-0.03, 0.03), 0.3, rnd.uniform(-0.03, 0.03))], 0.09, "leaf_dark", 6, 0.065)
+    arms = 3 + index
+    for k in range(arms):
+        a = k * math.tau / arms + rnd.uniform(-0.3, 0.3)
+        d = rnd.uniform(0.18, 0.32)
+        h = rnd.uniform(0.66, 1.0)
+        c, s = math.cos(a), math.sin(a)
+        mid = (c * d * 0.8, 0.3 + (h - 0.3) * 0.5, s * d * 0.8)
+        end = (c * d, h, s * d)
+        p.tube([(0, 0.24, 0), mid, end], 0.052, "leaf", 4, 0.024)
+        p.solid([ring(end[1] - 0.02, 0.04, 4, 0, end[0], end[2]), ring(end[1] + 0.06, 0.004, 4, 0, end[0], end[2])],
+                "glow_tip" if k % 2 == 0 else "leaf_light")
+        side = (c * d * 1.45 - s * 0.08, mid[1] + 0.2, s * d * 1.45 + c * 0.08)
+        p.tube([mid, side], 0.03, "leaf_light", 3, 0.016)
+    return p.finish("coral_%d" % index, 40.0)
+
+
+def coral_table():
+    """Stolový korál šířky 1 m."""
+    rnd = random.Random(11)
+    p = Part()
+    p.tube([(0, 0, 0), (0.02, 0.3, 0)], 0.11, "leaf_dark", 7, 0.08)
+    for y, r, cx, m in ((0.3, 0.5, 0.0, "leaf"), (0.42, 0.3, 0.14, "leaf_light")):
+        n = 12
+        rot = rnd.uniform(0, 1)
+        p.solid([ring(y, 0.08, n, rot, cx), ring(y + 0.035, r, n, rot, cx, star=0.84),
+                 ring(y + 0.085, r * 0.9, n, rot, cx, star=0.86), ring(y + 0.075, 0.05, n, rot, cx)],
+                lambda a, j: "leaf_dark" if a == 0 else m)
+    return p.finish("coral_table", 35.0)
+
+
+def coral_fan():
+    """Vějířový korál (gorgonie) výšky 1 m: síť paprsků a oblouků."""
+    p = Part()
+    p.tube([(0, 0, 0), (0, 0.18, 0)], 0.05, "leaf_dark", 6, 0.035)
+    spokes = 9
+    tips = []
+    for k in range(spokes):
+        a = math.radians(18 + 144 * k / (spokes - 1))
+        r = 0.82 - 0.12 * abs(k - 4) / 4
+        pts = [(0, 0.16, 0), (math.cos(a) * r * 0.5, 0.16 + math.sin(a) * r * 0.55, 0.015),
+               (math.cos(a) * r * 0.78, 0.16 + math.sin(a) * r, 0)]
+        p.tube(pts, 0.022, "leaf", 4, 0.009)
+        tips.append(a)
+    for r in (0.3, 0.5, 0.68):
+        arc = [(math.cos(a) * r * 0.66, 0.16 + math.sin(a) * r, 0.008) for a in tips]
+        p.tube(arc, 0.012, "leaf_light", 3)
+    return p.finish("coral_fan", 40.0)
+
+
+def kelp(index):
+    """Chaluha výšky 1 m: zvlněný stonek a listy."""
+    rnd = random.Random(40 + index)
+    p = Part()
+    stem = []
+    for i in range(7):
+        f = i / 6
+        stem.append((math.sin(f * 5.0 + index) * 0.045 * f + f * f * 0.1, f, math.cos(f * 4.0) * 0.03 * f))
+    p.tube(stem, 0.012, "leaf_dark", 4, 0.004)
+    for i in range(1, 7):
+        x, y, z = stem[i - 1]
+        a = i * 2.3 + rnd.uniform(-0.4, 0.4)
+        c, s = math.cos(a), math.sin(a)
+        rings = []
+        for u, w, dy in ((0.0, 0.006, 0.0), (0.07, 0.035, 0.07), (0.12, 0.028, 0.15), (0.14, 0.002, 0.22)):
+            px, pz = x + c * u, z + s * u
+            rings.append([(px - s * w, y + dy, pz + c * w), (px + s * w, y + dy, pz - c * w),
+                          (px, y + dy + 0.006, pz)])
+        p.solid(rings, "leaf" if i % 2 else "leaf_light")
+    return p.finish("kelp_%d" % index, 50.0)
+
+
+def jellyfish():
+    """Medúza o poloměru 1 m (počátek ve středu zvonu)."""
+    p = Part()
+    n = 16
+    p.solid([ring(-0.05, 0.98, n, star=0.9), ring(0.25, 1.0, n), ring(0.58, 0.68, n), ring(0.72, 0.2, n)],
+            lambda a, j: "glow_a" if j % 4 < 2 else "glow_tip", caps=True, cap_mat="glow_tip")
+    for k in range(8):
+        a = math.tau * k / 8
+        pts = []
+        for i in range(6):
+            f = i / 5
+            r = 0.55 + math.sin(f * 7.0 + k) * 0.14
+            pts.append((math.cos(a) * r, -f * (2.0 + (k % 3) * 0.45), math.sin(a) * r))
+        p.tube(pts, 0.055, "glow_a", 3, 0.012)
+    return p.finish("jellyfish", 40.0)
+
+
+def billboard():
+    """Reklamní plocha 6,4 × 3,6 m na dvou nohách, čelo přes osu X (plocha kolmá k X)."""
+    p = Part()
+    for z in (-1.7, 1.7):
+        p.tube([(0, 0, z), (0, 8.0, z)], 0.22, "dark", 6, 0.16)
+        p.tube([(0, 2.0, z), (0, 5.0, -z)], 0.07, "metal_light", 4)
+    p.box(0, 9.8, 0, 0.3, 3.9, 6.8, "dark")
+    for sx in (-0.19, 0.19):
+        p.box(sx, 9.8, 0, 0.06, 3.3, 6.2, "screen")
+        for i, (y, z, h, w) in enumerate(((10.5, -0.8, 0.45, 3.6), (9.75, 0.4, 0.25, 4.6), (9.15, -0.3, 0.25, 3.4))):
+            p.box(sx * 1.2, y, z * (1 if sx < 0 else -1), 0.05, h, w, "screen_mark")
+    p.box(0, 7.75, 0, 1.2, 0.12, 6.8, "metal_light")
+    for z in (-2.4, 0.0, 2.4):
+        for sx in (-1, 1):
+            p.tube([(0, 11.75, z), (sx * 0.9, 12.15, z)], 0.05, "metal_light", 4)
+            p.box(sx * 0.95, 12.1, z, 0.3, 0.14, 0.5, "lamp")
+    return p.finish("billboard", 30.0)
+
+
+def neon_post():
+    """Neonový sloupek výšky 1 m s prstenci."""
+    p = Part()
+    p.solid([ring(0.0, 0.16, 6), ring(0.06, 0.09, 6)], "dark")
+    p.tube([(0, 0.05, 0), (0, 0.92, 0)], 0.055, "glow_a", 6)
+    for y in (0.22, 0.5, 0.78):
+        p.solid([ring(y, 0.11, 8), ring(y + 0.035, 0.11, 8)], "dark")
+    ico(p, 0, 0.95, 0, 0.085, 0.06, 0.085, "glow_a", random.Random(1), 1, 0.0)
+    return p.finish("neon_post", 35.0)
+
+
+def grid_cube():
+    """Drátěná neonová krychle o hraně 1 m s jádrem (počátek na zemi)."""
+    p = Part()
+    c = 0.47
+    corners = [(x, y, z) for x in (-c, c) for y in (0.03, 0.97) for z in (-c, c)]
+    for i, a in enumerate(corners):
+        for b in corners[i + 1:]:
+            if sum(abs(u - v) > 0.1 for u, v in zip(a, b)) == 1:
+                p.tube([a, b], 0.035, "glow_a", 4)
+    p.box(0, 0.5, 0, 0.42, 0.42, 0.42, "glow_tip")
+    return p.finish("grid_cube", 30.0)
+
+
+def pylon():
+    """Příhradový neonový pylon výšky 1 m."""
+    p = Part()
+    base, top = 0.05, 0.012
+    c = ((1, 1), (1, -1), (-1, -1), (-1, 1))
+    for x, z in c:
+        p.tube([(x * base, 0, z * base), (x * top, 0.96, z * top)], 0.005, "glow_a", 4)
+    for k in range(7):
+        y0, y1 = k * 0.137, (k + 1) * 0.137
+        r0, r1 = base + (top - base) * y0 / 0.96, base + (top - base) * y1 / 0.96
+        for i in range(4):
+            a, b = c[i], c[(i + 1) % 4]
+            p.tube([(a[0] * r0, y0, a[1] * r0), (b[0] * r1, y1, b[1] * r1)], 0.0025, "glow_a", 3)
+    ico(p, 0, 0.98, 0, 0.03, 0.02, 0.03, "glow_tip", random.Random(1), 1, 0.0)
+    return p.finish("pylon", 30.0)
+
+
+def asteroid(index):
+    """Asteroid o poloměru ~1 m s krátery."""
+    rnd = random.Random(60 + index)
+    p = Part()
+    tmp = bmesh.new()
+    bmesh.ops.create_icosphere(tmp, subdivisions=3 if index == 0 else 2, radius=1.0)
+    craters = []
+    for _ in range(6):
+        v = V(rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1)).normalized()
+        craters.append((v, rnd.uniform(0.3, 0.6)))
+    verts = {}
+    depth = {}
+    for v in tmp.verts:
+        d = v.co.normalized()
+        k = 1.0 + rnd.uniform(-0.13, 0.13)
+        dent = 0.0
+        for c, r in craters:
+            q = (d - c).length / r
+            if q < 1.0:
+                dent = max(dent, (1.0 - q * q) * r * 0.45)
+        k -= dent
+        depth[v.index] = dent
+        verts[v.index] = p.bm.verts.new((v.co.x * k * 1.25, v.co.y * k, v.co.z * k * 0.8))
+    faces = []
+    for f in tmp.faces:
+        face = p.bm.faces.new([verts[v.index] for v in f.verts])
+        dd = sum(depth[v.index] for v in f.verts) / 3
+        face.material_index = p.slot("rock_dark" if dd > 0.06 else ("rock_light" if f.calc_center_median().z > 0.45 else "rock_mid"))
+        faces.append(face)
+    tmp.free()
+    bmesh.ops.recalc_face_normals(p.bm, faces=faces)
+    return p.finish("asteroid_%d" % index, 1.0)
+
+
+def beacon():
+    """Vesmírný maják 8 m: stožár, parabola a solární panely."""
+    p = Part()
+    p.solid([ring(0.0, 0.9, 6), ring(0.5, 0.5, 6)], "metal_light")
+    p.tube([(0, 0.4, 0), (0, 7.6, 0)], 0.17, "metal_light", 6, 0.11)
+    for y in (2.2, 4.4):
+        p.box(0, y, 0, 0.45, 0.35, 0.45, "dark")
+    for sd in (-1, 1):
+        p.tube([(0, 4.4, 0), (0, 4.4, sd * 0.6)], 0.06, "metal_light", 4)
+        p.box(0, 4.4, sd * 1.6, 0.08, 1.2, 2.0, "panel")
+        for z in (0.9, 1.6, 2.3):
+            p.box(0, 4.4, sd * z, 0.11, 1.24, 0.05, "metal_light")
+    p.solid([ring(6.0, 0.1, 12, cx=0.5), ring(6.35, 0.95, 12, cx=0.5), ring(6.42, 0.9, 12, cx=0.5),
+             ring(6.12, 0.08, 12, cx=0.5)], "snow")
+    p.tube([(0.5, 6.1, 0), (0.5, 6.85, 0)], 0.035, "dark", 4)
+    ico(p, 0, 8.0, 0, 0.42, 0.42, 0.42, "glow_a", random.Random(1), 1, 0.0)
+    return p.finish("beacon", 35.0)
+
+
+def station():
+    """Orbitální stanice výšky 1 m: válcové moduly, prstenec a panely."""
+    p = Part()
+    p.tube([(0, 0, 0), (0, 0.9, 0)], 0.09, "metal_light", 10, 0.07)
+    for y in (0.16, 0.42, 0.74):
+        p.solid([ring(y, 0.15, 10), ring(y + 0.09, 0.15, 10)], "snow")
+    pts = [(math.cos(math.tau * i / 20) * 0.46, 0.46, math.sin(math.tau * i / 20) * 0.46) for i in range(21)]
+    p.tube(pts, 0.045, "snow", 6)
+    for k in range(4):
+        a = math.tau * k / 4
+        p.tube([(0, 0.46, 0), (math.cos(a) * 0.46, 0.46, math.sin(a) * 0.46)], 0.018, "metal_light", 4)
+    for sd in (-1, 1):
+        p.tube([(0, 0.62, 0), (sd * 0.3, 0.62, 0)], 0.015, "metal_light", 4)
+        for i in range(3):
+            p.box(sd * (0.4 + i * 0.22), 0.62, 0, 0.19, 0.012, 0.42, "panel")
+    p.tube([(0, 0.9, 0), (0, 1.0, 0)], 0.012, "metal_light", 4)
+    ico(p, 0, 1.0, 0, 0.03, 0.04, 0.03, "glow_a", random.Random(1), 1, 0.0)
+    return p.finish("station", 30.0)
+
+
+def balloon():
+    """Horkovzdušný balón: obálka o poloměru 3,6 m se střídavými pruhy, koš 5,6 m pod středem."""
+    p = Part()
+    n = 16
+    prof = [(-2.6, 1.0), (-1.4, 2.5), (0.2, 3.5), (1.6, 3.6), (3.0, 3.0), (4.2, 1.8), (4.8, 0.5)]
+    p.solid([ring(y, r, n) for y, r in prof], lambda a, j: "screen" if (j // 2) % 2 == 0 else "screen_mark",
+            cap_mat="dark")
+    p.solid([ring(-3.6, 0.7, n), ring(-2.6, 1.0, n)], "screen_mark", caps=False)
+    p.box(0, -5.15, 0, 1.4, 0.9, 1.4, "trunk")
+    p.box(0, -4.68, 0, 1.55, 0.12, 1.55, "dark")
+    for x, z in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+        p.tube([(x * 0.55, -3.55, z * 0.55), (x * 0.65, -4.7, z * 0.65)], 0.035, "dark", 3)
+    p.box(0, -3.85, 0, 0.3, 0.35, 0.3, "lamp")
+    return p.finish("balloon", 35.0)
+
+
+def volcano():
+    """Sopka šířky i výšky 1 m: zbrázděné svahy, žhavý kráter a lávové proudy (glow)."""
+    rnd = random.Random(21)
+    p = Part()
+    n = 24
+    levels = [(0.0, 0.62), (0.18, 0.46), (0.38, 0.33), (0.6, 0.23), (0.82, 0.16), (1.0, 0.13)]
+    ridge = [rnd.uniform(-0.1, 0.1) + (0.09 if i % 2 == 0 else -0.09) for i in range(n)]
+    rings = []
+    for y, r in levels:
+        rings.append([(math.cos(math.tau * i / n) * r * (1 + ridge[i]), y + (rnd.uniform(-0.03, 0.03) if 0 < y < 1 else 0),
+                       math.sin(math.tau * i / n) * r * (1 + ridge[i])) for i in range(n)])
+    rings.append([(math.cos(math.tau * i / n) * 0.085, 0.9, math.sin(math.tau * i / n) * 0.085) for i in range(n)])
+    p.solid(rings, lambda a, j: "glow_a" if a == 5 else ("rock_dark" if j % 2 else "rock_mid") if a < 3 else
+            ("rock_mid" if j % 2 else "rock_light"), caps=True, cap_mat="glow_a")
+    for start in (2, 11, 17):
+        pts = []
+        for k in range(5, 0, -1):
+            i = (start + (1 if k % 2 else 0)) % n
+            v = rings[k][i]
+            pts.append((v[0] * 1.03, v[1] + 0.008, v[2] * 1.03))
+        p.tube(pts, 0.014, "glow_a", 4, 0.006)
+    return p.finish("volcano", 25.0)
+
+
+def mesa(index):
+    """Stolová hora šířky i výšky 1 m: vrstvy s římsami a svislými žlaby."""
+    rnd = random.Random(80 + index)
+    p = Part()
+    n = 18
+    flute = [rnd.uniform(0.86, 1.1) for _ in range(n)]
+    if index == 0:
+        levels = [(0.0, 0.66), (0.2, 0.5), (0.24, 0.42), (0.58, 0.38), (0.62, 0.43), (0.92, 0.36), (1.0, 0.3)]
+    elif index == 1:
+        levels = [(0.0, 0.62), (0.16, 0.46), (0.45, 0.4), (0.48, 0.28), (0.8, 0.24), (0.84, 0.27), (1.0, 0.2)]
+    else:
+        levels = [(0.0, 0.6), (0.3, 0.44), (0.34, 0.5), (0.5, 0.46), (0.54, 0.34), (0.95, 0.3), (1.0, 0.22)]
+    off = rnd.uniform(0, 6)
+    rings = []
+    for y, r in levels:
+        rings.append([(math.cos(math.tau * i / n) * r * flute[i] * (1 + 0.08 * math.sin(i * 1.7 + y * 9 + off)), y,
+                       math.sin(math.tau * i / n) * r * flute[i] * 0.85) for i in range(n)])
+    p.solid(rings, lambda a, j: ("rock_dark", "rock_mid", "rock_light", "rock_mid", "rock_dark", "rock_light")[a % 6],
+            cap_mat="rock_light")
+    for k in range(5):  # suťové balvany u paty
+        a = rnd.uniform(0, math.tau)
+        r = rnd.uniform(0.07, 0.14)
+        ico(p, math.cos(a) * 0.6, r * 0.4, math.sin(a) * 0.52, r, r, r, "rock_dark", rnd, 1, 0.3)
+    return p.finish("mesa_%d" % index, 30.0)
+
+
+def garage():
+    """Box v depu 11 × 5,5 × 9 m, vrata k -Z."""
+    p = Part()
+    p.box(0, 2.75, 0.3, 11.0, 5.5, 8.4, "stone_light")
+    p.box(0, 1.95, -3.93, 8.4, 3.9, 0.08, "dark")
+    for i in range(6):
+        p.box(0, 0.5 + i * 0.62, -3.99, 8.2, 0.09, 0.06, "metal_light")
+    for x in (-4.8, 4.8):
+        p.box(x, 2.75, -4.05, 0.8, 5.5, 0.5, "stone")
+    p.box(0, 4.55, -4.1, 8.8, 0.9, 0.3, "screen")
+    p.box(0, 4.55, -4.28, 3.0, 0.34, 0.08, "snow")
+    p.solid([[(x, 5.45, -5.0), (x, 5.9, 4.7), (x, 6.2, 4.7), (x, 5.75, -5.0)] for x in (-5.7, 5.7)], "screen")
+    p.box(0, 5.38, -4.75, 9.0, 0.1, 0.25, "lamp")
+    for x in (-3.0, 0.0, 3.0):
+        p.box(x, 6.35, 1.0, 1.4, 0.6, 1.6, "metal_light")
+    for x in (-3.6, 3.6):  # stohy pneumatik
+        for i in range(3):
+            p.solid([ring(i * 0.36, 0.5, 10, cx=x, cz=-4.7), ring(i * 0.36 + 0.33, 0.5, 10, cx=x, cz=-4.7)], "dark")
+    return p.finish("garage", 30.0)
+
+
+def build_all():
+    return ([pine(0), pine(1), crystal(), marker(), charred(0), charred(1), sakura(0), sakura(1), lantern(), torii(),
+             jungle_tree(0), jungle_tree(1), bush(), coral_branch(0), coral_branch(1), coral_table(), coral_fan(),
+             kelp(0), kelp(1), jellyfish(), billboard(), neon_post(), grid_cube(), pylon(), asteroid(0), asteroid(1),
+             beacon(), station(), balloon(), volcano(), mesa(0), mesa(1), mesa(2), garage()])
+
+
+def render(objs):
+    """Přehledový arch: každý objekt v buňce, zmenšený na stejnou velikost."""
+    for name, col in (("glow_tip", (1.0, 0.6, 0.9)), ("screen", (0.1, 0.4, 0.9)), ("screen_mark", (1.0, 0.8, 0.2)),
+                      ("panel", (0.02, 0.05, 0.3)), ("lamp", (1.0, 0.8, 0.4))):
+        m = bpy.data.materials.get(name)
+        if m:
+            m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*col, 1.0)
+    cols = 9
+    for i, o in enumerate(objs):
+        bpy.context.view_layer.update()
+        dim = max(o.dimensions)
+        k = 2.4 / dim
+        zs = [v.co.z for v in o.data.vertices]
+        o.scale = (k, k, k)
+        o.location = V((i % cols) * 3.0, -min(zs) * k - (i // cols) * 3.2, 0)
+        o.rotation_euler.z = math.radians(25)
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("w")
+    scene.world = world
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.35, 0.42, 0.55, 1)
+    for rot, power in (((55, 0, 30), 3.0), ((60, 0, 220), 0.8)):
+        light = bpy.data.lights.new("sun", "SUN")
+        light.energy = power
+        ob = bpy.data.objects.new("sun", light)
+        ob.rotation_euler = [math.radians(v) for v in rot]
+        scene.collection.objects.link(ob)
+    cam = bpy.data.cameras.new("cam")
+    cam.type = "ORTHO"
+    cam.ortho_scale = 27.5
+    co = bpy.data.objects.new("cam", cam)
+    scene.collection.objects.link(co)
+    scene.camera = co
+    target = V(12.0, -3.6, 0)
+    co.location = V(12.0, 6.0, 40.0)
+    co.rotation_euler = (target - co.location).to_track_quat("-Z", "Y").to_euler()
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x, scene.render.resolution_y = 2000, 1000
+    scene.render.filepath = os.path.join(ROOT, "shots", "blender_nature.png")
+    bpy.ops.render.render(write_still=True)
+
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for name in ("glow_tip", "screen", "screen_mark", "panel", "lamp"):
+        COLORS.setdefault(name, (0.6, 0.6, 0.6, 0.0, 0.5))
+    objs = build_all()
+    for ob in objs:
+        print("TRIS", ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons))
+    bpy.ops.export_scene.gltf(filepath=os.path.join(ROOT, "resources", "models", "nature.glb"), export_format="GLB",
+                              export_yup=True, export_animations=False)
+    if "--render" in ARGS:
+        render(objs)
+
+
+if __name__ == "__main__":
+    main()

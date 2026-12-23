@@ -83,37 +83,6 @@ static func obox(st: SurfaceTool, base: Vector3, t: Vector3, n: Vector3, sx: flo
 	tri(st, tp[0], tp[2], tp[3], nt, c2, c2, c2)
 
 
-## Skalní věž/mesa: několik naskládaných komolých jehlanů s přechodem barvy.
-static func rock(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
-		width: float, height: float) -> void:
-	rock_c(st, base, rng, width, height, ROCK_DARK, ROCK_MID, ROCK_LIGHT)
-
-
-## Totéž s vlastní paletou (spodek, střed, vrchol).
-static func rock_c(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
-		width: float, height: float, c_dark: Color, c_mid: Color, c_light: Color) -> void:
-	var layers := rng.randi_range(3, 6)
-	var y := 0.0
-	var w := width
-	var d := width * rng.randf_range(0.6, 1.2)
-	var yaw := rng.randf() * TAU
-	for i in layers:
-		var h := height / layers * rng.randf_range(0.7, 1.3) * (1.4 if i == 0 else 1.0)
-		var t := Vector3(cos(yaw), 0.0, sin(yaw))
-		var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-		var f0 := float(i) / layers
-		var f1 := float(i + 1) / layers
-		var band := 0.82 if i % 2 == 0 else 1.1  # vrstvy skal = pruhy
-		var cb := c_dark.lerp(c_mid, f0 + 0.15) * band
-		var ct := c_mid.lerp(c_light, f1) * band
-		var off := Vector3(rng.randf_range(-0.1, 0.1) * w, 0.0, rng.randf_range(-0.1, 0.1) * d)
-		obox(st, base + Vector3.UP * y + off, t, n, w, h, d, rng.randf_range(0.6, 0.95), cb, ct)
-		y += h
-		w *= rng.randf_range(0.7, 0.9)
-		d *= rng.randf_range(0.7, 0.9)
-		yaw += rng.randf_range(-0.3, 0.3)
-
-
 ## Textura oken: tmavá plocha s náhodně svítícími okny (albedo i emise).
 static func make_window_texture(seed_value: int) -> ImageTexture:
 	var rng := RandomNumberGenerator.new()
@@ -298,34 +267,6 @@ static func _peak_tri(st: SurfaceTool, base: Vector3, a: Vector3, b: Vector3, c:
 	tri(st, a, b, c, nr, cols[0], cols[1], cols[2])
 
 
-## Kaktus: svislý kmen se dvěma rameny.
-static func cactus(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator) -> void:
-	var g := Color(0.16, 0.38, 0.17)
-	var h := rng.randf_range(2.0, 4.5)
-	var t := Vector3.RIGHT
-	var n := Vector3.BACK
-	obox(st, base, t, n, 0.5, h, 0.5, 0.85, g * 0.7, g)
-	for sd: float in [-1.0, 1.0]:
-		var y := h * rng.randf_range(0.35, 0.6)
-		obox(st, base + Vector3(sd * 0.5, y, 0), t, n, 0.6, 0.25, 0.25, 1.0, g, g)
-		obox(st, base + Vector3(sd * 0.75, y, 0), t, n, 0.25, h * 0.3, 0.25, 0.85, g * 0.8, g)
-
-
-## Jehličnan: kmen a 5–6 kuželových pater (nepravidelné, tmavší dole, sníh na špičkách).
-static func pine(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var trunk := Color(0.24, 0.15, 0.1)
-	tube(st, base, base + Vector3.UP * height * 0.3, height * 0.045, height * 0.03, 5, trunk * 0.7, trunk)
-	var green := Color(0.07, 0.25, 0.17) * rng.randf_range(0.8, 1.25)
-	var snow := Color(0.93, 0.96, 1.0)
-	var tiers := rng.randi_range(5, 6)
-	for i in tiers:
-		var f := float(i) / (tiers - 1)
-		var y := height * (0.1 + 0.62 * f)
-		var th := height * (0.34 - 0.1 * f)
-		var r := height * (0.3 - 0.22 * f) * rng.randf_range(0.92, 1.1)
-		cone(st, base + Vector3.UP * y, r, th, 7, green * 0.78, green.lerp(snow, 0.4 + 0.08 * i), rng, 0.12)
-
-
 ## Textura sněhu s jemným šumem (dlaždicová).
 static func make_snow_texture() -> ImageTexture:
 	var noise := FastNoiseLite.new()
@@ -431,66 +372,6 @@ static func make_halo_texture() -> GradientTexture2D:
 
 
 # --- Podmořská scenérie (trať Undersea) ----------------------------------------
-
-## Větvený korál: kmen a 2-4 zužující se větve; část špiček svítí (`glow` = unshaded mesh).
-static func coral_branch(st: SurfaceTool, glow: SurfaceTool, base: Vector3,
-		rng: RandomNumberGenerator, col: Color, tall: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var w := tall * 0.16
-	obox(st, base, t, n, w, tall * 0.45, w, 0.7, col * 0.5, col * 0.75)
-	var arms := rng.randi_range(2, 4)
-	for i in arms:
-		var a := TAU * i / arms + rng.randf() * 0.8
-		var off := Vector3(cos(a), 0.0, sin(a)) * tall * 0.13
-		var h := tall * rng.randf_range(0.5, 0.95)
-		var aw := tall * 0.1
-		var b := base + off + Vector3.UP * tall * 0.3
-		obox(st, b, t, n, aw, h, aw, 0.5, col * 0.8, col)
-		if glow != null and rng.randf() < 0.45:
-			var tip := col * 1.8
-			obox(glow, b + Vector3.UP * h, t, n, aw * 0.55, aw * 0.9, aw * 0.55, 1.0, tip, tip)
-
-
-## Stolový korál: tenký stonek a široký plochý klobouk.
-static func coral_table(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
-		col: Color, width: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var h := width * rng.randf_range(0.25, 0.5)
-	obox(st, base, t, n, width * 0.16, h, width * 0.16, 0.8, col * 0.45, col * 0.6)
-	obox(st, base + Vector3.UP * h, t, n, width, width * 0.12, width * rng.randf_range(0.7, 1.0), 0.65,
-		col * 0.7, col)
-
-
-## Vějířový korál: tenká široká deska.
-static func coral_fan(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
-		col: Color, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	obox(st, base, t, n, height * 0.9, height, height * 0.07, 0.55, col * 0.6, col)
-	obox(st, base + t * height * 0.05, t, n, height * 0.55, height * 0.8, height * 0.1, 0.5, col * 0.5, col * 0.9)
-
-
-## Řasa (kelp): úzké články nad sebou, které se postupně vychylují => zvlněný pás.
-static func kelp(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var g := Color(0.1, 0.45, 0.22).lerp(Color(0.35, 0.65, 0.2), rng.randf())
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var segs := 6
-	var h := height / segs
-	var p := base
-	var drift := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)).normalized() * height * 0.05
-	for i in segs:
-		var f := float(i) / segs
-		obox(st, p, t, n, height * 0.045 * (1.0 - f * 0.5), h * 1.05, height * 0.012, 0.9,
-			g * (0.6 + 0.5 * f), g * (0.7 + 0.5 * f))
-		p += Vector3.UP * h + drift * (0.4 + f)
-
 
 ## Textura mořského dna: světlý písek s vlnkami (dlaždicová).
 static func make_seabed_texture() -> ImageTexture:
@@ -649,21 +530,6 @@ static func waterfall(rock: SurfaceTool, water: SurfaceTool, q: Vector3, dir: Ve
 	Scenery3D.blob(water, pool + Vector3.UP * 2.0, cw * 1.3, 3.0, 5.0, Color(0.7, 0.85, 0.93), Color(0.92, 0.98, 1.0), rng, 8, 0.25)
 
 
-## Strom deštného pralesa: štíhlý kmen, kořenové náběhy a husté koruny z několika kopců listí.
-static func jungle_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var trunk := Color(0.28, 0.2, 0.12)
-	var top := base + Vector3.UP * height * 0.66
-	tube(st, base, top, height * 0.06, height * 0.028, 5, trunk * 0.65, trunk)
-	var leaf := Color(0.1, 0.38, 0.14) * rng.randf_range(0.8, 1.3)
-	var lit := Color(0.5, 0.8, 0.3)
-	for i in 4:
-		var a := rng.randf() * TAU
-		var d := height * (0.0 if i == 0 else rng.randf_range(0.12, 0.3))
-		var c := top + Vector3(cos(a) * d, height * (0.12 if i == 0 else rng.randf_range(-0.05, 0.1)), sin(a) * d)
-		var r := height * rng.randf_range(0.2, 0.3)
-		blob(st, c, r * 1.15, r * 0.7, r * 1.15, leaf * 0.65, leaf.lerp(lit, 0.2 + 0.1 * i), rng, 6, 0.15)
-
-
 ## Textura mřížky (dlaždicová): tmavý podklad se svítícími čarami.
 static func make_grid_texture() -> ImageTexture:
 	var img := Image.create(128, 128, true, Image.FORMAT_RGB8)
@@ -723,72 +589,6 @@ static func make_petal_texture() -> ImageTexture:
 		out.set_pixel(px + 1, py, pc)
 	out.generate_mipmaps()
 	return ImageTexture.create_from_image(out)
-
-
-## Strom sakury: tmavý kmen s větvemi a 4 kulaté růžové koruny.
-static func sakura_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var trunk := Color(0.25, 0.15, 0.13)
-	var top := base + Vector3(rng.randf_range(-0.06, 0.06), 0.0, rng.randf_range(-0.06, 0.06)) * height + Vector3.UP * height * 0.55
-	tube(st, base, top, height * 0.055, height * 0.03, 5, trunk * 0.7, trunk)
-	var pink := Color(1.0, 0.62, 0.76) * rng.randf_range(0.88, 1.08)
-	var light := Color(1.0, 0.9, 0.94)
-	for i in 4:
-		var a := rng.randf() * TAU
-		var d := height * (0.0 if i == 0 else rng.randf_range(0.18, 0.34))
-		var c := top + Vector3(cos(a) * d, height * (0.05 + 0.04 * i) * (1.0 if i > 0 else 1.8), sin(a) * d)
-		if i > 0:
-			tube(st, top - Vector3.UP * height * 0.08, c - Vector3.UP * height * 0.1, height * 0.02, height * 0.012, 4, trunk * 0.7, trunk)
-		var r := height * rng.randf_range(0.26, 0.36)
-		blob(st, c, r, r * 0.75, r, pink * 0.78, pink.lerp(light, 0.35), rng, 6, 0.16)
-
-
-## Brána torii: dva sloupy, dva příčné trámy a zahnutá stříška. `t` = směr trámu, `n` kolmo na něj.
-static func torii(st: SurfaceTool, base: Vector3, t: Vector3, n: Vector3, width: float, height: float) -> void:
-	var red := Color(0.85, 0.12, 0.1)
-	var dark := Color(0.12, 0.08, 0.08)
-	var pw := height * 0.07
-	for sd: float in [-1.0, 1.0]:
-		obox(st, base + t * (sd * width * 0.5), t, n, pw, height, pw, 0.88, red * 0.8, red)
-	# Spodní příčka (nuki) a horní trám (kasagi) s přesahem.
-	obox(st, base + Vector3.UP * height * 0.72, t, n, width, pw * 0.7, pw * 0.7, 1.0, red, red)
-	obox(st, base + Vector3.UP * height * 0.94, t, n, width * 1.3, pw * 0.8, pw * 1.3, 1.0, dark, dark * 1.5)
-
-
-## Zuhelnatělý kmen: tenký špičatý sloup s několika krátkými suky.
-static func charred_tree(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var c := Color(0.1, 0.08, 0.08)
-	obox(st, base, t, n, height * 0.08, height, height * 0.08, 0.15, c * 0.7, c * 1.6)
-	for i in 2:
-		var y := height * rng.randf_range(0.35, 0.7)
-		var sd := 1.0 if i == 0 else -1.0
-		obox(st, base + Vector3.UP * y + t * (sd * height * 0.03), t, n, height * 0.3, height * 0.04, height * 0.04,
-			0.4, c, c * 1.4)
-
-
-## Sopka: široký kužel z několika pater, na vrcholu žhavý kráter (svítící `glow` stavěč).
-static func volcano_cone(st: SurfaceTool, glow: SurfaceTool, base: Vector3, rng: RandomNumberGenerator,
-		width: float, height: float) -> void:
-	var yaw := rng.randf() * TAU
-	var t := Vector3(cos(yaw), 0.0, sin(yaw))
-	var n := Vector3(-sin(yaw), 0.0, cos(yaw))
-	var layers := 4
-	var y := 0.0
-	var w := width
-	for i in layers:
-		var h := height / layers
-		var shade := 0.7 + 0.12 * i
-		var cb := Color(0.14, 0.1, 0.1) * shade
-		var ct := Color(0.26, 0.18, 0.16) * shade
-		obox(st, base + Vector3.UP * y, t, n, w, h * 1.05, w, 0.72, cb, ct)
-		y += h
-		w *= 0.72
-	# Žhavý kráter na vrcholu a světlý sloupec výparů nad ním.
-	var lava := Color(1.0, 0.45, 0.1)
-	obox(glow, base + Vector3.UP * (y - height * 0.02), t, n, w * 0.9, height * 0.05, w * 0.9, 1.0, lava, lava * 1.2)
-	obox(glow, base + Vector3.UP * (y + height * 0.03), t, n, w * 0.35, height * 0.25, w * 0.35, 0.3, lava * 0.9, lava * 0.5)
 
 
 ## Šum 0–1 z celočíselné mřížky (hladká interpolace), pro nepravidelné okraje skvrn.

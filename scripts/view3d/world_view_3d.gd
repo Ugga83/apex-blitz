@@ -42,6 +42,8 @@ const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 const TRACK_MODELS := preload("res://resources/models/track.glb")
 ## Balvany, kaktusy a sloup pro Canyon (tools/blender/make_canyon.py).
 const CANYON_MODELS := preload("res://resources/models/canyon.glb")
+## Objekty ostatních prostředí (tools/blender/make_nature.py).
+const NATURE_MODELS := preload("res://resources/models/nature.glb")
 
 ## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
 const CURBS := {
@@ -634,7 +636,7 @@ func _build_canyon_and_city() -> void:
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
 		var w := rng.randf_range(60.0, 190.0)
 		var hgt := rng.randf_range(50.0, 190.0) * (0.45 + 0.7 * west)
-		Scenery3D.rock(rocks, pos, rng, w, hgt)
+		_mesa(rocks, pos, rng, w, hgt, Scenery3D.ROCK_DARK, Scenery3D.ROCK_MID, Scenery3D.ROCK_LIGHT)
 
 	# Město: východní polovina, za kaňonem a částečně mezi skalami.
 	for i in 240:
@@ -803,10 +805,10 @@ func _build_snow() -> void:
 				best = minf(best, _pts[k].distance_squared_to(p2))
 			if best < lim * lim:
 				continue
-			Scenery3D.pine(trees, q, rng, rng.randf_range(7.0, 16.0) * (1.15 - 0.5 * rr / gr))
+			_pine(trees, q, rng, rng.randf_range(7.0, 16.0) * (1.15 - 0.5 * rr / gr))
 			placed += 1
 		if rng.randf() < 0.4:
-			Scenery3D.rock_c(peaks, cq, rng, rng.randf_range(3.0, 10.0), rng.randf_range(2.0, 7.0),
+			_boulder_col(peaks, cq, rng, rng.randf_range(3.0, 10.0), rng.randf_range(2.0, 7.0),
 				Color(0.3, 0.34, 0.42), Color(0.6, 0.66, 0.74), Color(0.97, 0.98, 1.0))
 	# Dálná řada vyšších hor v mlze (světlá, modrá); leží daleko za prstencem.
 	for i in 26:
@@ -964,7 +966,7 @@ func _build_jungle() -> void:
 	var falls := _new_st()
 	var lim := track.half_width + track.runoff_width + 60.0
 	for q: Vector3 in _scatter(rng, 260, lim, 2800.0):
-		Scenery3D.jungle_tree(trees, q, rng, rng.randf_range(18.0, 46.0))
+		_jungle_tree(trees, q, rng, rng.randf_range(18.0, 46.0))
 	var r0 := _radius + 250.0
 	for i in 20:
 		var ang := TAU * i / 20.0 + rng.randf_range(-0.06, 0.06)
@@ -993,7 +995,7 @@ func _build_jungle() -> void:
 		waterfall_spots.append([q3, dir])
 		for k in 5:
 			var tp := q3 + dir * rng.randf_range(-10.0, 30.0) + side * (1.0 if k % 2 == 0 else -1.0) * (w * 0.6 + rng.randf_range(5.0, 40.0))
-			Scenery3D.jungle_tree(trees, tp, rng, rng.randf_range(14.0, 28.0))
+			_jungle_tree(trees, tp, rng, rng.randf_range(14.0, 28.0))
 	_commit_toon(trees)
 	_commit_toon(rocks)
 	_commit_toon(falls)
@@ -1037,9 +1039,10 @@ func _build_space() -> void:
 		var t := Vector3(cos(ang + 1.0), 0.0, sin(ang + 1.0))
 		var n := Vector3(-sin(ang + 1.0), 0.0, cos(ang + 1.0))
 		var h := rng.randf_range(40.0, 120.0)
-		Scenery3D.obox(hull, pos, t, n, 26.0, h, 26.0, 0.8, Color(0.45, 0.48, 0.55), Color(0.8, 0.82, 0.88))
-		Scenery3D.obox(hull, pos + Vector3.UP * h * 0.6, n, t, 150.0, 1.2, 30.0, 1.0, Color(0.1, 0.2, 0.5), Color(0.15, 0.3, 0.7))
-		Scenery3D.obox(glow, pos + Vector3.UP * h, t, n, 3.0, 12.0, 3.0, 0.3, Color(0.4, 0.8, 1.0), Color(0.8, 1.0, 1.0))
+		_add_model(hull, "station", Transform3D(Basis(t, Vector3.UP, n) * Basis.from_scale(Vector3.ONE * (h + 40.0)), pos), {
+			"metal_light": Color(0.55, 0.58, 0.66), "snow": Color(0.82, 0.84, 0.9), "panel": Color(0.12, 0.25, 0.62),
+			"glow_a": Color(0.6, 0.9, 1.0),
+		}, glow)
 	_commit_toon(hull)
 	_commit_toon(glow, true)
 	_build_rings(200.0, true)
@@ -1053,7 +1056,8 @@ func _build_grid() -> void:
 	var pylons := _new_st()
 	for q: Vector3 in _scatter(rng, 70, track.half_width + track.runoff_width + 120.0, 2500.0):
 		var c := Color(0.04, 0.5, 1.0) if rng.randf() < 0.5 else Color(1.0, 0.22, 0.02)
-		Scenery3D.obox(pylons, q, Vector3.RIGHT, Vector3.BACK, 2.5, rng.randf_range(30.0, 150.0), 2.5, 1.0, c, c)
+		var ph := rng.randf_range(30.0, 150.0)
+		_prop(pylons, "pylon", q, rng, Vector3(60.0, ph, 60.0), {"glow_a": c, "glow_tip": Color(1.0, 0.9, 0.8)})
 	_commit_toon(pylons, true)
 
 
@@ -1069,13 +1073,19 @@ func _build_volcano() -> void:
 	for i in 12:
 		var ang := TAU * i / 12.0 + rng.randf_range(-0.1, 0.1)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * (r0 + rng.randf_range(0.0, 800.0))
-		Scenery3D.volcano_cone(cones, glow, pos, rng, rng.randf_range(260.0, 520.0), rng.randf_range(200.0, 460.0))
+		var vw := rng.randf_range(260.0, 520.0)
+		var vh := rng.randf_range(200.0, 460.0)
+		var shade := rng.randf_range(0.85, 1.1)
+		_prop(cones, "volcano", pos, rng, Vector3(vw * 0.9, vh, vw * 0.9), {
+			"rock_dark": Color(0.13, 0.09, 0.09) * shade, "rock_mid": Color(0.2, 0.14, 0.13) * shade,
+			"rock_light": Color(0.3, 0.2, 0.17) * shade, "glow_a": Color(1.0, 0.45, 0.1),
+		}, glow)
 	var lim := track.half_width + track.runoff_width + 60.0
 	for q: Vector3 in _scatter(rng, 90, lim, 2400.0):
-		Scenery3D.rock_c(rocks, q, rng, rng.randf_range(4.0, 14.0), rng.randf_range(3.0, 10.0),
+		_boulder_col(rocks, q, rng, rng.randf_range(4.0, 14.0), rng.randf_range(3.0, 10.0),
 			Color(0.07, 0.05, 0.05), Color(0.17, 0.11, 0.1), Color(0.3, 0.18, 0.14))
 	for q: Vector3 in _scatter(rng, 120, lim, 2200.0):
-		Scenery3D.charred_tree(trees, q, rng, rng.randf_range(8.0, 20.0))
+		_charred(trees, q, rng, rng.randf_range(8.0, 20.0))
 	# Lávová jezírka: ploché svítící plochy dál od trati.
 	var lava := Color(1.0, 0.4, 0.08)
 	for q: Vector3 in _scatter(rng, 36, lim + 1200.0, 2400.0):
@@ -1104,7 +1114,7 @@ func _build_sakura() -> void:
 			Color(0.3, 0.33, 0.55), Color(0.5, 0.52, 0.75), Color(0.98, 0.95, 1.0), 0.5, 12)
 	var lim := track.half_width + track.runoff_width + 50.0
 	for q: Vector3 in _scatter(rng, 240, lim, 2500.0):
-		Scenery3D.sakura_tree(trees, q, rng, rng.randf_range(10.0, 24.0))
+		_sakura(trees, q, rng, rng.randf_range(10.0, 24.0))
 	# Torii přes trať přibližně každých 600 m (pilíře za zdí a runoffem, trať je pod trámem volná).
 	var seg_px := maxf(_off[1] - _off[0], 1.0)
 	var step := maxi(int(600.0 * 10.0 / seg_px), 1)
@@ -1118,7 +1128,10 @@ func _build_sakura() -> void:
 		if wdt < 1.0:
 			continue
 		across /= wdt
-		Scenery3D.torii(gates, (l + r) * 0.5, across, Vector3(-across.z, 0.0, across.x), wdt, 18.0)
+		var torii_xf := Basis(across, Vector3.UP, Vector3(-across.z, 0.0, across.x)) * Basis.from_scale(Vector3(wdt / 20.0, 1.0, 1.0))
+		_add_model(gates, "torii", Transform3D(torii_xf, (l + r) * 0.5), {
+			"red": Color(0.85, 0.12, 0.1), "dark": Color(0.14, 0.09, 0.09),
+		})
 	_commit_toon(peaks)
 	_commit_toon(trees)
 	_commit_toon(gates)
@@ -1186,10 +1199,10 @@ func _build_aurora() -> void:
 	var n := 0
 	for q: Vector3 in _scatter(rng, 200, lim, 2800.0):
 		if n % 7 == 6:
-			Scenery3D.rock_c(peaks, q, rng, rng.randf_range(3.0, 9.0), rng.randf_range(2.0, 6.0),
+			_boulder_col(peaks, q, rng, rng.randf_range(3.0, 9.0), rng.randf_range(2.0, 6.0),
 				Color(0.2, 0.3, 0.45), Color(0.5, 0.7, 0.85), Color(0.9, 0.98, 1.0))
 		else:
-			Scenery3D.pine(trees, q, rng, rng.randf_range(7.0, 16.0))
+			_pine(trees, q, rng, rng.randf_range(7.0, 16.0))
 		n += 1
 	_commit_toon(peaks)
 	_commit_toon(trees)
@@ -1264,16 +1277,16 @@ func _build_sea() -> void:
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
 		var w := rng.randf_range(50.0, 170.0)
 		var hgt := rng.randf_range(40.0, 170.0)
-		Scenery3D.rock_c(reef, pos, rng, w, hgt, SEA_ROCK_DARK, SEA_ROCK_MID, SEA_ROCK_LIGHT)
+		_boulder_col(reef, pos, rng, w, hgt * 0.8, SEA_ROCK_DARK, SEA_ROCK_MID, SEA_ROCK_LIGHT)
 		for k in rng.randi_range(2, 5):
 			var q := pos + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * w * 0.7
-			Scenery3D.coral_branch(reef, glow, q, rng, CORAL_COLORS[rng.randi() % CORAL_COLORS.size()],
-				rng.randf_range(10.0, 26.0))
+			_coral(reef, "coral_%d" % rng.randi_range(0, 1), q, rng, CORAL_COLORS[rng.randi() % CORAL_COLORS.size()],
+				rng.randf_range(10.0, 26.0), glow)
 	# Lesy řas v dálce.
 	for i in 50:
 		var ang2 := rng.randf() * TAU
 		var dist2 := r0 + rng.randf_range(100.0, 1100.0)
-		Scenery3D.kelp(reef, _center + Vector3(cos(ang2), 0.0, sin(ang2)) * dist2, rng, rng.randf_range(20.0, 45.0))
+		_kelp(reef, _center + Vector3(cos(ang2), 0.0, sin(ang2)) * dist2, rng, rng.randf_range(20.0, 45.0))
 
 	# Útes u trati (nikdy na ní: hlídá se vzdálenost od středové čáry).
 	var lo3 := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
@@ -1295,18 +1308,18 @@ func _build_sea() -> void:
 		var kind := rng.randf()
 		if kind < 0.36:
 			for j in rng.randi_range(2, 5):
-				Scenery3D.coral_branch(reef, glow, q2 + Vector3(rng.randf_range(-1.8, 1.8), 0.0, rng.randf_range(-1.8, 1.8)),
-					rng, col.lerp(CORAL_COLORS[rng.randi() % CORAL_COLORS.size()], 0.3), rng.randf_range(2.5, 7.0))
+				_coral(reef, "coral_%d" % rng.randi_range(0, 1), q2 + Vector3(rng.randf_range(-1.8, 1.8), 0.0, rng.randf_range(-1.8, 1.8)),
+					rng, col.lerp(CORAL_COLORS[rng.randi() % CORAL_COLORS.size()], 0.3), rng.randf_range(2.5, 7.0), glow)
 		elif kind < 0.52:
-			Scenery3D.coral_table(reef, q2, rng, col, rng.randf_range(4.0, 11.0))
+			_coral(reef, "coral_table", q2, rng, col, rng.randf_range(4.0, 11.0))
 		elif kind < 0.66:
-			Scenery3D.coral_fan(reef, q2, rng, col, rng.randf_range(3.0, 7.0))
+			_coral(reef, "coral_fan", q2, rng, col, rng.randf_range(3.0, 7.0))
 		elif kind < 0.86:
 			for j in rng.randi_range(2, 4):
-				Scenery3D.kelp(reef, q2 + Vector3(rng.randf_range(-1.5, 1.5), 0.0, rng.randf_range(-1.5, 1.5)),
+				_kelp(reef, q2 + Vector3(rng.randf_range(-1.5, 1.5), 0.0, rng.randf_range(-1.5, 1.5)),
 					rng, rng.randf_range(6.0, 15.0))
 		else:
-			Scenery3D.rock_c(reef, q2, rng, rng.randf_range(3.0, 11.0), rng.randf_range(2.0, 8.0),
+			_boulder_col(reef, q2, rng, rng.randf_range(3.0, 11.0), rng.randf_range(2.0, 8.0),
 				SEA_ROCK_DARK, SEA_ROCK_MID, SEA_ROCK_LIGHT)
 		if placed % 24 == 0:
 			vents.append(q2)
@@ -1801,10 +1814,12 @@ func _build_start_grid(st: SurfaceTool) -> void:
 		var gp := _p(gi, side_lat / 1.0, 0.0)
 		var gt := Vector3(_tan[gi].x, 0.0, _tan[gi].y)
 		var gn := Vector3(_nrm[gi].x, 0.0, _nrm[gi].y)
-		Scenery3D.obox(st, gp, gt, gn, 11.0, 5.5, 9.0, 1.0, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
-		Scenery3D.obox(st, gp + Vector3.UP * 5.5, gt, gn, 11.4, 0.5, 9.4, 1.0, hues[k], hues[k])
-		Scenery3D.obox(st, gp - gn * 4.55 + Vector3.UP * 0.1, gt, gn, 8.0, 3.8, 0.3, 1.0, Color(0.05, 0.05, 0.08), Color(0.08, 0.08, 0.12))
-		Scenery3D.obox(st, gp - gn * 4.6 + Vector3.UP * 4.1, gt, gn, 8.0, 1.0, 0.2, 1.0, hues[k], hues[k])
+		# Model má vrata na -Z, tedy k trati.
+		_add_model(st, "garage", Transform3D(Basis(Vector3.UP.cross(gn), Vector3.UP, gn), gp), {
+			"stone_light": Scenery3D.CONCRETE, "stone": Scenery3D.CONCRETE_DARK, "dark": Color(0.06, 0.06, 0.09),
+			"metal_light": Color(0.4, 0.43, 0.5), "screen": hues[k], "snow": Color(0.95, 0.95, 0.95),
+			"lamp": Color(1.0, 0.85, 0.6),
+		})
 
 
 func _slot_lines(st: SurfaceTool, c: Vector3, f: Vector3, n: Vector3, len: float, wid: float, th: float, y: Vector3) -> void:
@@ -1915,36 +1930,110 @@ func _add_cactus(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, k :=
 	})
 
 
-## Přidá díl z track.glb / canyon.glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
+## Přidá díl z .glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
 ## podle jména materiálu; spodek dílu je o něco tmavší, aby plochy nesplývaly.
-## Plochy "lamp" jdou do `glow` (svítící mesh), pokud je zadán.
+## Svítící plochy ("lamp", "glow…", "screen…") jdou do `glow`, pokud je zadán.
 func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictionary,
 		glow: SurfaceTool = null) -> void:
-	if not _model_cache.has(part):
-		var root := TRACK_MODELS.instantiate()
-		if root.find_child(part) == null:
-			root.free()
-			root = CANYON_MODELS.instantiate()
-		var mesh := (root.find_child(part) as MeshInstance3D).mesh
-		var surfaces := []
-		for i in mesh.get_surface_count():
-			surfaces.append([mesh.surface_get_material(i).resource_name, mesh.surface_get_arrays(i)])
-		_model_cache[part] = surfaces
-		root.free()
-	for surf: Array in _model_cache[part]:
-		var col: Color = colors[surf[0]]
-		var lit: bool = surf[0] == "lamp" and glow != null
+	var normal_xf := Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO)
+	for surf: Array in _model_surfaces(part):
+		var key: String = surf[0]
+		var col: Color = colors.get(key, Color.MAGENTA)
+		var lit := glow != null and (key == "lamp" or key.begins_with("glow") or key.begins_with("screen"))
 		var out := glow if lit else st
-		var verts: PackedVector3Array = surf[1][Mesh.ARRAY_VERTEX]
-		var norms: PackedVector3Array = surf[1][Mesh.ARRAY_NORMAL]
-		var normal_basis := xf.basis.inverse().transposed()
-		for i: int in surf[1][Mesh.ARRAY_INDEX]:
-			var v := xf * verts[i]
-			var shade := 1.0 if lit else lerpf(0.72, 1.0, clampf((v.y - xf.origin.y + 1.5) / 6.0, 0.0, 1.0))
+		var verts: PackedVector3Array = xf * (surf[1] as PackedVector3Array)
+		var norms: PackedVector3Array = normal_xf * (surf[2] as PackedVector3Array)
+		for i in verts.size():
+			var v := verts[i]
+			var shade := 1.0 if lit else clampf(0.805 + (v.y - xf.origin.y) * 0.047, 0.72, 1.0)
 			out.set_color(Color(col.r * shade, col.g * shade, col.b * shade))
-			out.set_normal((normal_basis * norms[i]).normalized())
+			out.set_normal(norms[i].normalized())
 			out.set_uv(Vector2.ZERO)
 			out.add_vertex(v)
+
+
+## Povrchy dílu [jméno materiálu, vrcholy, normály] už rozbalené podle indexů (cache).
+func _model_surfaces(part: String) -> Array:
+	if _model_cache.has(part):
+		return _model_cache[part]
+	for scene: PackedScene in [TRACK_MODELS, CANYON_MODELS, NATURE_MODELS]:
+		var root := scene.instantiate()
+		var node := root.find_child(part) as MeshInstance3D
+		if node != null:
+			var surfaces := []
+			for i in node.mesh.get_surface_count():
+				var arr := node.mesh.surface_get_arrays(i)
+				var verts := PackedVector3Array()
+				var norms := PackedVector3Array()
+				for k: int in arr[Mesh.ARRAY_INDEX]:
+					verts.append(arr[Mesh.ARRAY_VERTEX][k])
+					norms.append(arr[Mesh.ARRAY_NORMAL][k])
+				surfaces.append([node.mesh.surface_get_material(i).resource_name, verts, norms])
+			_model_cache[part] = surfaces
+		root.free()
+		if _model_cache.has(part):
+			return _model_cache[part]
+	push_error("Chybí model: " + part)
+	return []
+
+
+## Model postavený na `pos` s náhodným natočením kolem svislé osy.
+func _prop(st: SurfaceTool, part: String, pos: Vector3, rng: RandomNumberGenerator, size: Vector3,
+		colors: Dictionary, glow: SurfaceTool = null) -> void:
+	var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(size)
+	_add_model(st, part, Transform3D(basis, pos), colors, glow)
+
+
+## Balvan/závěj: model boulder_* s vlastní paletou.
+func _boulder_col(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, width: float, height: float,
+		dark: Color, mid: Color, light: Color) -> void:
+	_prop(st, "boulder_%d" % rng.randi_range(0, 2), pos, rng, Vector3(width, height, width),
+		{"rock_dark": dark, "rock_mid": mid, "rock_light": light})
+
+
+func _mesa(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, width: float, height: float,
+		dark: Color, mid: Color, light: Color) -> void:
+	_prop(st, "mesa_%d" % rng.randi_range(0, 2), pos, rng, Vector3(width, height, width),
+		{"rock_dark": dark, "rock_mid": mid, "rock_light": light})
+
+
+func _pine(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var green := Color(0.07, 0.25, 0.17) * rng.randf_range(0.8, 1.25)
+	_prop(st, "pine_%d" % rng.randi_range(0, 1), pos, rng, Vector3.ONE * height, {
+		"trunk": Color(0.24, 0.15, 0.1), "leaf_dark": green, "snow": green.lerp(Color(0.93, 0.96, 1.0), 0.65),
+	})
+
+
+func _charred(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	_prop(st, "charred_%d" % rng.randi_range(0, 1), pos, rng, Vector3.ONE * height, {"dark": Color(0.12, 0.09, 0.09)})
+
+
+func _sakura(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var pink := Color(1.0, 0.62, 0.76) * rng.randf_range(0.88, 1.08)
+	_prop(st, "sakura_%d" % rng.randi_range(0, 1), pos, rng, Vector3.ONE * height, {
+		"trunk": Color(0.25, 0.15, 0.13), "leaf": pink * 0.82, "leaf_light": pink.lerp(Color(1.0, 0.9, 0.94), 0.4),
+	})
+
+
+func _jungle_tree(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var leaf := Color(0.1, 0.38, 0.14) * rng.randf_range(0.8, 1.3)
+	_prop(st, "jungle_%d" % rng.randi_range(0, 1), pos, rng, Vector3.ONE * height, {
+		"trunk": Color(0.28, 0.2, 0.12), "leaf_dark": leaf * 0.65, "leaf": leaf,
+		"leaf_light": leaf.lerp(Color(0.5, 0.8, 0.3), 0.45),
+	})
+
+
+## Korál "coral_0/1", "coral_table", "coral_fan" nebo chaluha "kelp_0/1" v dané barvě.
+func _coral(st: SurfaceTool, part: String, pos: Vector3, rng: RandomNumberGenerator, col: Color, size: float,
+		glow: SurfaceTool = null) -> void:
+	_prop(st, part, pos, rng, Vector3.ONE * size, {
+		"leaf_dark": col * 0.55, "leaf": col * 0.85, "leaf_light": col, "glow_tip": col * 1.8,
+	}, glow)
+
+
+func _kelp(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
+	var g := Color(0.1, 0.45, 0.22).lerp(Color(0.35, 0.65, 0.2), rng.randf())
+	_coral(st, "kelp_%d" % rng.randi_range(0, 1), pos, rng, g, height)
 
 
 ## True, když bod leží v tribuně nebo těsně u ní (půdorys 36 × ~12 m + rezerva).
@@ -1991,14 +2080,23 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 		var n: Vector3 = f[2]
 		var reach := (track.half_width + track.runoff_width * 0.5) * PX_TO_M
 		var h := 9.5
+		var across := Basis(n, Vector3.UP, -t)
+		var steel := {
+			"steel": Color(0.34, 0.36, 0.42), "steel_dark": Color(0.05, 0.05, 0.08),
+			"concrete": Scenery3D.CONCRETE, "concrete_dark": Scenery3D.CONCRETE_DARK,
+			"trim": CHECKPOINT_COL.darkened(0.55), "lamp": CHECKPOINT_COL,
+		}
 		for sd: float in [-1.0, 1.0]:
 			_add_obstacle(o, sd * reach / PX_TO_M, 7.0)
-			Scenery3D.obox(st, c + n * reach * sd, t, n, 1.2, h, 1.2, 0.8,
-				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+			_add_model(st, "gate_pillar", Transform3D(across * Basis.from_scale(Vector3(0.75, h / 7.6, 0.75)), c + n * reach * sd),
+				steel, neon)
 			Scenery3D.obox(neon, c + n * reach * sd - t * 0.65, t, n, 0.1, h, 0.5, 1.0,
 				CHECKPOINT_COL, CHECKPOINT_COL)
-		Scenery3D.obox(st, c + Vector3.UP * h, t, n, 1.4, 1.1, reach * 2.0 + 1.2, 1.0,
-			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
+		var count := maxi(1, roundi(reach))
+		for i in count:
+			var x := -reach + (i + 0.5) * 2.0 * reach / count
+			_add_model(st, "truss", Transform3D(across * Basis.from_scale(Vector3(reach / count, 1.0, 1.0)),
+				c + n * x + Vector3.UP * (h + 0.6)), steel)
 		Scenery3D.obox(neon, c + Vector3.UP * (h - 0.05) - t * 0.75, t, n, 0.16, 0.16,
 			reach * 2.0, 1.0, CHECKPOINT_COL, CHECKPOINT_COL)
 		Scenery3D.obox(neon, c + Vector3.UP * (h + 3.2) - t * 0.75, t, n, 0.16, 0.16,
@@ -2011,12 +2109,9 @@ func _build_gantries(st: SurfaceTool, neon: SurfaceTool) -> void:
 			CHECKPOINT_COL.darkened(0.2), CHECKPOINT_COL.darkened(0.2))
 		for sd: float in [-1.0, 1.0]:
 			var pc := c + n * reach * sd
-			Scenery3D.obox(st, pc, t, n, 2.4, 0.9, 2.4, 0.85, Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE_DARK)
 			for q in 3:
 				Scenery3D.obox(neon, pc - t * 0.66 + Vector3.UP * (2.0 + q * 2.4), t, n, 0.08, 0.9, 0.7, 1.0,
 					CHECKPOINT_COL, CHECKPOINT_COL)
-			Scenery3D.obox(st, pc + Vector3.UP * (h - 1.6) + n * (-sd * 0.4), t, n, 1.5, 1.6, 1.4, 0.9,
-				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
 		var lb := Label3D.new()
 		lb.text = "SEKTOR %d" % k
 		lb.font = UiKit.number_font()
@@ -2173,7 +2268,7 @@ func _build_roadside() -> void:
 			continue
 		var idx := i / gap
 		var sd := 1.0 if rng.randf() < 0.5 else -1.0
-		var lat := edge + rng.randf_range(90.0, 400.0)
+		var lat := edge + rng.randf_range(80.0, 260.0)  # 8–26 m za zdí
 		if tid == "sea":
 			lat = TUBE_R * 10.0 + rng.randf_range(80.0, 500.0)
 		if tid == "space" or tid == "sky":
@@ -2185,6 +2280,9 @@ func _build_roadside() -> void:
 		if tid != "sky":
 			q.y = 0.0
 		if _near_other_road(q, o, 25.0):
+			continue
+		# Pozemní prostředí: objekty nesmí stát v tribunách ani v divácích u cíle.
+		if not (tid in ["sunset", "sea", "space", "sky"]) and (o > _total - 400.0 or _near_stand(q)):
 			continue
 		var t3 := Vector3(_tan[i].x, 0.0, _tan[i].y)
 		var n3 := Vector3(_nrm[i].x, 0.0, _nrm[i].y)
@@ -2217,108 +2315,101 @@ func _build_roadside() -> void:
 						})
 			"night":
 				if r < 0.5:
-					# Billboard: sloup, tmavá deska a svítící plocha.
+					# Billboard čelem proti směru jízdy.
 					var c1 := Color(0.85, 0.28, 0.94) if idx % 2 == 0 else Color(0.21, 0.82, 0.94)
-					var pbase := q
-					Scenery3D.obox(st, pbase, t3, n3, 0.5, 9.0, 0.5, 0.8, dark, dark)
-					Scenery3D.obox(st, pbase + Vector3.UP * 8.0, t3, n3, 0.35, 3.6, 6.4, 1.0, dark, dark)
-					Scenery3D.obox(glow, pbase + Vector3.UP * 8.3 - t3 * 0.0, t3, n3, 0.5, 3.0, 5.8, 1.0, c1 * 0.8, c1)
+					_add_model(st, "billboard", Transform3D(Basis(t3, Vector3.UP, n3), q), {
+						"dark": dark, "metal_light": Color(0.35, 0.37, 0.45), "screen": c1 * 0.55,
+						"screen_mark": Color(1.0, 0.95, 1.0), "lamp": Color(1.0, 0.85, 0.6),
+					}, glow)
 				else:
 					for k in 4:
 						var cc := Color(0.21, 0.82, 0.94) if k % 2 == 0 else Color(0.85, 0.28, 0.94)
-						Scenery3D.obox(glow, q + t3 * (k * 2.5), t3, n3, 0.4, rng.randf_range(1.5, 4.0), 0.4, 1.0, cc, cc)
+						_prop(st, "neon_post", q + t3 * (k * 2.5), rng, Vector3.ONE * rng.randf_range(2.0, 4.5),
+							{"dark": dark, "glow_a": cc}, glow)
 			"snow":
 				if r < 0.5:
-					Scenery3D.rock_c(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(1.5, 3.2),
+					_boulder_col(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(1.5, 3.2),
 						Color(0.7, 0.78, 0.9), Color(0.88, 0.93, 1.0), Color(1.0, 1.0, 1.0))
 				else:
-					Scenery3D.pine(st, q, rng, rng.randf_range(9.0, 16.0))
+					_pine(st, q, rng, rng.randf_range(9.0, 16.0))
 				var pb := _p(i, sd * (edge + 55.0), 0.0)
 				pb.y = 0.0
-				Scenery3D.obox(st, pb, t3, n3, 0.12, 2.6, 0.12, 1.0, Color(0.15, 0.15, 0.2), Color(0.15, 0.15, 0.2))
-				Scenery3D.obox(glow, pb + Vector3.UP * 2.3, t3, n3, 0.2, 0.4, 0.2, 1.0, Color(1.0, 0.5, 0.1), Color(1.0, 0.5, 0.1))
+				_prop(st, "marker", pb, rng, Vector3.ONE, {
+					"red": Color(1.0, 0.45, 0.1), "snow": Color(0.95, 0.97, 1.0), "dark": dark,
+					"lamp": Color(1.0, 0.5, 0.1),
+				}, glow)
 			"volcano":
 				if r < 0.55:
-					Scenery3D.rock_c(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(2.5, 6.0),
+					_boulder_col(st, q, rng, rng.randf_range(4.0, 9.0), rng.randf_range(2.5, 6.0),
 						Color(0.07, 0.05, 0.05), Color(0.17, 0.11, 0.1), Color(0.3, 0.18, 0.14))
 					var lv := Color(1.0, 0.4, 0.08)
 					Scenery3D.obox(glow, q + n3 * sd * 2.5 + Vector3.UP * 0.05, t3, n3, rng.randf_range(3.0, 7.0), 0.12, rng.randf_range(0.6, 1.4), 1.0, lv, lv * 1.1)
 				else:
-					Scenery3D.charred_tree(st, q, rng, rng.randf_range(6.0, 14.0))
+					_charred(st, q, rng, rng.randf_range(6.0, 14.0))
 			"sakura":
 				if r < 0.5:
-					Scenery3D.sakura_tree(st, q, rng, rng.randf_range(7.0, 13.0))
+					_sakura(st, q, rng, rng.randf_range(7.0, 13.0))
 				else:
-					# Kamenná lucerna.
 					var stone := Color(0.45, 0.45, 0.5)
-					Scenery3D.obox(st, q, t3, n3, 0.9, 0.35, 0.9, 1.0, stone, stone)
-					Scenery3D.obox(st, q + Vector3.UP * 0.35, t3, n3, 0.4, 1.3, 0.4, 1.0, stone, stone)
-					var wl := Color(1.0, 0.72, 0.4)
-					Scenery3D.obox(glow, q + Vector3.UP * 1.65, t3, n3, 0.7, 0.7, 0.7, 1.0, wl, wl)
-					Scenery3D.obox(st, q + Vector3.UP * 2.35, t3, n3, 1.1, 0.25, 1.1, 0.3, stone, stone)
+					_prop(st, "lantern", q, rng, Vector3.ONE, {
+						"stone": stone, "stone_light": stone * 1.3, "lamp": Color(1.0, 0.72, 0.4),
+					}, glow)
 			"aurora":
 				if r < 0.65:
-					for k in rng.randi_range(3, 6):
-						var b := q + t3 * rng.randf_range(-3.0, 3.0) + n3 * rng.randf_range(-3.0, 3.0)
-						var hh := rng.randf_range(2.0, 7.0)
-						Scenery3D.tube(st, b, b + Vector3(rng.randf_range(-0.8, 0.8), hh, rng.randf_range(-0.8, 0.8)),
-							rng.randf_range(0.5, 1.1), 0.03, 5, Color(0.45, 0.65, 0.9), Color(0.85, 0.97, 1.0))
-					Scenery3D.obox(glow, q + Vector3.UP * 0.05, t3, n3, 1.4, 0.15, 1.4, 1.0, Color(0.2, 0.9, 0.7), Color(0.4, 1.0, 0.85))
+					for k in rng.randi_range(2, 3):
+						var b := q + t3 * rng.randf_range(-4.0, 4.0) + n3 * rng.randf_range(-3.0, 3.0)
+						_prop(st, "crystal", b, rng, Vector3.ONE * rng.randf_range(2.5, 7.0), {
+							"ice": Color(0.55, 0.75, 0.98), "snow": Color(0.88, 0.97, 1.0), "glow_a": Color(0.3, 0.95, 0.75),
+						}, glow)
 				else:
-					Scenery3D.pine(st, q, rng, rng.randf_range(8.0, 15.0))
+					_pine(st, q, rng, rng.randf_range(8.0, 15.0))
 			"jungle":
 				if r < 0.55:
 					for k in rng.randi_range(2, 4):
 						var b := q + t3 * rng.randf_range(-4.0, 4.0) + n3 * rng.randf_range(-3.0, 3.0)
-						Scenery3D.blob(st, b + Vector3.UP * 0.9, rng.randf_range(1.2, 2.4), rng.randf_range(0.9, 1.6),
-							rng.randf_range(1.2, 2.4), Color(0.08, 0.3, 0.12), Color(0.3, 0.6, 0.22), rng)
+						var leaf := Color(0.14, 0.45, 0.16) * rng.randf_range(0.85, 1.2)
+						_prop(st, "bush", b, rng, Vector3.ONE * rng.randf_range(1.6, 3.0), {
+							"leaf_dark": leaf * 0.6, "leaf": leaf, "leaf_light": leaf.lerp(Color(0.5, 0.8, 0.3), 0.5),
+						})
 				else:
-					Scenery3D.jungle_tree(st, q, rng, rng.randf_range(10.0, 20.0))
+					_jungle_tree(st, q, rng, rng.randf_range(10.0, 20.0))
 			"grid":
 				var gc := Color(0.04, 0.5, 1.0) if rng.randf() < 0.5 else Color(1.0, 0.25, 0.04)
-				for k in rng.randi_range(2, 4):
-					var sz := rng.randf_range(0.8, 2.6)
-					Scenery3D.obox(glow, q + t3 * rng.randf_range(-5.0, 5.0) + n3 * rng.randf_range(-3.0, 3.0), t3, n3,
-						sz, sz * rng.randf_range(0.6, 3.0), sz, 1.0, gc * 0.7, gc)
+				for k in rng.randi_range(2, 3):
+					_prop(st, "grid_cube", q + t3 * rng.randf_range(-5.0, 5.0) + n3 * rng.randf_range(-3.0, 3.0), rng,
+						Vector3.ONE * rng.randf_range(1.2, 3.4), {"glow_a": gc, "glow_tip": gc * 0.55}, glow)
 			"space":
 				if r < 0.7:
-					# Asteroid: hrbolatá zploštělá hrouda se dvěma menšími úlomky okolo (ne skalní věž).
+					# Asteroid se dvěma menšími úlomky okolo.
 					var ap := Vector3(q.x, rng.randf_range(12.0, 50.0), q.z)
 					var ar := rng.randf_range(2.5, 7.0)
-					Scenery3D.blob(st, ap, ar * rng.randf_range(1.0, 1.5), ar * rng.randf_range(0.6, 0.9), ar,
-						Color(0.16, 0.15, 0.17), Color(0.5, 0.47, 0.45), rng, 9, 0.3)
+					var rocks := {"rock_dark": Color(0.16, 0.15, 0.17), "rock_mid": Color(0.34, 0.31, 0.31),
+						"rock_light": Color(0.52, 0.49, 0.46)}
+					_prop(st, "asteroid_0", ap, rng, Vector3.ONE * ar, rocks)
 					for k in 2:
-						var fr := ar * rng.randf_range(0.2, 0.4)
-						Scenery3D.blob(st, ap + Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.6, 0.8), rng.randf_range(-1.0, 1.0)) * ar * 2.0,
-							fr, fr * 0.8, fr, Color(0.14, 0.13, 0.15), Color(0.45, 0.42, 0.4), rng, 7, 0.3)
+						var off := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.6, 0.8), rng.randf_range(-1.0, 1.0))
+						_prop(st, "asteroid_1", ap + off * ar * 2.0, rng, Vector3.ONE * ar * rng.randf_range(0.2, 0.4), rocks)
 				else:
-					Scenery3D.obox(st, q, t3, n3, 0.3, 8.0, 0.3, 1.0, Color(0.45, 0.48, 0.55), Color(0.45, 0.48, 0.55))
-					Scenery3D.obox(glow, q + Vector3.UP * 8.0, t3, n3, 0.9, 0.9, 0.9, 1.0, Color(0.4, 0.8, 1.0), Color(0.8, 1.0, 1.0))
+					_prop(st, "beacon", q, rng, Vector3.ONE, {
+						"metal_light": Color(0.5, 0.53, 0.62), "dark": dark, "panel": Color(0.12, 0.25, 0.62),
+						"snow": Color(0.85, 0.87, 0.92), "glow_a": Color(0.6, 0.9, 1.0),
+					}, glow)
 			"sky":
 				# Barevné balóny vznášející se u mostu.
 				if r < 0.6:
-					var by := q.y + rng.randf_range(6.0, 30.0)
+					var bp := Vector3(q.x, q.y + rng.randf_range(6.0, 30.0), q.z)
 					var bc: Color = [Color(1.0, 0.45, 0.3), Color(1.0, 0.85, 0.3), Color(0.4, 0.8, 1.0), Color(0.9, 0.5, 1.0)][rng.randi() % 4]
-					var bp := Vector3(q.x, by, q.z)
-					# Horkovzdušný balón: hladká obálka, kuželová sukně, koš a čtyři lana.
-					Scenery3D.blob(glow, bp + Vector3.UP * 1.2, 3.6, 3.6, 3.6, bc * 0.85, bc, rng, 14, 0.015)
-					Scenery3D.tube(glow, bp - Vector3.UP * 1.2, bp - Vector3.UP * 3.6, 2.2, 0.9, 14, bc * 0.7, bc * 0.85)
-					Scenery3D.obox(st, bp - Vector3.UP * 5.6, t3, n3, 1.4, 0.9, 1.4, 1.0, Color(0.4, 0.28, 0.18), Color(0.5, 0.36, 0.22))
-					for k in 4:
-						var la := TAU * k / 4.0 + 0.78
-						Scenery3D.tube(st, bp - Vector3.UP * 3.6 + Vector3(cos(la), 0.0, sin(la)) * 0.9,
-							bp - Vector3.UP * 4.7 + Vector3(cos(la), 0.0, sin(la)) * 0.65, 0.04, 0.04, 3, dark, dark)
+					_prop(st, "balloon", bp, rng, Vector3.ONE, {
+						"screen": bc, "screen_mark": Color(1.0, 0.96, 0.86), "trunk": Color(0.45, 0.32, 0.2),
+						"dark": dark, "lamp": Color(1.0, 0.7, 0.3),
+					})  # bez svítícího meshe: ten by barvy přesvítil do bíla
 			"sea":
-				# Medúzy ve vodě za sklem: svítící kopule s chapadly.
+				# Medúzy ve vodě za sklem.
 				if r < 0.55:
 					var jp := Vector3(q.x, rng.randf_range(6.0, 30.0), q.z)
 					var jc := Color(0.4, 0.95, 1.0) if rng.randf() < 0.5 else Color(1.0, 0.5, 0.9)
-					var jr := rng.randf_range(1.2, 3.0)
-					Scenery3D.blob(glow, jp, jr, jr * 0.7, jr, jc * 0.7, jc, rng, 8)
-					for k in 4:
-						var a := TAU * k / 4.0
-						Scenery3D.tube(glow, jp + Vector3(cos(a), -0.3, sin(a)) * jr * 0.5,
-							jp + Vector3(cos(a) * jr * 0.7, -jr * 2.6, sin(a) * jr * 0.7), 0.08, 0.02, 3, jc * 0.6, jc * 0.3)
+					_prop(st, "jellyfish", jp, rng, Vector3.ONE * rng.randf_range(1.2, 3.0),
+						{"glow_a": jc * 0.75, "glow_tip": jc}, glow)
 	_commit_toon(st)
 	_commit_toon(glow, true)
 

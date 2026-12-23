@@ -61,7 +61,7 @@ def pillar():
     return p.finish("gate_pillar", 30.0)
 
 
-def beam_segment():
+def beam_segment(rail=True, name="gate_beam"):
     """2 m trámu kolem počátku; y je relativně k GATE_H. Hra segmenty skládá a roztáhne na šířku."""
     p = Part()
     lo, hi, d = -1.2, 0.6, 0.72
@@ -74,10 +74,10 @@ def beam_segment():
         beam(p, (0.0, hi - 0.2, z), (1.0, lo + 0.2, z), 0.06, "steel")
     for y in (lo + 0.11, hi - 0.11):
         beam(p, (-1.0, y, -d), (-1.0, y, d), 0.06, "steel")
-    # Spodní lišta šachovnicového praporu a její závěs.
-    p.box(0.0, -3.08, 0.9, 2.0, 0.14, 0.14, "steel_dark")
-    beam(p, (-1.0, -3.05, 0.86), (-1.0, lo, 0.82), 0.035, "steel_dark")
-    return p.finish("gate_beam", 30.0)
+    if rail:  # spodní lišta šachovnicového praporu a její závěs
+        p.box(0.0, -3.08, 0.9, 2.0, 0.14, 0.14, "steel_dark")
+        beam(p, (-1.0, -3.05, 0.86), (-1.0, lo, 0.82), 0.035, "steel_dark")
+    return p.finish(name, 30.0)
 
 
 def sign():
@@ -201,7 +201,7 @@ def stand():
 
 def render(objs):
     """Náhled: brána poskládaná jako ve hře a vedle ní tribuna."""
-    pil, seg, sgn, lgt, std = objs
+    pil, seg, sgn, lgt, std = objs[:5]
     span, n = 26.0, 13
 
     def put(src, x, y, z):
@@ -249,7 +249,7 @@ def render(objs):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    objs = (pillar(), beam_segment(), sign(), lights(), stand())
+    objs = (pillar(), beam_segment(), sign(), lights(), stand(), beam_segment(False, "truss"))
     for ob in objs:
         print("TRIS", ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons))
     bpy.ops.export_scene.gltf(filepath=os.path.join(ROOT, "resources", "models", "track.glb"), export_format="GLB",

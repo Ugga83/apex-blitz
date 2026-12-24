@@ -61,6 +61,9 @@ var _tournament := false
 var _duel := false
 var _mod := ""
 var _last_pen_ms := 0
+## Snímky, ve kterých padl trest +1 s (aktuální jízda a jízda ducha) – pro mezičasy.
+var _rec_pen := PackedInt32Array()
+var _ghost_pen := PackedInt32Array()
 ## Mezičasy: další hranice sektoru a referenční časy (z ducha nejlepší jízdy).
 var _sector_next := 1
 var _last_crack_ms := 0
@@ -364,6 +367,9 @@ func _update_sector_refs() -> void:
 		for i in pr.size():
 			if pr[i] >= bound:
 				t = (i + 1) * dt
+				for p in _ghost_pen:
+					if p <= i:
+						t += 1.0
 				break
 		_sector_ref.append(t)
 
@@ -401,6 +407,7 @@ func _finish() -> void:
 	if new_record:
 		_best_time = t
 		_ghost.set_frames(_rec_pos, _rec_head, _rec_prog)
+		_ghost_pen = _rec_pen.duplicate()
 		_save_ghost()
 		_update_sector_refs()
 		AudioManager.sfx("record", -2.0)
@@ -462,7 +469,7 @@ func _save_ghost() -> void:
 	if f == null:
 		return
 	f.store_var({"track": _record_key, "time": _best_time, "pos": _ghost.pos,
-		"head": _ghost.heading, "prog": _ghost.progress})
+		"head": _ghost.heading, "prog": _ghost.progress, "pen": _ghost_pen})
 
 
 func _load_ghost() -> void:
@@ -475,6 +482,7 @@ func _load_ghost() -> void:
 	if d is Dictionary and d.has("pos") and d.has("time") and d.get("track", "") == _record_key:
 		_best_time = d["time"]
 		_ghost.set_frames(d["pos"], d["head"], d["prog"])
+		_ghost_pen = d.get("pen", PackedInt32Array())
 
 
 ## Boost šipky: dotek středem trati spustí nitro (přidává tah vpřed).
@@ -649,6 +657,7 @@ func _restart() -> void:
 	_rec_pos = PackedVector2Array()
 	_rec_head = PackedFloat32Array()
 	_rec_prog = PackedFloat32Array()
+	_rec_pen = PackedInt32Array()
 	_ghost.show_frame(0)  # duch čeká na startu (pokud existuje)
 	_rival.show_frame(0)
 	_target.show_at(0.0)
@@ -703,6 +712,7 @@ func _add_penalty(impact_speed: float) -> void:
 		return
 	_last_pen_ms = now
 	_elapsed += 1.0
+	_rec_pen.append(_rec_pos.size())
 	race_hud.add_penalty(1.0)
 
 

@@ -13,7 +13,7 @@ const MODS := [
 	{"id": "turbo", "name": "Turbo", "desc": "Nitro táhne dvakrát silněji"},
 	{"id": "no_nitro", "name": "Bez nitra", "desc": "Zrychlovače ani drift nitro nedají"},
 	{"id": "slippery", "name": "Kluzký asfalt", "desc": "Auto má o čtvrtinu menší grip"},
-	{"id": "clean", "name": "Čistá jízda", "desc": "Každý náraz = +1 s k času"},
+	{"id": "clean", "name": "Čistá jízda", "desc": "Tvrdší náraz = +1 s k času"},
 ]
 
 var day := ""

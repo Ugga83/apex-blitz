@@ -756,13 +756,118 @@ def antenna():
     return p.finish("antenna", 30.0)
 
 
+def oval(x, cy, ry, rz, n=12):
+    return [(x, cy + math.sin(math.tau * i / n) * ry, math.cos(math.tau * i / n) * rz) for i in range(n)]
+
+
+def blimp():
+    """Vzducholoď délky ~30 m, příď +X."""
+    p = Part()
+    prof = [(-15, 0.3), (-12, 2.2), (-6, 4.0), (1, 4.5), (8, 3.8), (13, 2.2), (15.5, 0.2)]
+    p.solid([oval(x, 0.0, r, r) for x, r in prof], lambda i, j: "screen_mark" if i == 3 else "screen")
+    for sz in (-1, 1):  # svislé ploutve
+        p.plate([(-10, 0.4 * sz), (-15, 0.4 * sz), (-15.5, 5.2 * sz), (-12.5, 5.0 * sz)], -0.12, 0.12, "screen_mark")
+    p.box(-13.0, 0, 0, 3.6, 0.24, 10.0, "screen_mark")  # vodorovné plochy
+    p.solid([oval(x, -5.0, r * 0.8, r) for x, r in ((-3.0, 0.4), (-1.5, 1.2), (2.5, 1.2), (4.0, 0.5))], "dark")
+    p.box(0.5, -4.7, 0, 3.6, 0.3, 2.5, "lamp")
+    return p.finish("blimp", 40.0)
+
+
+def heli():
+    """Vrtulník délky ~9 m, příď +X; hlavní rotor je zvlášť (heli_rotor)."""
+    p = Part()
+    p.solid([oval(x, y, ry, rz, 10) for x, y, ry, rz in
+             ((3.0, -0.2, 0.2, 0.2), (2.3, 0.0, 0.85, 0.8), (0.8, 0.15, 1.15, 1.05), (-0.8, 0.2, 0.95, 0.85),
+              (-1.8, 0.45, 0.35, 0.3), (-5.2, 0.65, 0.16, 0.14))],
+            lambda i, j: "trim" if i < 2 and 0 <= j <= 5 else "screen")
+    p.plate([(-4.7, 0.6), (-5.6, 2.0), (-5.9, 2.0), (-5.5, 0.55)], -0.06, 0.06, "screen_mark")
+    p.tube([(-5.35, 1.2, 0.2), (-5.35, 1.2, 0.3)], 0.7, "dark", 10)
+    p.tube([(0.0, 1.2, 0), (0.0, 1.75, 0)], 0.2, "dark", 6)
+    for sd in (-1, 1):
+        p.tube([(2.2, -1.55, 0.95 * sd), (-1.4, -1.55, 0.95 * sd)], 0.09, "dark", 6)
+        for x in (1.1, -0.6):
+            p.tube([(x, -1.5, 0.95 * sd), (x, -0.8, 0.6 * sd)], 0.07, "dark", 4)
+    p.box(-1.4, -0.7, 0, 0.3, 0.2, 0.3, "lamp")
+    return p.finish("heli", 40.0)
+
+
+def heli_rotor():
+    p = Part()
+    p.box(0, 0, 0, 10.4, 0.07, 0.34, "dark")
+    p.box(0, 0, 0, 0.34, 0.07, 10.4, "dark")
+    p.box(0, 0.08, 0, 0.6, 0.2, 0.6, "screen_mark")
+    return p.finish("heli_rotor", 30.0)
+
+
+def submarine():
+    """Ponorka délky ~22 m, příď +X."""
+    p = Part()
+    p.solid([oval(x, 0.0, r, r) for x, r in ((-11, 0.3), (-8, 1.6), (-3, 2.6), (5, 2.6), (9, 2.0), (11, 0.3))],
+            lambda i, j: "screen_mark" if i == 2 and j in (11, 0) else "screen")
+    p.solid([[(x, y, z) for x, z in ((4, 0), (3, 0.9), (0, 0.9), (-0.8, 0), (0, -0.9), (3, -0.9))]
+             for y in (2.3, 4.7)], "screen")
+    p.tube([(1.5, 4.7, 0), (1.5, 6.6, 0), (2.2, 6.6, 0)], 0.16, "dark", 6)
+    for x in (6.5, 3.5, 0.5, -2.5):
+        for sd in (-1, 1):
+            p.tube([(x, 0.4, 2.3 * sd), (x, 0.4, 2.68 * sd)], 0.45, "lamp", 8)
+    p.box(-9.6, 0, 0, 1.6, 4.8, 0.2, "screen_mark")
+    p.box(-9.6, 0, 0, 1.6, 0.2, 4.8, "screen_mark")
+    p.box(-11.3, 0, 0, 0.2, 2.6, 0.45, "dark")
+    p.box(-11.3, 0, 0, 0.2, 0.45, 2.6, "dark")
+    return p.finish("submarine", 40.0)
+
+
+def mill_tower():
+    """Větrná elektrárna 24 m; rotor patří do (0, 24, 1.8)."""
+    p = Part()
+    p.solid([ring(0.0, 1.1, 8), ring(23.5, 0.5, 8)], "snow")
+    p.box(0, 24.0, 0, 1.3, 1.3, 2.8, "snow")
+    p.box(0, 24.75, -0.6, 0.3, 0.25, 0.3, "lamp")
+    return p.finish("mill_tower", 30.0)
+
+
+def mill_blades():
+    """Rotor v rovině XY se středem v počátku."""
+    p = Part()
+    for k in range(3):
+        a = math.tau * k / 3 + math.pi / 2
+        c, s = math.cos(a), math.sin(a)
+        pts = [(0.6, -0.35), (3.0, -0.95), (11.5, -0.2), (11.5, 0.1), (2.5, 0.45), (0.6, 0.25)]
+        p.plate([(x * c - y * s, x * s + y * c) for x, y in pts], -0.1, 0.1, "snow")
+    p.tube([(0, 0, -0.3), (0, 0, 0.7)], 0.65, "stone", 8, 0.2)
+    return p.finish("mill_blades", 30.0)
+
+
+def podium():
+    """Stupně vítězů s pohárem a transparentem; čelo k -Z."""
+    p = Part()
+    for x, h, m in ((0.0, 2.0, "stone_light"), (-3.0, 1.4, "stone"), (3.0, 1.0, "stone")):
+        p.box(x, h / 2, 0, 2.9, h, 3.0, m)
+        p.box(x, h + 0.06, 0, 3.0, 0.12, 3.1, "snow")
+        p.box(x, h * 0.55, -1.52, 2.2, 0.22, 0.06, "lamp")
+    p.box(0, 0.12, 0, 10.0, 0.24, 4.2, "dark")
+    for x in (-5.2, 5.2):
+        p.tube([(x, 0, 1.4), (x, 6.4, 1.4)], 0.14, "metal_light", 6)
+    p.box(0, 6.0, 1.4, 10.4, 1.0, 0.16, "screen")
+    p.box(0, 6.0, 1.3, 9.2, 0.18, 0.05, "screen_mark")
+    base = 2.12  # pohár na prvním stupni
+    for y0, y1, r0, r1 in ((0.0, 0.25, 0.6, 0.55), (0.25, 0.9, 0.18, 0.14), (0.9, 1.2, 0.25, 0.7),
+                           (1.2, 2.2, 0.7, 0.95)):
+        p.solid([ring(base + y0, r0, 10), ring(base + y1, r1, 10)], "gold")
+    for sd in (-1, 1):
+        p.tube([(0.85 * sd, base + 2.0, 0), (1.35 * sd, base + 1.75, 0), (1.2 * sd, base + 1.3, 0),
+                (0.6 * sd, base + 1.05, 0)], 0.09, "gold", 5)
+    return p.finish("podium", 35.0)
+
+
 def build_all():
     return ([pine(0), pine(1), crystal(), marker(), charred(0), charred(1), sakura(0), sakura(1), lantern(), torii(),
              jungle_tree(0), jungle_tree(1), bush(), coral_branch(0), coral_branch(1), coral_table(), coral_fan(),
              kelp(0), kelp(1), jellyfish(), billboard(), neon_post(), grid_cube(), pylon(), asteroid(0), asteroid(1),
              beacon(), station(), balloon(), volcano(), mesa(0), mesa(1), mesa(2), garage(),
              post(), lamp_post(), arch(), sign_board("chevron_board", 2.6, 1.5, 2.05),
-             sign_board("distance_board", 3.6, 1.5, 2.95), fish(), manta(), peak(0), peak(1), peak(2),
+             sign_board("distance_board", 3.6, 1.5, 2.95), fish(), manta(), blimp(), heli(), heli_rotor(), submarine(), mill_tower(), mill_blades(), podium(),
+             peak(0), peak(1), peak(2),
              tower(0), tower(1), tower(2), tower(3), tower(4), antenna()])
 
 
@@ -810,7 +915,7 @@ def render(objs):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for name in ("snow_low", "wall", "trim", "arch_a", "arch_b", "belly", "body", "fin", "glow_tip", "screen", "screen_mark", "panel", "lamp"):
+    for name in ("gold", "snow_low", "wall", "trim", "arch_a", "arch_b", "belly", "body", "fin", "glow_tip", "screen", "screen_mark", "panel", "lamp"):
         COLORS.setdefault(name, (0.6, 0.6, 0.6, 0.0, 0.5))
     objs = build_all()
     for ob in objs:

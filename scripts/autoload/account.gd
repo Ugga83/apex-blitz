@@ -210,6 +210,7 @@ func _push_now() -> void:
 		"s": GameSettings.color_secondary.to_html(false),
 		"h": GameSettings.color_helmet.to_html(false),
 		"f": GameSettings.finish,
+		"b": GameSettings.body,
 		"n": GameSettings.flame,
 	}
 	http.request(BASE + "/api/me", h, HTTPClient.METHOD_POST,
@@ -336,6 +337,8 @@ func _sync_profile(profile: Variant) -> void:
 		GameSettings.color_secondary = Color.html(str(pr["s"]))
 		GameSettings.color_helmet = Color.html(str(pr["h"]))
 		GameSettings.finish = int(pr.get("f", 0))
+		# Starší server klíč "b" neukládá; pak zůstane místní volba.
+		GameSettings.body = int(pr.get("b", GameSettings.body))
 		GameSettings.flame = int(pr.get("n", 0))
 		Progress._clamp_cosmetics()
 		GameSettings.save()

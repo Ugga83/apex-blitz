@@ -303,7 +303,7 @@ export default {
             const pr = JSON.parse(b.profile);
             if (["p", "s", "h"].every((k) => /^[0-9a-fA-F]{6}$/.test(pr[k]))) {
               const idx = (v) => (Number.isInteger(v) && v >= 0 && v < 20 ? v : 0);
-              profile = JSON.stringify({ p: pr.p, s: pr.s, h: pr.h, f: idx(pr.f), n: idx(pr.n) });
+              profile = JSON.stringify({ p: pr.p, s: pr.s, h: pr.h, f: idx(pr.f), n: idx(pr.n), b: idx(pr.b) });
               await env.DB.prepare("UPDATE users SET profile = ? WHERE id = ?").bind(profile, u.id).run();
             }
           } catch {}

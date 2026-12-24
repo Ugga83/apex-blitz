@@ -153,7 +153,7 @@ def section(x, cy, hw, hh, cz=0.0, n=2.6, nb=5.0):
     return ring
 
 
-def build_body():
+def build_body(style=0, name="body"):
     p = Part()
 
     # --- Podlaha s náběhem a difuzor ---
@@ -186,32 +186,33 @@ def build_body():
         p.tube([(0.95, 0.605, 0.05 * sd), (0.75, 0.625, 0.2 * sd), (0.35, 0.63, 0.245 * sd), (-0.1, 0.64, 0.23 * sd)],
                0.032, "carbon")
 
-    # --- Sidepody: nasávací otvor vpředu, dozadu se stahují ("coke bottle") ---
-    pods = [  # x, střed y, poloviční šířka, poloviční výška, střed z
-        (0.82, 0.385, 0.225, 0.145, 0.60), (0.55, 0.37, 0.26, 0.175, 0.63), (0.0, 0.345, 0.27, 0.19, 0.64),
-        (-0.55, 0.32, 0.23, 0.175, 0.57), (-1.05, 0.29, 0.15, 0.14, 0.45), (-1.55, 0.26, 0.08, 0.09, 0.36),
-    ]
-    for sd in (-1.0, 1.0):
-        def pod_mat(i, j, sd=sd):
-            outer = j if sd > 0 else (12 - j - 1) % 24  # zrcadlení indexů segmentu
-            if outer in (2, 3, 4):
-                return "second"
-            if outer == 1:
-                return "accent"
-            return "paint_dark" if outer in (20, 21, 22, 23) else "paint"
+    if style != 1:
+        # --- Sidepody: nasávací otvor vpředu, dozadu se stahují ("coke bottle") ---
+        pods = [  # x, střed y, poloviční šířka, poloviční výška, střed z
+            (0.82, 0.385, 0.225, 0.145, 0.60), (0.55, 0.37, 0.26, 0.175, 0.63), (0.0, 0.345, 0.27, 0.19, 0.64),
+            (-0.55, 0.32, 0.23, 0.175, 0.57), (-1.05, 0.29, 0.15, 0.14, 0.45), (-1.55, 0.26, 0.08, 0.09, 0.36),
+        ]
+        for sd in (-1.0, 1.0):
+            def pod_mat(i, j, sd=sd):
+                outer = j if sd > 0 else (12 - j - 1) % 24  # zrcadlení indexů segmentu
+                if outer in (2, 3, 4):
+                    return "second"
+                if outer == 1:
+                    return "accent"
+                return "paint_dark" if outer in (20, 21, 22, 23) else "paint"
 
-        p.solid([section(x, cy, hw, hh, cz * sd, n=3.2) for x, cy, hw, hh, cz in pods], pod_mat)
-        p.solid([section(x, 0.385, w, h, 0.60 * sd, n=3.2, nb=3.2)
-                 for x, w, h in ((0.815, 0.18, 0.105), (0.84, 0.18, 0.105))], "carbon")
-        # Deflektory u podlahy.
-        for k, x in enumerate((1.12, 0.98)):
-            p.plate([(x, 0.12), (x - 0.34, 0.12), (x - 0.34, 0.36 - k * 0.05), (x - 0.12, 0.3 - k * 0.04)],
-                    (0.52 + k * 0.17) * sd - 0.008, (0.52 + k * 0.17) * sd + 0.008, "carbon")
-        # Zrcátka.
-        p.tube([(0.88, 0.52, 0.36 * sd), (0.9, 0.66, 0.56 * sd)], 0.014, "carbon", 4)
-        p.solid([section(x, 0.675, w, h, 0.62 * sd, n=3.0, nb=3.0)
-                 for x, w, h in ((0.99, 0.05, 0.022), (0.93, 0.095, 0.048), (0.86, 0.095, 0.048))],
-                "paint", cap_mat="glass")
+            p.solid([section(x, cy, hw, hh, cz * sd, n=3.2) for x, cy, hw, hh, cz in pods], pod_mat)
+            p.solid([section(x, 0.385, w, h, 0.60 * sd, n=3.2, nb=3.2)
+                     for x, w, h in ((0.815, 0.18, 0.105), (0.84, 0.18, 0.105))], "carbon")
+            # Deflektory u podlahy.
+            for k, x in enumerate((1.12, 0.98)):
+                p.plate([(x, 0.12), (x - 0.34, 0.12), (x - 0.34, 0.36 - k * 0.05), (x - 0.12, 0.3 - k * 0.04)],
+                        (0.52 + k * 0.17) * sd - 0.008, (0.52 + k * 0.17) * sd + 0.008, "carbon")
+            # Zrcátka.
+            p.tube([(0.88, 0.52, 0.36 * sd), (0.9, 0.66, 0.56 * sd)], 0.014, "carbon", 4)
+            p.solid([section(x, 0.675, w, h, 0.62 * sd, n=3.0, nb=3.0)
+                     for x, w, h in ((0.99, 0.05, 0.022), (0.93, 0.095, 0.048), (0.86, 0.095, 0.048))],
+                    "paint", cap_mat="glass")
 
     # --- Airbox a kapota motoru ---
     cover = [  # x, střed y, poloviční šířka, poloviční výška
@@ -232,11 +233,12 @@ def build_body():
     p.plate([(-0.45, 0.9), (-1.35, 0.66), (-1.75, 0.55), (-1.7, 0.8), (-1.0, 0.92)], -0.009, 0.009, "paint_dark")
     p.box(-0.1, 1.0, 0.0, 0.14, 0.035, 0.3, "accent")  # T-kamera
 
-    # --- Halo ---
-    for sd in (-1.0, 1.0):
-        p.tube([(-0.12, 0.62, 0.3 * sd), (0.05, 0.84, 0.3 * sd), (0.45, 0.895, 0.27 * sd),
-                (0.82, 0.885, 0.17 * sd), (1.0, 0.875, 0.0)], 0.033, "carbon")
-    p.tube([(1.15, 0.56, 0.0), (1.0, 0.875, 0.0)], 0.033, "carbon")
+    if style in (0, 2):
+        # --- Halo ---
+        for sd in (-1.0, 1.0):
+            p.tube([(-0.12, 0.62, 0.3 * sd), (0.05, 0.84, 0.3 * sd), (0.45, 0.895, 0.27 * sd),
+                    (0.82, 0.885, 0.17 * sd), (1.0, 0.875, 0.0)], 0.033, "carbon")
+        p.tube([(1.15, 0.56, 0.0), (1.0, 0.875, 0.0)], 0.033, "carbon")
 
     # --- Přilba ---
     helmet = [(0.14, 0.06), (0.11, 0.115), (0.05, 0.14), (-0.03, 0.14), (-0.1, 0.11), (-0.14, 0.05)]
@@ -260,36 +262,98 @@ def build_body():
         p.tube([(-2.325, 0.4, 0.45 * sd), (-2.34, 0.4, 0.45 * sd)], 0.06, "carbon", 10)
         p.tube([(-1.35, 0.3, 0.34 * sd), (-1.8, 0.4, 0.45 * sd)], 0.07, "carbon", 8)
 
-    # --- Přední křídlo ---
-    for sd in (-1.0, 1.0):
-        p.plate([(2.74, 0.24), (2.56, 0.24), (2.52, 0.085), (2.7, 0.085)], 0.07 * sd - 0.012, 0.07 * sd + 0.012,
-                "carbon")
-    p.wing(2.98, 0.075, 2.58, 0.09, 0.04, -1.0, 1.0, "carbon", 12, 0.0, 0.14)
-    for sd in (-1.0, 1.0):
-        p.wing(2.76, 0.12, 2.46, 0.19, 0.035, 0.14 * sd, 0.99 * sd, "paint", 5, 0.0, 0.13)
-        p.wing(2.58, 0.19, 2.34, 0.29, 0.03, 0.3 * sd, 0.99 * sd, "second", 4, 0.0, 0.12)
-        p.plate([(2.88, 0.06), (2.22, 0.06), (2.2, 0.36), (2.5, 0.37), (2.82, 0.17)],
-                1.005 * sd - 0.018, 1.005 * sd + 0.018, "carbon")
-        p.plate([(2.52, 0.34), (2.22, 0.33), (2.2, 0.375), (2.5, 0.385)],
-                1.008 * sd - 0.026, 1.008 * sd + 0.026, "accent")
+    if style in (0, 2):
+        # --- Přední křídlo ---
+        for sd in (-1.0, 1.0):
+            p.plate([(2.74, 0.24), (2.56, 0.24), (2.52, 0.085), (2.7, 0.085)], 0.07 * sd - 0.012, 0.07 * sd + 0.012,
+                    "carbon")
+        p.wing(2.98, 0.075, 2.58, 0.09, 0.04, -1.0, 1.0, "carbon", 12, 0.0, 0.14)
+        for sd in (-1.0, 1.0):
+            p.wing(2.76, 0.12, 2.46, 0.19, 0.035, 0.14 * sd, 0.99 * sd, "paint", 5, 0.0, 0.13)
+            p.wing(2.58, 0.19, 2.34, 0.29, 0.03, 0.3 * sd, 0.99 * sd, "second", 4, 0.0, 0.12)
+            p.plate([(2.88, 0.06), (2.22, 0.06), (2.2, 0.36), (2.5, 0.37), (2.82, 0.17)],
+                    1.005 * sd - 0.018, 1.005 * sd + 0.018, "carbon")
+            p.plate([(2.52, 0.34), (2.22, 0.33), (2.2, 0.375), (2.5, 0.385)],
+                    1.008 * sd - 0.026, 1.008 * sd + 0.026, "accent")
 
-    # --- Zadní křídlo ---
-    p.plate([(-2.2, 0.4), (-2.34, 0.4), (-2.46, 0.98), (-2.34, 0.98)], -0.035, 0.035, "carbon")
-    p.wing(-2.2, 0.62, -2.48, 0.66, 0.03, -0.62, 0.62, "carbon")
-    p.wing(-2.14, 0.93, -2.55, 1.0, 0.075, -0.87, 0.87, "paint", 6, 0.035)
-    p.wing(-2.45, 1.05, -2.66, 1.15, 0.035, -0.87, 0.87, "second", 6, 0.035)
-    for sd in (-1.0, 1.0):
-        p.plate([(-2.08, 1.12), (-2.72, 1.18), (-2.7, 0.78), (-2.45, 0.52), (-2.28, 0.52), (-2.3, 0.8)],
-                0.89 * sd - 0.018, 0.89 * sd + 0.018, "paint")
-        p.plate([(-2.12, 1.075), (-2.715, 1.135), (-2.714, 1.09), (-2.14, 1.035)],
-                0.89 * sd - 0.022, 0.89 * sd + 0.022, "accent")
+    if style == 0:
+        # --- Zadní křídlo ---
+        p.plate([(-2.2, 0.4), (-2.34, 0.4), (-2.46, 0.98), (-2.34, 0.98)], -0.035, 0.035, "carbon")
+        p.wing(-2.2, 0.62, -2.48, 0.66, 0.03, -0.62, 0.62, "carbon")
+        p.wing(-2.14, 0.93, -2.55, 1.0, 0.075, -0.87, 0.87, "paint", 6, 0.035)
+        p.wing(-2.45, 1.05, -2.66, 1.15, 0.035, -0.87, 0.87, "second", 6, 0.035)
+        for sd in (-1.0, 1.0):
+            p.plate([(-2.08, 1.12), (-2.72, 1.18), (-2.7, 0.78), (-2.45, 0.52), (-2.28, 0.52), (-2.3, 0.8)],
+                    0.89 * sd - 0.018, 0.89 * sd + 0.018, "paint")
+            p.plate([(-2.12, 1.075), (-2.715, 1.135), (-2.714, 1.09), (-2.14, 1.035)],
+                    0.89 * sd - 0.022, 0.89 * sd + 0.022, "accent")
 
-    # --- Svítící prvky ---
-    for sd in (-1.0, 1.0):
-        p.box(-0.45, 0.093, 0.975 * sd, 0.9, 0.022, 0.028, "glow")
-        p.box(-2.5, 0.68, 0.89 * sd, 0.03, 0.16, 0.042, "glow")
+    if style != 1:
+        # --- Svítící prvky ---
+        for sd in (-1.0, 1.0):
+            p.box(-0.45, 0.093, 0.975 * sd, 0.9, 0.022, 0.028, "glow")
+            p.box(-2.5, 0.68, 0.89 * sd, 0.03, 0.16, 0.042, "glow")
+
     p.box(-2.27, 0.27, 0.0, 0.05, 0.1, 0.16, "glow")
-    return p.finish("body")
+    if style == 1:
+        body_retro(p)
+    elif style == 2:
+        body_arrow(p)
+    elif style == 3:
+        body_proto(p)
+    return p.finish(name)
+
+
+def body_retro(p):
+    """Doutníková formule 60. let: otevřený kokpit, oblouk, chromované svody, jen malá křidélka."""
+    for sd in (-1.0, 1.0):
+        p.solid([section(x, 0.34, w, h, 0.43 * sd, n=2.0, nb=2.0)
+                 for x, w, h in ((0.55, 0.04, 0.05), (0.2, 0.11, 0.13), (-0.8, 0.11, 0.13), (-1.2, 0.04, 0.05))],
+                "paint")
+        for k in range(4):  # svody z motoru do výfuku
+            x = -0.75 - k * 0.22
+            p.tube([(x, 0.55, 0.16 * sd), (x - 0.12, 0.52, 0.4 * sd), (-1.75, 0.4, 0.45 * sd)], 0.028, "metal", 6)
+        p.wing(2.72, 0.2, 2.45, 0.24, 0.035, 0.12 * sd, 0.72 * sd, "second", 3)
+        p.tube([(-0.15, 0.6, 0.2 * sd), (-0.2, 1.0, 0.13 * sd), (-0.22, 1.05, 0.0)], 0.03, "metal", 8)
+        p.box(-2.36, 0.62, 0.3 * sd, 0.05, 0.09, 0.09, "glow")
+    p.wing(-2.05, 0.62, -2.42, 0.74, 0.05, -0.42, 0.42, "paint", 4)
+    p.solid([section(x, 0.62, r, r, n=2.0, nb=2.0) for x, r in ((-2.0, 0.1), (-2.2, 0.085), (-2.3, 0.02))],
+            "metal")
+
+
+def body_arrow(p):
+    """Šíp: žraločí ploutev až k zadnímu křídlu, dvoupatrové křídlo a hroty před koly."""
+    p.plate([(-0.35, 0.95), (-2.45, 0.55), (-2.62, 1.22), (-2.05, 1.3)], -0.012, 0.012, "paint")
+    p.plate([(-1.9, 1.26), (-2.6, 1.19), (-2.62, 1.23), (-2.05, 1.31)], -0.02, 0.02, "accent")
+    p.wing(-2.15, 0.82, -2.55, 0.9, 0.05, -0.87, 0.87, "second", 5, 0.02)
+    p.wing(-2.35, 1.08, -2.82, 1.26, 0.06, -0.95, 0.95, "paint", 6, 0.04)
+    for sd in (-1.0, 1.0):
+        p.plate([(-2.05, 0.72), (-2.9, 1.34), (-2.75, 0.62), (-2.25, 0.52)],
+                0.96 * sd - 0.016, 0.96 * sd + 0.016, "paint")
+        p.tube([(1.05, 0.2, 0.45 * sd), (2.05, 0.12, 0.66 * sd), (2.75, 0.1, 0.96 * sd)], 0.06, "accent", 6, 0.01)
+
+
+def body_proto(p):
+    """Prototyp: uzavřená skleněná kabina, blatníky nad koly, široká příď a vysoké křídlo."""
+    p.solid([section(x, y, w, h, n=2.0, nb=2.0) for x, y, w, h in
+             ((1.3, 0.55, 0.03, 0.02), (0.9, 0.66, 0.22, 0.12), (0.35, 0.73, 0.3, 0.2),
+              (-0.15, 0.76, 0.26, 0.18), (-0.55, 0.78, 0.12, 0.1))], "glass")
+    p.tube([(1.3, 0.56, 0.0), (0.9, 0.79, 0.0), (0.35, 0.935, 0.0), (-0.15, 0.945, 0.0), (-0.55, 0.885, 0.0)],
+           0.022, "accent", 6)
+    for sd in (-1.0, 1.0):
+        for cx, top, hw in ((1.4, 0.73, 0.21), (-1.45, 0.77, 0.24)):
+            arc = [(cx + 0.55, 0.42), (cx + 0.36, top - 0.04), (cx, top + 0.07), (cx - 0.36, top - 0.02),
+                   (cx - 0.56, 0.48)]
+            rings = [[(x, y, (0.94 - hw) * sd), (x, y + 0.05, (0.94 - hw) * sd),
+                      (x, y + 0.035, (0.94 + hw) * sd), (x, y - 0.015, (0.94 + hw) * sd)] for x, y in arc]
+            p.solid(rings, lambda i, j: "second" if j == 1 else "paint")
+            p.tube([(cx + 0.3, 0.3, 0.45 * sd), (cx, top + 0.05, (0.94 - hw) * sd)], 0.03, "carbon", 4)
+        p.solid([section(x, y, 0.2, h, 0.66 * sd, n=4.0) for x, y, h in ((0.85, 0.28, 0.1), (-0.85, 0.28, 0.12))],
+                "paint_dark")
+        p.plate([(-2.2, 0.5), (-2.75, 1.2), (-2.45, 1.22), (-2.05, 0.55)], 0.5 * sd - 0.015, 0.5 * sd + 0.015,
+                "carbon")
+    p.wing(3.0, 0.1, 2.4, 0.18, 0.05, -0.98, 0.98, "paint", 8, 0.0, 0.3)
+    p.wing(-2.35, 1.18, -2.8, 1.28, 0.06, -1.0, 1.0, "second", 6, 0.03)
 
 
 def build_wheel(name, radius, width):
@@ -378,7 +442,8 @@ def render(objs):
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     objs = (build_body(), build_wheel("wheel_front", 0.34, 0.34), build_wheel("wheel_rear", 0.36, 0.4))
-    for ob in objs:
+    extra = [build_body(i, "body_%d" % i) for i in (1, 2, 3)]
+    for ob in list(objs) + extra:
         print("TRIS", ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons))
     out = os.path.join(ROOT, "resources", "models")
     os.makedirs(out, exist_ok=True)
@@ -386,7 +451,18 @@ def main():
                               export_animations=False)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, "tools", "blender", "formula.blend"), compress=True)
     if "--render" in ARGS:
+        for ob in extra:
+            ob.hide_render = True
         render(objs)
+        for ob in extra:  # náhled ostatních karoserií
+            objs[0].hide_render = True
+            ob.hide_render = False
+            bpy.context.scene.camera.location = V(7.5, 3.2, 6.0)
+            bpy.context.scene.camera.rotation_euler = (V(0.1, 0.4, 0.0) - V(7.5, 3.2, 6.0)).to_track_quat(
+                "-Z", "Y").to_euler()
+            bpy.context.scene.render.filepath = os.path.join(ROOT, "shots", "blender_%s.png" % ob.name)
+            bpy.ops.render.render(write_still=True)
+            ob.hide_render = True
 
 
 if __name__ == "__main__":

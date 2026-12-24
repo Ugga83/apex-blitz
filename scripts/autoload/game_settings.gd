@@ -45,6 +45,7 @@ var color_secondary := DEFAULT_SECONDARY
 var color_helmet := DEFAULT_HELMET
 ## Povrch laku a barva plamene (indexy do Progress.FINISHES / Progress.FLAMES; zamčené se vrátí na 0).
 var finish := 0
+var body := 0
 var flame := 0
 ## Denní výzva (jen za běhu, neukládá se): trať a modifikátor; prázdný modifikátor = běžná jízda.
 var challenge_track := ""
@@ -113,6 +114,7 @@ func load_settings() -> void:
 	color_secondary = _col(cfg.get_value("car", "secondary", color_secondary), color_secondary)
 	color_helmet = _col(cfg.get_value("car", "helmet", color_helmet), color_helmet)
 	finish = int(cfg.get_value("car", "finish", 0))
+	body = int(cfg.get_value("car", "body", 0))
 	flame = int(cfg.get_value("car", "flame", 0))
 
 
@@ -143,6 +145,7 @@ func save() -> void:
 	cfg.set_value("car", "secondary", color_secondary)
 	cfg.set_value("car", "helmet", color_helmet)
 	cfg.set_value("car", "finish", finish)
+	cfg.set_value("car", "body", body)
 	cfg.set_value("car", "flame", flame)
 	cfg.save(FILE)
 

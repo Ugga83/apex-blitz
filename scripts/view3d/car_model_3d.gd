@@ -64,7 +64,8 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	glow_mat.albedo_color = Color(2.2, 0.12, 0.08)
 	var model := MODEL.instantiate()
 	var mi := MeshInstance3D.new()
-	mi.mesh = (model.find_child("body") as MeshInstance3D).mesh
+	var body_i := clampi(GameSettings.body, 0, Progress.BODIES.size() - 1)
+	mi.mesh = (model.find_child(String(Progress.BODIES[body_i]["node"]), true, false) as MeshInstance3D).mesh
 	var tint: Color = fin.get("tint", Color.WHITE)
 	for i in mi.mesh.get_surface_count():
 		var key := mi.mesh.surface_get_material(i).resource_name

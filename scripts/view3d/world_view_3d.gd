@@ -45,6 +45,7 @@ const CANYON_MODELS := preload("res://resources/models/canyon.glb")
 ## Objekty ostatních prostředí (tools/blender/make_nature.py).
 const NATURE_MODELS := preload("res://resources/models/nature.glb")
 const JungleValley := preload("res://scripts/view3d/jungle_valley.gd")
+const Movers3D := preload("res://scripts/view3d/movers_3d.gd")
 
 ## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
 const CURBS := {
@@ -259,6 +260,7 @@ var _origin := Vector2.ZERO
 var _total := 1.0
 var _radius := 500.0  # poloměr scény okolo středu (m)
 var _center := Vector3.ZERO
+var _podium_pos := Vector3(1.0e9, 0.0, 0.0)
 var waterfall_spots: Array = []  # [pozice, směr k trati] (pro snímky)
 var _stand_slots: Array = []  # [střed, tečna, kolmice, strana] každé tribuny (pro diváky)
 var _model_cache := {}  # díl z .glb -> [[jméno materiálu, pole povrchu], ...]
@@ -591,7 +593,9 @@ func _build_track() -> void:
 		_build_aurora()
 	else:
 		_build_canyon_and_city()
+	_build_finish_podium()
 	_build_roadside()
+	_build_movers()
 	_build_weather()
 
 
@@ -2069,6 +2073,123 @@ func _kelp(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: fl
 	_coral(st, "kelp_%d" % rng.randi_range(0, 1), pos, rng, g, height)
 
 
+## Díl z nature.glb jako samostatný uzel (pro pohyblivé objekty).
+func _model_node(part: String, colors: Dictionary) -> MeshInstance3D:
+	var st := _new_st()
+	_add_model(st, part, Transform3D.IDENTITY, colors)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	Comic3D.toon(m, false)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Barvy strojů: trup, pruhy a okna.
+func _craft_colors(body: Color, stripe: Color) -> Dictionary:
+	return {
+		"screen": body, "screen_mark": stripe, "dark": Color(0.1, 0.1, 0.13), "lamp": Color(1.0, 0.85, 0.5),
+		"trim": Color(0.35, 0.65, 0.85), "snow": Color(0.93, 0.95, 0.98), "stone": Color(0.5, 0.52, 0.58),
+	}
+
+
+## Vzducholodě, vrtulníky, ponorka a větrníky podle tématu.
+func _build_movers() -> void:
+	var kinds: Array = {
+		"sunset": ["blimp", "mill"], "night": ["blimp", "heli"], "snow": ["heli", "mill"],
+		"sakura": ["blimp", "mill"], "volcano": ["heli"], "jungle": ["heli"], "aurora": ["blimp"],
+		"sea": ["submarine"], "sky": ["blimp"],
+	}.get(_theme_id(), [])
+	if kinds.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var movers := Movers3D.new()
+	add_child(movers)
+	var paints := [Color(0.9, 0.25, 0.2), Color(0.2, 0.45, 0.85), Color(0.95, 0.75, 0.15)]
+	for k: String in kinds:
+		match k:
+			"blimp", "heli":
+				for i in 3:
+					var c := _at(_total * (0.18 + 0.32 * i), 0.0, 0.0)
+					var blimp := k == "blimp"
+					c.y = rng.randf_range(48.0, 70.0) if blimp else rng.randf_range(32.0, 44.0)
+					if _theme_is("jungle"):
+						c.y += 50.0  # nad hranou údolí
+					var cols := _craft_colors(paints[i], Color(0.95, 0.95, 0.95))
+					var node := _model_node(k, cols)
+					if not blimp:
+						var rotor := _model_node("heli_rotor", cols)
+						rotor.position = Vector3(0.0, 1.75, 0.0)
+						node.add_child(rotor)
+						movers.spin(rotor, Vector3.UP, 22.0)
+					movers.orbit(node, c, rng.randf_range(60.0, 110.0), 6.0 if blimp else 16.0, rng.randf() * TAU)
+			"submarine":
+				var placed := 0
+				for tries in 60:
+					if placed >= 2:
+						break
+					var c := _center + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * _radius
+					var r := rng.randf_range(50.0, 120.0)
+					if not _ring_clear(c, r, 55.0):
+						continue
+					c.y = rng.randf_range(16.0, 30.0)
+					movers.orbit(_model_node("submarine", _craft_colors(Color(0.95, 0.7, 0.1), Color(0.2, 0.22, 0.28))),
+						c, r, 7.0, rng.randf() * TAU)
+					placed += 1
+			"mill":
+				var cols := _craft_colors(Color.WHITE, Color.WHITE)
+				for q: Vector3 in _scatter(rng, 8, track.half_width + track.runoff_width + 250.0, 900.0):
+					var tower := _model_node("mill_tower", cols)
+					var yaw := rng.randf() * TAU
+					tower.position = q
+					tower.rotation.y = yaw
+					movers.add_child(tower)
+					var blades := _model_node("mill_blades", cols)
+					blades.position = Vector3(0.0, 24.0, 1.8)
+					tower.add_child(blades)
+					movers.spin(blades, Vector3.BACK, rng.randf_range(0.9, 1.5))
+
+
+## Stupně vítězů s pohárem vedle cílové rovinky (za zdí a diváky).
+func _build_finish_podium() -> void:
+	if not track.open_track or _theme_is("sea", "space") or _theme_is("sky", "grid"):
+		return
+	var edge := track.half_width + track.runoff_width
+	for back: float in [350.0, 600.0, 900.0]:
+		for sd: float in [-1.0, 1.0]:
+			var o := _total - back
+			var pos := _at(o, sd * (edge + 150.0), 0.0)
+			if pos.y > 1.0 or _near_stand(pos) or _near_other_road(pos, o, 10.0):
+				continue
+			var f := _frame_at(o)
+			var across: Vector3 = (f[2] as Vector3) * sd  # od trati ven; čelo modelu (-Z) míří k trati
+			var st := _new_st()
+			_add_model(st, "podium", Transform3D(Basis(Vector3.UP.cross(across), Vector3.UP, across), pos), {
+				"stone_light": Color(0.95, 0.76, 0.2), "stone": Color(0.7, 0.73, 0.8), "snow": Color(0.95, 0.95, 0.97),
+				"lamp": Color(1.0, 0.85, 0.5), "dark": Color(0.08, 0.08, 0.11), "metal_light": Color(0.45, 0.47, 0.55),
+				"screen": Color(0.75, 0.1, 0.12), "screen_mark": Color(0.97, 0.97, 0.97), "gold": Color(1.0, 0.78, 0.15),
+			})
+			_commit_toon(st)
+			_podium_pos = pos
+			return
+
+
+## True, když celý kruh o poloměru `r` leží aspoň `clear` m od osy trati.
+func _ring_clear(c: Vector3, r: float, clear: float) -> bool:
+	var lim := clear / PX_TO_M
+	for i in 24:
+		var p := c + Vector3(cos(TAU * i / 24.0), 0.0, sin(TAU * i / 24.0)) * r
+		var p2 := Vector2(p.x, p.z) / PX_TO_M - _origin
+		for k in range(0, _pts.size(), 3):
+			if _pts[k].distance_to(p2) < lim:
+				return false
+	return true
+
+
 ## True, když by koruna stromu (poloměr ~13 m) zasáhla do tribuny nebo do mostovky.
 func _tree_blocked(q: Vector3, r := 13.0) -> bool:
 	for sl: Array in _stand_slots:
@@ -2319,7 +2440,7 @@ func _build_roadside() -> void:
 		var q := _p(i, sd * lat, 0.0)
 		if tid != "sky":
 			q.y = 0.0
-		if _near_other_road(q, o, 25.0):
+		if _near_other_road(q, o, 25.0) or q.distance_to(_podium_pos) < 20.0:
 			continue
 		# Pozemní prostředí: objekty nesmí stát v tribunách ani v divácích u cíle.
 		if not (tid in ["sunset", "sea", "space", "sky"]) and (o > _total - 400.0 or _near_stand(q)):

@@ -33,6 +33,7 @@ var _sliders: Array[HSlider] = []
 var _updating := false
 var _color_page: VBoxContainer
 var _style_page: VBoxContainer
+var _body_btns: Array[Button] = []
 var _finish_btns: Array[Button] = []
 var _flame_btns: Array[Button] = []
 var _style_hint: Label
@@ -192,6 +193,14 @@ func _select_part(i: int) -> void:
 
 ## Záložka Styl: povrch laku a barva plamene; zamčené položky ukazují potřebnou úroveň.
 func _build_style_page() -> void:
+	_style_page.add_child(UiKit.label("Karoserie", 18, UiKit.DIM))
+	var bg := _style_grid(4)
+	for i in Progress.BODIES.size():
+		var b := _style_button()
+		b.pressed.connect(_pick_body.bind(i))
+		bg.add_child(b)
+		_body_btns.append(b)
+	_style_page.add_child(bg)
 	_style_page.add_child(UiKit.label("Povrch laku", 18, UiKit.DIM))
 	var fg := _style_grid()
 	for i in Progress.FINISHES.size():
@@ -232,6 +241,8 @@ func _style_button() -> Button:
 func _refresh_style() -> void:
 	if _style_hint == null:
 		return
+	for i in _body_btns.size():
+		_set_style_btn(_body_btns[i], Progress.BODIES[i], Progress.body_unlocked(i), i == GameSettings.body)
 	for i in _finish_btns.size():
 		_set_style_btn(_finish_btns[i], Progress.FINISHES[i], Progress.finish_unlocked(i), i == GameSettings.finish)
 	for i in _flame_btns.size():
@@ -243,6 +254,13 @@ func _set_style_btn(b: Button, item: Dictionary, unlocked: bool, selected: bool)
 	b.text = String(item["name"]) if unlocked else "%s\n%s" % [item["name"], Progress.lock_text(item)]
 	b.disabled = not unlocked
 	b.set_pressed_no_signal(selected and unlocked)
+
+
+func _pick_body(i: int) -> void:
+	if Progress.body_unlocked(i):
+		GameSettings.body = i
+		_refresh_style()
+		_commit()
 
 
 func _pick_finish(i: int) -> void:

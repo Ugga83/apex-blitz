@@ -33,6 +33,13 @@ const FINISHES := [
 	{"name": "Chrom", "level": 12, "metal": 1.0, "rough": 0.05, "coat": 1.0, "mono": 0.9, "tint": Color(0.78, 0.83, 0.9), "glow": Color(0.05, 0.06, 0.08), "rim": 1.0, "rim_tint": 0.0},
 	{"name": "Zlatý lesk", "level": 18, "metal": 1.0, "rough": 0.18, "coat": 1.0, "tint": Color(1.5, 1.15, 0.45), "glow": Color(0.55, 0.38, 0.05), "rim": 1.0, "rim_tint": 0.2},
 ]
+## Karoserie formule (uzel ve formula.glb). `level` = potřebná úroveň.
+const BODIES := [
+	{"name": "Klasik", "level": 1, "node": "body"},
+	{"name": "Retro", "level": 7, "node": "body_1"},
+	{"name": "Šíp", "level": 10, "node": "body_2"},
+	{"name": "Prototyp", "level": 15, "node": "body_3"},
+]
 ## Barvy plamene z výfuků (nitro). `level` = úroveň; `tier` = sezónní odznak (1 zlato, 2 stříbro, 3 bronz).
 const FLAMES := [
 	{"name": "Oheň", "level": 1, "a": Color(1.0, 0.85, 0.5, 0.9), "b": Color(1.0, 0.4, 0.06, 0.7), "c": Color(0.5, 0.1, 0.05, 0.0)},
@@ -333,6 +340,9 @@ func _grant(parts: Array) -> Dictionary:
 	changed.emit()
 	var unlocks: Array = []
 	for l in range(before + 1, after + 1):
+		for f: Dictionary in BODIES:
+			if int(f.get("level", 0)) == l:
+				unlocks.append("karoserie " + String(f["name"]))
 		for f: Dictionary in FINISHES:
 			if int(f.get("level", 0)) == l:
 				unlocks.append("lak " + String(f["name"]))
@@ -362,6 +372,10 @@ func badge_tier() -> int:
 	return best
 
 
+func body_unlocked(i: int) -> bool:
+	return i >= 0 and i < BODIES.size() and level() >= int(BODIES[i].get("level", 1))
+
+
 func finish_unlocked(i: int) -> bool:
 	return i >= 0 and i < FINISHES.size() and level() >= int(FINISHES[i].get("level", 1))
 
@@ -386,6 +400,9 @@ static func lock_text(item: Dictionary) -> String:
 ## Zamčený vzhled (např. po přepnutí účtu) se vrátí na výchozí.
 func _clamp_cosmetics() -> void:
 	var dirty := false
+	if not body_unlocked(GameSettings.body):
+		GameSettings.body = 0
+		dirty = true
 	if not finish_unlocked(GameSettings.finish):
 		GameSettings.finish = 0
 		dirty = true

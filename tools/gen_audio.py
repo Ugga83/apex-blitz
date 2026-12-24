@@ -407,6 +407,62 @@ def wall_hit():
     return np.tanh(thud * 1.4 + crunch * 0.55 + snap * 0.5 + debris) * 0.9
 
 
+def norm(x):
+    return x / (np.std(x) or 1.0)
+
+
+def skid_v2():
+    """Kvileni gumy: chvejive tony (stick-slip) s harmonickymi + drsny sum ; 2 s, bezesve."""
+    r = np.random.default_rng(31)
+    n = 2 * SR
+    t = np.arange(n) / SR
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    def slow(cut):   # pomaly nahodny prubeh, periodicky
+        return norm(np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * (f < cut), n))
+    tones = np.zeros(n)
+    for f0, a in ((780, 1.0), (930, 0.7), (1170, 0.45)):
+        dev = slow(14.0) * 0.028 + slow(70.0) * 0.012
+        dev -= dev.mean()
+        ph = 2 * np.pi * (f0 * t + f0 * np.cumsum(dev) / SR)
+        ph -= (ph[-1] + 2 * np.pi * f0 / SR - 2 * np.pi * f0 * 2) * t / 2   # spoj smycky
+        am = np.clip(1.0 + 0.35 * slow(25.0), 0.1, 2.0)
+        for h, hg in ((1, 1.0), (2, 0.55), (3, 0.25), (4, 0.12)):
+            tones += a * hg * np.sin(h * ph) * am
+    rough = np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * band(f, 500, 5000, 3.0), n)
+    rumble = np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * band(f, 90, 450, 3.0), n)
+    x = 0.75 * norm(tones) + 0.55 * norm(rough) * (1.0 + 0.4 * slow(30.0)) + 0.3 * norm(rumble)
+    y = np.tanh(norm(x) * 0.55) * 0.55
+    return y * min(0.1118 / np.std(y), 0.97 / np.max(np.abs(y)))  # hlasitost jako puvodni zvuk
+
+
+def wall_hit_v2():
+    """Naraz: hluboka rana, drceni karbonu v nekolika vlnach, skripani o zed a dopad ulomku."""
+    r = np.random.default_rng(32)
+    n = int(1.2 * SR)
+    t = np.arange(n) / SR
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    def nz(lo, hi):
+        return norm(np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * band(f, lo, hi, 3.0), n))
+    def after(t0, d):
+        return np.exp(-np.maximum(t - t0, 0) * d) * (t >= t0)
+    thud = np.sin(2 * np.pi * np.cumsum(48 + 130 * np.exp(-t * 30)) / SR) * np.exp(-t * 11)
+    boom = nz(60, 300) * np.exp(-t * 18)
+    crunch = nz(300, 4500) * (after(0, 28) + 0.6 * after(0.045, 35) + 0.4 * after(0.11, 30))
+    snap = nz(2000, 9000) * (after(0, 120) + 0.7 * after(0.03, 150))
+    scrape = nz(1200, 3800) * after(0.06, 6) * (0.6 + 0.4 * np.sign(np.sin(2 * np.pi * 63 * t)))
+    debris = np.zeros(n)
+    for _ in range(26):
+        s = int((0.05 + r.beta(1.3, 3.0) * 0.95) * SR)
+        ln = int(0.03 * SR)
+        k = np.arange(ln) / SR
+        fr = r.uniform(900, 4200)
+        ping = np.sin(2 * np.pi * fr * k) * np.exp(-k * r.uniform(150, 400)) * r.uniform(0.1, 0.5) * (1.0 - s / n)
+        debris[s:s + ln] += ping[:n - s]
+    x = 1.5 * thud + 0.7 * boom + 0.55 * crunch + 0.4 * snap + 0.12 * scrape + debris
+    y = np.tanh(x * 1.1) * 0.92
+    return y * min(0.1783 / np.std(y), 0.97 / np.max(np.abs(y)))  # hlasitost jako puvodni zvuk
+
+
 def curb():
     """Pøejezd pøes obrubník: dvì tupá drnèení."""
     n = int(0.11 * SR)
@@ -573,6 +629,9 @@ def main():
     save("record", record())
     for i, layer in enumerate(engine_layers()):
         save("engine_%d" % i, layer)
+    # novejsi smyk a naraz (vlastni rng) prepisou puvodni; puvodni se nechavaji kvuli sdilenemu rng
+    save("skid", skid_v2())
+    save("wall_hit", wall_hit_v2())
     print("OK ->", os.path.abspath(OUT))
 
 

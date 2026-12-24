@@ -210,63 +210,6 @@ static func _blob_tri(st: SurfaceTool, c: Vector3, a: Vector3, b: Vector3, d: Ve
 	tri(st, a, b, d, nr, shade.call(a), shade.call(b), shade.call(d))
 
 
-## Hora s hřebeny: prstence poloměrů se šumem po obvodu, strmý vrchol, skála dole a sníh nad `snow_line`
-## (0–1 výšky; sníh se na příkrých stěnách ztrácí, takže vzniknou skalní žlaby). `c_light` = barva sněhu / temene.
-static func peak(st: SurfaceTool, base: Vector3, rng: RandomNumberGenerator, width: float, height: float,
-		c_dark: Color, c_mid: Color, c_light: Color, snow_line := 0.5, sides := 12) -> void:
-	var rings := 7
-	var radius := width * 0.58
-	height = minf(height, width * 0.85)  # žádné jehly: strmost omezena poměrem k šířce
-	var ph: Array[float] = [rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU]
-	var fr: Array[float] = [float(rng.randi_range(2, 3)), float(rng.randi_range(4, 6)), float(rng.randi_range(7, 10))]
-	var lean := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * width * 0.08
-	var grid: Array = []
-	var hs: Array = []
-	for j in rings + 1:
-		var f := float(j) / rings
-		var row: Array[Vector3] = []
-		var hrow: Array[float] = []
-		for i in sides:
-			var a := TAU * i / sides
-			var ridge := 0.5 * sin(a * fr[0] + ph[0]) + 0.3 * sin(a * fr[1] + ph[1]) + 0.2 * sin(a * fr[2] + ph[2])
-			var rr := radius * pow(1.0 - pow(f, 1.5), 0.8) * (1.0 + ridge * 0.32 * (1.0 - f) + rng.randf_range(-0.07, 0.07))
-			var yy := height * pow(f, 1.3) * (1.0 + ridge * 0.12 * f + rng.randf_range(-0.04, 0.04) * f)
-			if j == 0:
-				yy = -height * 0.04
-			if j == rings:
-				rr = 0.0
-				yy = height * 1.0
-			row.append(base + lean * f * f + Vector3(cos(a) * rr, yy, sin(a) * rr))
-			hrow.append(f)
-		grid.append(row)
-		hs.append(hrow)
-	for j in rings:
-		for i in sides:
-			var i2 := (i + 1) % sides
-			var ra: Array = grid[j]
-			var rb: Array = grid[j + 1]
-			if j == rings - 1:
-				_peak_tri(st, base, ra[i], ra[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
-			else:
-				_peak_tri(st, base, ra[i], ra[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
-				_peak_tri(st, base, ra[i2], rb[i2], rb[i], height, c_dark, c_mid, c_light, snow_line, rng)
-
-
-static func _peak_tri(st: SurfaceTool, base: Vector3, a: Vector3, b: Vector3, c: Vector3, height: float,
-		c_dark: Color, c_mid: Color, c_light: Color, snow_line: float, rng: RandomNumberGenerator) -> void:
-	var nr := (b - a).cross(c - a).normalized()
-	if nr.y < 0.0:
-		nr = -nr
-	var steep := 1.0 - smoothstep(0.3, 0.8, nr.y)  # 1 = svislá stěna: sníh se neudrží
-	var cols: Array[Color] = []
-	for p: Vector3 in [a, b, c]:
-		var h := clampf((p.y - base.y) / height, 0.0, 1.0)
-		var rock := c_dark.lerp(c_mid, smoothstep(0.0, 0.55, h))
-		var sn := smoothstep(snow_line - 0.08, snow_line + 0.12, h + rng.randf_range(-0.04, 0.04)) * (1.0 - steep * 0.85)
-		cols.append(rock.lerp(c_light, sn))
-	tri(st, a, b, c, nr, cols[0], cols[1], cols[2])
-
-
 ## Textura sněhu s jemným šumem (dlaždicová).
 static func make_snow_texture() -> ImageTexture:
 	var noise := FastNoiseLite.new()

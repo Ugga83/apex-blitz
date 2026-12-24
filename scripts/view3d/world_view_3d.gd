@@ -650,29 +650,20 @@ func _build_canyon_and_city() -> void:
 		var nn := Vector3(-sin(yaw), 0.0, cos(yaw))
 		var d := w * rng.randf_range(0.7, 1.2)
 		var tint := Color(0.75, 0.7, 0.75).lerp(Color(1.0, 0.8, 0.6), rng.randf())
-		var top := rng.randf_range(0.8, 1.0)
-		Scenery3D.obox(towers, pos, t, nn, w, hgt, d, top, tint, tint, Vector2(48.0, 96.0))
-		var roof := pos + Vector3.UP * hgt
-		# Ustupující horní patro.
-		if rng.randf() < 0.4:
-			var h2 := hgt * rng.randf_range(0.25, 0.5)
-			Scenery3D.obox(towers, roof, t, nn, w * top * 0.6, h2, d * top * 0.6, 0.85,
-				tint, tint, Vector2(48.0, 96.0))
-			roof += Vector3.UP * h2
-		# Anténa s červeným světlem.
-		if rng.randf() < 0.5:
-			Scenery3D.obox(towers, roof, t, nn, 0.8, 18.0, 0.8, 0.3, tint * 0.5, tint * 0.5)
-			Scenery3D.obox(neon, roof + Vector3.UP * 18.0, t, nn, 1.6, 1.6, 1.6, 1.0,
-				Color(1.9, 0.15, 0.1), Color(1.9, 0.15, 0.1))
+		var style := rng.randi_range(0, 4)
+		var across := Basis(t, Vector3.UP, nn)
+		var paint := {"wall": tint, "trim": tint * 0.45, "glow_a": NEON_BLUE if i % 2 == 0 else Color(0.85, 0.28, 0.94)}
+		_add_model(towers, "tower_%d" % style, Transform3D(across * Basis.from_scale(Vector3(w, hgt, d)), pos),
+			paint, neon, Vector2(48.0, 96.0))
+		# Anténa s červeným světlem na vyšších věžích.
+		if rng.randf() < 0.5 and style != 2 and style != 3:
+			_add_model(towers, "antenna", Transform3D(across, pos + Vector3.UP * hgt * 1.02),
+				{"trim": tint * 0.5, "glow_a": Color(1.0, 0.15, 0.1)}, neon)
 		# Svítící svislá hrana na každém pátém věžáku.
-		if i % 5 == 0:
+		if i % 5 == 0 and style == 0:
 			var corner := pos + t * w * 0.5 + nn * d * 0.5
 			var ec := Color(0.4, 1.4, 1.7) if i % 2 == 0 else Color(1.5, 0.4, 1.6)
-			Scenery3D.obox(neon, corner, t, nn, 0.7, hgt * 0.92, 0.7, 1.0, ec, ec)
-		if i % 3 == 0:
-			var tip := pos + Vector3.UP * hgt
-			Scenery3D.obox(neon, tip, t, nn, 3.0, 22.0, 3.0, 0.2,
-				Color(0.4, 1.4, 1.6), Color(1.4, 0.5, 1.6))
+			Scenery3D.obox(neon, corner, t, nn, 0.7, hgt * 0.61, 0.7, 1.0, ec, ec)
 
 	# Balvany a kaktusy u trati (nikdy na ní: hlídá se vzdálenost od středové čáry).
 	var lo3 := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
@@ -775,8 +766,8 @@ func _build_snow() -> void:
 				break
 			dist += 60.0
 			pos = _center + dir3 * dist
-		Scenery3D.peak(peaks, pos, rng, pw, ph,
-			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0), 0.42, 14)
+		_peak(peaks, pos, rng, pw, ph,
+			Color(0.08, 0.11, 0.2), Color(0.28, 0.36, 0.52), Color(1.0, 1.0, 1.0), 0.42)
 	# Stromy a kameny podél trati (nikdy na ní ani v dosahu zdí).
 	var lo := _center - Vector3(_radius * 1.3, 0.0, _radius * 1.3)
 	var span := _radius * 2.6
@@ -814,8 +805,8 @@ func _build_snow() -> void:
 	for i in 26:
 		var fa := TAU * i / 26.0 + rng.randf_range(-0.1, 0.1)
 		var fpos := _center + Vector3(cos(fa), 0.0, sin(fa)) * (_radius + 1500.0 + rng.randf_range(0.0, 900.0))
-		Scenery3D.peak(peaks, fpos, rng, rng.randf_range(350.0, 700.0), rng.randf_range(300.0, 620.0),
-			Color(0.45, 0.55, 0.72), Color(0.66, 0.74, 0.88), Color(1.0, 1.0, 1.0), 0.38, 14)
+		_peak(peaks, fpos, rng, rng.randf_range(350.0, 700.0), rng.randf_range(300.0, 620.0),
+			Color(0.45, 0.55, 0.72), Color(0.66, 0.74, 0.88), Color(1.0, 1.0, 1.0), 0.38)
 	_build_snow_clouds(rng)
 	for st: SurfaceTool in [peaks, trees]:
 		var m := StandardMaterial3D.new()
@@ -971,8 +962,8 @@ func _build_jungle() -> void:
 		var ang := TAU * i / 20.0 + rng.randf_range(-0.06, 0.06)
 		var dist := r0 + rng.randf_range(0.0, 700.0)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
-		Scenery3D.peak(rocks, pos, rng, rng.randf_range(140.0, 260.0), rng.randf_range(120.0, 260.0),
-			Color(0.1, 0.18, 0.12), Color(0.22, 0.4, 0.22), Color(0.4, 0.62, 0.3), 0.7, 12)
+		_peak(rocks, pos, rng, rng.randf_range(140.0, 260.0), rng.randf_range(120.0, 260.0),
+			Color(0.1, 0.18, 0.12), Color(0.22, 0.4, 0.22), Color(0.4, 0.62, 0.3), 0.7)
 	# Vodopády: útesy 80–250 m od trati s pruhem vody na straně k trati, tůní a mlhou dole.
 	for q: Vector3 in _scatter(rng, 26, 450.0, 1600.0):
 		var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
@@ -1109,8 +1100,8 @@ func _build_sakura() -> void:
 	for i in 18:
 		var ang := TAU * i / 18.0 + rng.randf_range(-0.08, 0.08)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * (r0 + rng.randf_range(0.0, 700.0))
-		Scenery3D.peak(peaks, pos, rng, rng.randf_range(180.0, 380.0), rng.randf_range(160.0, 380.0),
-			Color(0.3, 0.33, 0.55), Color(0.5, 0.52, 0.75), Color(0.98, 0.95, 1.0), 0.5, 12)
+		_peak(peaks, pos, rng, rng.randf_range(180.0, 380.0), rng.randf_range(160.0, 380.0),
+			Color(0.3, 0.33, 0.55), Color(0.5, 0.52, 0.75), Color(0.98, 0.95, 1.0), 0.5)
 	var lim := track.half_width + track.runoff_width + 50.0
 	for q: Vector3 in _scatter(rng, 240, lim, 2500.0):
 		_sakura(trees, q, rng, rng.randf_range(10.0, 24.0))
@@ -1192,8 +1183,8 @@ func _build_aurora() -> void:
 	for i in 30:
 		var ang := TAU * i / 30.0 + rng.randf_range(-0.07, 0.07)
 		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * (r0 + rng.randf_range(0.0, 600.0))
-		Scenery3D.peak(peaks, pos, rng, rng.randf_range(120.0, 300.0), rng.randf_range(90.0, 300.0),
-			Color(0.1, 0.18, 0.3), Color(0.3, 0.45, 0.62), Color(0.85, 0.95, 1.0), 0.4, 12)
+		_peak(peaks, pos, rng, rng.randf_range(120.0, 300.0), rng.randf_range(90.0, 300.0),
+			Color(0.1, 0.18, 0.3), Color(0.3, 0.45, 0.62), Color(0.85, 0.95, 1.0), 0.4)
 	var lim := track.half_width + track.runoff_width + 70.0
 	var n := 0
 	for q: Vector3 in _scatter(rng, 200, lim, 2800.0):
@@ -1953,9 +1944,10 @@ func _add_cactus(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, k :=
 
 ## Přidá díl z .glb do sdíleného meshe trati (žádné další draw cally). `colors` = barva
 ## podle jména materiálu; spodek dílu je o něco tmavší, aby plochy nesplývaly.
+## `window_size` = rozměr textury oken v metrech pro plochy "wall".
 ## Svítící plochy ("lamp", "glow…", "screen…") jdou do `glow`, pokud je zadán.
 func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictionary,
-		glow: SurfaceTool = null) -> void:
+		glow: SurfaceTool = null, window_size := Vector2.ZERO) -> void:
 	var normal_xf := Transform3D(xf.basis.inverse().transposed(), Vector3.ZERO)
 	for surf: Array in _model_surfaces(part):
 		var key: String = surf[0]
@@ -1969,7 +1961,13 @@ func _add_model(st: SurfaceTool, part: String, xf: Transform3D, colors: Dictiona
 			var shade := 1.0 if lit else clampf(0.805 + (v.y - xf.origin.y) * 0.047, 0.72, 1.0)
 			out.set_color(Color(col.r * shade, col.g * shade, col.b * shade))
 			out.set_normal(norms[i].normalized())
-			out.set_uv(Vector2.ZERO)
+			var uv := Vector2.ZERO
+			var nr := norms[i].normalized()
+			if key == "wall" and window_size != Vector2.ZERO and absf(nr.y) < 0.7:
+				# Okna v metrech: u podél stěny, v po výšce.
+				var side := Vector3(-nr.z, 0.0, nr.x).normalized()
+				uv = Vector2(v.dot(side) / window_size.x, -v.y / window_size.y)
+			out.set_uv(uv)
 			out.add_vertex(v)
 
 
@@ -2016,6 +2014,14 @@ func _mesa(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, width: flo
 		dark: Color, mid: Color, light: Color) -> void:
 	_prop(st, "mesa_%d" % rng.randi_range(0, 2), pos, rng, Vector3(width, height, width),
 		{"rock_dark": dark, "rock_mid": mid, "rock_light": light})
+
+
+## Horský štít z modelu peak_*: tmavá a střední skála, sníh od výšky podle `snow_line`.
+func _peak(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, width: float, height: float,
+		c_dark: Color, c_mid: Color, c_light: Color, snow_line := 0.5) -> void:
+	_prop(st, "peak_%d" % rng.randi_range(0, 2), pos, rng, Vector3(width, minf(height, width * 0.85), width), {
+		"rock_dark": c_dark, "rock_mid": c_mid, "snow_low": c_light if snow_line < 0.6 else c_mid, "snow": c_light,
+	})
 
 
 func _pine(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:

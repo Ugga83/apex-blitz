@@ -643,13 +643,127 @@ def manta():
     return p.finish("manta", 45.0)
 
 
+def peak(index):
+    """Horský štít šířky 1 a výšky 1 s hřebeny; materiály po výškových pásech (sníh nahoře)."""
+    p = Part()
+    rnd = random.Random(700 + index)
+    rings, sides = 9, 18
+    ph = [rnd.random() * math.tau for _ in range(3)]
+    fr = [rnd.randint(2, 3), rnd.randint(4, 5), rnd.randint(7, 9)]
+    lean = (rnd.uniform(-0.08, 0.08), rnd.uniform(-0.08, 0.08))
+    grid = []
+    for j in range(rings):
+        f = j / rings
+        row = []
+        for i in range(sides):
+            a = math.tau * i / sides
+            ridge = 0.5 * math.sin(a * fr[0] + ph[0]) + 0.3 * math.sin(a * fr[1] + ph[1]) + 0.2 * math.sin(a * fr[2] + ph[2])
+            r = 0.58 * (1 - f ** 1.4) ** 0.9 * (1 + ridge * 0.38 * (1 - f * 0.6) + rnd.uniform(-0.07, 0.07))
+            y = -0.04 if j == 0 else f ** 1.25 * (1 + ridge * 0.14 + rnd.uniform(-0.05, 0.05))
+            row.append((math.cos(a) * r + lean[0] * f * f, y, math.sin(a) * r + lean[1] * f * f))
+        grid.append(row)
+    grid.append([(lean[0], 1.0, lean[1])] * sides)
+    jag = [rnd.uniform(-0.09, 0.09) for _ in range(sides)]
+
+    def mat_of(j, i):
+        f = (j + 0.5) / rings
+        g = f + jag[i] + (0.05 if i % 3 == 0 else -0.03)
+        if g > 0.66:
+            return "snow"
+        if g > 0.47:
+            return "snow_low"
+        return "rock_mid" if (i + j // 2) % 3 else "rock_dark"
+
+    verts = [[p.bm.verts.new(V(*pt)) for pt in row] for row in grid[:-1]]
+    top = p.bm.verts.new(V(*grid[-1][0]))
+    faces = []
+    for j in range(rings):
+        for i in range(sides):
+            k = (i + 1) % sides
+            if j == rings - 1:
+                tris = [(verts[j][i], verts[j][k], top)]
+            else:
+                tris = [(verts[j][i], verts[j][k], verts[j + 1][i]), (verts[j][k], verts[j + 1][k], verts[j + 1][i])]
+            for t in tris:
+                face = p.bm.faces.new(t)
+                face.material_index = p.slot(mat_of(j, i))
+                faces.append(face)
+    bmesh.ops.recalc_face_normals(p.bm, faces=faces)
+    return p.finish("peak_%d" % index, 1.0)
+
+
+def square(y, hx, hz, cut=0.0, dx=0.0, dz=0.0):
+    if cut <= 0:
+        return [(dx + x * hx, y, dz + z * hz) for x, z in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+    c = 1 - cut
+    return [(dx + x * hx, y, dz + z * hz) for x, z in
+            ((1, c), (c, 1), (-c, 1), (-1, c), (-1, -c), (-c, -1), (c, -1), (1, -c))]
+
+
+def tower(index):
+    """Mrakodrap s půdorysem 1×1 a výškou 1 (hra roztáhne). "wall" = plochy s okny."""
+    p = Part()
+
+    def block(y0, y1, hx, hz, cut=0.0, top=1.0, dx=0.0, dz=0.0):
+        p.solid([square(y0, hx, hz, cut, dx, dz), square(y1, hx * top, hz * top, cut, dx, dz)], "wall",
+                cap_mat="trim")
+
+    def ledge(y, hx, hz, cut=0.0, h=0.012):
+        p.solid([square(y, hx, hz, cut), square(y + h, hx, hz, cut)], "trim")
+
+    if index == 0:  # stupňovitý
+        block(0.0, 0.62, 0.5, 0.5)
+        ledge(0.62, 0.53, 0.53)
+        block(0.632, 0.84, 0.38, 0.38)
+        ledge(0.84, 0.41, 0.41)
+        block(0.852, 1.0, 0.24, 0.24)
+        ledge(1.0, 0.27, 0.27)
+    elif index == 1:  # osmiboký s korunou
+        block(0.0, 0.9, 0.5, 0.5, 0.32)
+        ledge(0.9, 0.54, 0.54, 0.32, 0.02)
+        block(0.92, 1.0, 0.36, 0.36, 0.32)
+        p.solid([square(1.0, 0.38, 0.38, 0.32), square(1.1, 0.03, 0.03, 0.32)], "trim")
+        p.solid([square(0.9, 0.55, 0.55, 0.32), square(0.906, 0.55, 0.55, 0.32)], "glow_a")
+    elif index == 2:  # seříznutá střecha
+        p.solid([square(0.0, 0.5, 0.42), [(0.46, 1.08, 0.39), (-0.46, 0.86, 0.39), (-0.46, 0.86, -0.39),
+                                          (0.46, 1.08, -0.39)]], "wall", cap_mat="trim")
+        for z in (-0.425, 0.425):
+            p.tube([(0.51, 0.0, z), (0.47, 1.08, z * 0.93)], 0.012, "glow_a", 3)
+    elif index == 3:  # dvojče se spojovacím mostem
+        for dx in (-0.3, 0.3):
+            h = 1.0 if dx < 0 else 0.88
+            block(0.0, h, 0.19, 0.42, dx=dx)
+            p.solid([square(h, 0.21, 0.44, 0, dx), square(h + 0.015, 0.21, 0.44, 0, dx)], "trim")
+        p.box(0, 0.68, 0, 0.24, 0.045, 0.4, "trim")
+    else:  # zužující se s prstenci
+        block(0.0, 1.0, 0.5, 0.5, 0.2, 0.62)
+        for y in (0.33, 0.66):
+            s = 0.5 * (1 - 0.38 * y) + 0.02
+            ledge(y, s, s, 0.2)
+        ledge(1.0, 0.34, 0.34, 0.2, 0.02)
+        p.box(0, 1.05, 0, 0.2, 0.06, 0.2, "trim")
+    return p.finish("tower_%d" % index, 30.0)
+
+
+def antenna():
+    """Anténa 18 m s červeným světlem."""
+    p = Part()
+    p.solid([square(0.0, 0.7, 0.7), square(2.0, 0.4, 0.4)], "trim")
+    p.tube([(0, 2.0, 0), (0, 17.0, 0)], 0.35, "trim", 4, 0.1)
+    for y, w in ((8.0, 1.6), (12.0, 1.1)):
+        p.box(0, y, 0, w * 2, 0.16, 0.16, "trim")
+    p.box(0, 17.6, 0, 1.4, 1.4, 1.4, "glow_a")
+    return p.finish("antenna", 30.0)
+
+
 def build_all():
     return ([pine(0), pine(1), crystal(), marker(), charred(0), charred(1), sakura(0), sakura(1), lantern(), torii(),
              jungle_tree(0), jungle_tree(1), bush(), coral_branch(0), coral_branch(1), coral_table(), coral_fan(),
              kelp(0), kelp(1), jellyfish(), billboard(), neon_post(), grid_cube(), pylon(), asteroid(0), asteroid(1),
              beacon(), station(), balloon(), volcano(), mesa(0), mesa(1), mesa(2), garage(),
              post(), lamp_post(), arch(), sign_board("chevron_board", 2.6, 1.5, 2.05),
-             sign_board("distance_board", 3.6, 1.5, 2.95), fish(), manta()])
+             sign_board("distance_board", 3.6, 1.5, 2.95), fish(), manta(), peak(0), peak(1), peak(2),
+             tower(0), tower(1), tower(2), tower(3), tower(4), antenna()])
 
 
 def render(objs):
@@ -696,7 +810,7 @@ def render(objs):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for name in ("arch_a", "arch_b", "belly", "body", "fin", "glow_tip", "screen", "screen_mark", "panel", "lamp"):
+    for name in ("snow_low", "wall", "trim", "arch_a", "arch_b", "belly", "body", "fin", "glow_tip", "screen", "screen_mark", "panel", "lamp"):
         COLORS.setdefault(name, (0.6, 0.6, 0.6, 0.0, 0.5))
     objs = build_all()
     for ob in objs:

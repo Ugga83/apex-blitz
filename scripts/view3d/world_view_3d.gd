@@ -795,7 +795,7 @@ func _build_snow() -> void:
 			var best := INF
 			for k in range(0, _pts.size(), 2):
 				best = minf(best, _pts[k].distance_squared_to(p2))
-			if best < lim * lim:
+			if best < lim * lim or _tree_blocked(q):
 				continue
 			_pine(trees, q, rng, rng.randf_range(7.0, 16.0) * (1.15 - 0.5 * rr / gr))
 			placed += 1
@@ -870,7 +870,7 @@ func _scatter(rng: RandomNumberGenerator, count: int, clear: float, far: float) 
 		var best := INF
 		for k in range(0, _pts.size(), 3):
 			best = minf(best, _pts[k].distance_squared_to(p2))
-		if best < clear * clear or best > far * far:
+		if best < clear * clear or best > far * far or _tree_blocked(q):
 			continue
 		out.append(q)
 	return out
@@ -1121,6 +1121,9 @@ func _build_sakura() -> void:
 		if wdt < 1.0:
 			continue
 		across /= wdt
+		# Ne na mostě ani tam, kde by brána prošla jiným úsekem (nadjezd, podjezd).
+		if (l.y + r.y) * 0.5 > 1.5 or _near_other_road((l + r) * 0.5, _off[i], wdt * 0.5 + 6.0):
+			continue
 		var torii_xf := Basis(across, Vector3.UP, Vector3(-across.z, 0.0, across.x)) * Basis.from_scale(Vector3(wdt / 20.0, 1.0, 1.0))
 		_add_model(gates, "torii", Transform3D(torii_xf, (l + r) * 0.5), {
 			"red": Color(0.85, 0.12, 0.1), "dark": Color(0.14, 0.09, 0.09),
@@ -2064,6 +2067,20 @@ func _coral(st: SurfaceTool, part: String, pos: Vector3, rng: RandomNumberGenera
 func _kelp(st: SurfaceTool, pos: Vector3, rng: RandomNumberGenerator, height: float) -> void:
 	var g := Color(0.1, 0.45, 0.22).lerp(Color(0.35, 0.65, 0.2), rng.randf())
 	_coral(st, "kelp_%d" % rng.randi_range(0, 1), pos, rng, g, height)
+
+
+## True, když by koruna stromu (poloměr ~13 m) zasáhla do tribuny nebo do mostovky.
+func _tree_blocked(q: Vector3, r := 13.0) -> bool:
+	for sl: Array in _stand_slots:
+		var d := q - (sl[0] as Vector3)
+		var out := d.dot((sl[2] as Vector3) * float(sl[3]))
+		if absf(d.dot(sl[1])) < 18.0 + r and out > -r - 6.0 and out < 14.0 + r:
+			return true
+	var lim := r + (track.half_width + track.runoff_width) * PX_TO_M
+	for k in range(0, _pts.size(), 2):
+		if _h[k] > 2.0 and ((_pts[k] + _origin) * PX_TO_M).distance_squared_to(Vector2(q.x, q.z)) < lim * lim:
+			return true
+	return false
 
 
 ## True, když bod leží v tribuně nebo těsně u ní (půdorys 36 × ~12 m + rezerva).

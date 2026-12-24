@@ -507,6 +507,34 @@ static func make_slow_texture(kind: int, tint: Color = Color(1, 1, 1)) -> ImageT
 	return ImageTexture.create_from_image(img)
 
 
+## Výstražný trojúhelník s vykřičníkem (nad zpomalovači): tmavá výplň, silný barevný okraj.
+static func make_warning_texture(col: Color) -> ImageTexture:
+	const W := 128
+	const H := 116
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+	var a := Vector2(W * 0.5, 4.0)
+	var b := Vector2(W - 4.0, H - 4.0)
+	var c := Vector2(4.0, H - 4.0)
+	var edges := [[a, b], [b, c], [c, a]]
+	for y in H:
+		for x in W:
+			var p := Vector2(x + 0.5, y + 0.5)
+			var d := INF  # vzdálenost dovnitř od nejbližší hrany
+			for e: Array in edges:
+				var dir: Vector2 = (e[1] - e[0]).normalized()
+				d = minf(d, dir.cross(p - e[0]))
+			var px := Color(col.r, col.g, col.b, clampf(d + 1.0, 0.0, 1.0))
+			var mark := (absf(p.x - W * 0.5) < 7.0 and p.y > 40.0 and p.y < 76.0) \
+					or p.distance_to(Vector2(W * 0.5, 91.0)) < 8.0
+			if d > 13.0 and not mark:
+				px = Color(0.05, 0.04, 0.06, 0.88)
+			elif mark:
+				px = Color(1.0, 1.0, 1.0)
+			img.set_pixel(x, y, px)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 ## Postavička diváka (tělo + hlava, ve výšce 0–1,5 m). Barva přes vertex color = bílá, tělo se barví instancí;
 ## hlavu poznává shader podle výšky (viz spectator_material).
 static func spectator_mesh() -> ArrayMesh:

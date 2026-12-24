@@ -2760,6 +2760,85 @@ func _build_slow_patches() -> void:
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+	_build_slow_warnings()
+
+
+## Upozornění na zpomalovač, aby byl vidět včas: svítící pruhy přes jeho stopu před ním (směrem ke skvrně
+## hustší) a nad ním vznášející se výstražný trojúhelník. Oranžový = klouže, červený = brzdí. Jen vzhled.
+func _build_slow_warnings() -> void:
+	const WARN := [Color(1.0, 0.62, 0.0), Color(1.0, 0.12, 0.08)]
+	const BARS := [[700.0, 9.0], [500.0, 11.0], [320.0, 13.0], [170.0, 15.0], [45.0, 17.0]]  # [px před skvrnou, délka]
+	var sts: Array[SurfaceTool] = []
+	for k in 2:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		sts.append(st)
+	var meshes: Array[QuadMesh] = []
+	for kind in 2:
+		var sign_mat := StandardMaterial3D.new()
+		sign_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sign_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sign_mat.albedo_texture = Scenery3D.make_warning_texture(WARN[kind])
+		sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		sign_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		sign_mat.disable_fog = true
+		# Zblízka se rozplyne, aby nezakrývala výhled, když pod ní auto projíždí.
+		sign_mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		sign_mat.distance_fade_min_distance = 9.0
+		sign_mat.distance_fade_max_distance = 22.0
+		var q := QuadMesh.new()
+		q.size = Vector2(6.4, 5.8)
+		q.material = sign_mat
+		meshes.append(q)
+	for pi in track.slow_offsets.size():
+		var kind: int = track.slow_kind[pi]
+		var front: float = track.slow_offsets[pi] - track.slow_half_len[pi]
+		var plat: float = track.slow_lat[pi]
+		var phw: float = track.slow_half_w[pi]
+		var col: Color = WARN[kind]
+		for bar: Array in BARS:
+			var o1: float = front - float(bar[0])
+			var o0: float = o1 - float(bar[1])
+			var a0 := _at(o0, plat - phw, 0.095)
+			var b0 := _at(o0, plat + phw, 0.095)
+			var a1 := _at(o1, plat - phw, 0.095)
+			var b1 := _at(o1, plat + phw, 0.095)
+			Scenery3D.tri(sts[kind], a0, b0, a1, Vector3.UP, col, col, col)
+			Scenery3D.tri(sts[kind], b0, b1, a1, Vector3.UP, col, col, col)
+		# Svítící rám přesně kolem místa, kde zpomalovač působí.
+		var half: float = track.slow_half_len[pi]
+		var rects := [[0.0, 2.0 * half, -phw, -phw + 4.0], [0.0, 2.0 * half, phw - 4.0, phw],
+			[0.0, 8.0, -phw, phw], [2.0 * half - 8.0, 2.0 * half, -phw, phw]]  # [od, do, vlevo, vpravo]
+		for rc: Array in rects:
+			var steps := maxi(ceili((float(rc[1]) - float(rc[0])) / 25.0), 1)
+			for k in steps:
+				var o0: float = front + lerpf(rc[0], rc[1], float(k) / steps)
+				var o1: float = front + lerpf(rc[0], rc[1], float(k + 1) / steps)
+				var a0 := _at(o0, plat + float(rc[2]), 0.1)
+				var b0 := _at(o0, plat + float(rc[3]), 0.1)
+				var a1 := _at(o1, plat + float(rc[2]), 0.1)
+				var b1 := _at(o1, plat + float(rc[3]), 0.1)
+				Scenery3D.tri(sts[kind], a0, b0, a1, Vector3.UP, col, col, col)
+				Scenery3D.tri(sts[kind], b0, b1, a1, Vector3.UP, col, col, col)
+		var mark := MeshInstance3D.new()
+		mark.mesh = meshes[kind]
+		mark.position = _at(track.slow_offsets[pi], plat, 5.6)
+		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mark)
+	for kind in 2:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo = true
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.disable_fog = true
+		var mesh := sts[kind].commit()
+		if mesh.get_surface_count() == 0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
 
 
 ## Diváci na tribunách a v řadách za zdí u startu a cíle (jeden MultiMesh, poskakují ve vertex shaderu).

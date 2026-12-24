@@ -463,6 +463,251 @@ def wall_hit_v2():
     return y * min(0.1783 / np.std(y), 0.97 / np.max(np.abs(y)))  # hlasitost jako puvodni zvuk
 
 
+# ---------------------------------------------------------------- druha verze efektu
+# Kazdy ma vlastni RNG (ostatni zvuky se nemeni) a hlasitost jako puvodni (`fit`).
+
+def fit(x, rms, peak=0.97):
+    return x * min(rms / (np.std(x) or 1.0), peak / (np.max(np.abs(x)) or 1.0))
+
+
+def noise_band(r, n, lo, hi, slope=3.0):
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    return norm(np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * band(f, lo, hi, slope), n))
+
+
+def reverb(x, r, decay=0.25, wet=0.22):
+    """Kratky dozvuk (konvoluce se slabnoucim sumem); delka zustava."""
+    m = int(decay * 3 * SR)
+    ir = r.standard_normal(m) * np.exp(-tt(m) / decay)
+    ir /= np.sqrt(np.sum(ir ** 2))
+    size = len(x) + m
+    y = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)[:len(x)]
+    out = x + wet * y
+    fade = min(len(x), int(0.01 * SR))
+    out[-fade:] *= np.linspace(1, 0, fade)
+    return out
+
+
+def after(t, t0, d):
+    return np.exp(-np.maximum(t - t0, 0) * d) * (t >= t0)
+
+
+def bell(t, freq, t0, d, partials=((1.0, 1.0), (2.01, 0.45), (3.02, 0.22), (4.2, 0.1))):
+    ts = np.maximum(t - t0, 0)
+    y = sum(a * np.sin(2 * np.pi * freq * k * ts) * np.exp(-ts * d * k ** 0.7) for k, a in partials)
+    return y * (t >= t0) * np.minimum(ts / 0.003, 1.0)
+
+
+def beep_v2(freq, dur, rms, chord=(1.0,)):
+    """Signal semaforu: plny ton s lehkym 'klaksonem' a dozvukem; start je akord."""
+    r = np.random.default_rng(41)
+    n = int(dur * SR)
+    t = tt(n)
+    env = np.minimum(t / 0.004, 1.0) * np.minimum((dur - t) / (dur * 0.35), 1.0)
+    y = np.zeros(n)
+    for c in chord:
+        for det in (0.997, 1.003):
+            f = freq * c * det
+            y += saw(f, t, 6) * 0.5 + np.sin(2 * np.pi * f * t)
+    return fit(np.tanh(1.3 * norm(reverb(y * env, r, 0.08, 0.3))), rms)  # tanh: hlasite i bez spicek
+
+
+def boost_v2(rms):
+    """Nitro: rana, stoupajici svist turba, hukot plamene s praskanim."""
+    r = np.random.default_rng(42)
+    n = int(1.1 * SR)
+    t = tt(n)
+    punch = np.sin(2 * np.pi * np.cumsum(50 + 110 * np.exp(-t * 18)) / SR) * np.exp(-t * 9)
+    pos = (t / t[-1]) ** 0.6
+    air = np.zeros(n)
+    centers = (400, 800, 1600, 3200, 5600)
+    for i, fc in enumerate(centers):
+        air += noise_band(r, n, fc * 0.7, fc * 1.4, 6.0) * np.exp(-((pos * (len(centers) - 1) - i) ** 2) / 0.7)
+    whistle = np.sin(2 * np.pi * np.cumsum(700 + 2600 * pos) / SR) * 0.35
+    roar = noise_band(r, n, 80, 700) * (0.75 + 0.25 * np.sign(np.sin(2 * np.pi * 47 * t)))
+    crackle = np.zeros(n)
+    for _ in range(45):
+        s = int(r.uniform(0.02, 0.9) * SR)
+        ln = int(0.006 * SR)
+        crackle[s:s + ln] += r.standard_normal(ln) * np.exp(-tt(ln) * 500) * r.uniform(0.5, 1.6)
+    env = np.minimum(t / 0.02, 1.0) * np.clip((t[-1] - t) / 0.45, 0, 1)
+    y = punch * 1.6 + (0.45 * air + whistle + 0.5 * roar + crackle) * env
+    return fit(np.tanh(y * 0.8), rms)
+
+
+def brass(t, freq, t0, dur):
+    ts = np.maximum(t - t0, 0)
+    env = np.minimum(ts / 0.015, 1.0) * np.clip((dur - ts) / 0.12, 0, 1) * (t >= t0)
+    y = sum(saw(freq * d, ts, 9) for d in (0.995, 1.0, 1.006))
+    return y * env / 3.0
+
+
+def finish_v2(rms):
+    """Cil: zestove trylky a zaverecny akord."""
+    r = np.random.default_rng(43)
+    n = int(1.6 * SR)
+    t = tt(n)
+    y = brass(t, midi(67), 0.0, 0.15) + brass(t, midi(72), 0.14, 0.15) + brass(t, midi(76), 0.28, 0.15)
+    for m in (72, 76, 79, 84):
+        y += brass(t, midi(m), 0.44, 1.1) * 0.6
+    y += 0.35 * noise_band(r, n, 4000, 10000) * after(t, 0.44, 5.0)     # cinel
+    y += 0.9 * np.sin(2 * np.pi * 65 * t) * after(t, 0.44, 9.0)         # tympan
+    return fit(reverb(y, r, 0.22, 0.3), rms)
+
+
+def record_v2(rms):
+    """Novy rekord: rychle vzestupne zvonky a trpyt."""
+    r = np.random.default_rng(44)
+    n = int(1.3 * SR)
+    t = tt(n)
+    y = np.zeros(n)
+    for i, m in enumerate((72, 76, 79, 84, 88)):
+        y += bell(t, midi(m), i * 0.075, 3.0)
+    for m in (84, 88, 91):
+        y += 0.6 * bell(t, midi(m), 0.45, 2.6)
+    for _ in range(22):
+        y += bell(t, r.uniform(2600, 6200), r.uniform(0.4, 1.05), 22.0, ((1.0, 0.18),))
+    return fit(reverb(y, r, 0.2, 0.25), rms)
+
+
+def cheer_v2(rms):
+    """Dav: stovky hlasu (kazdy s vlastnim vyskou a nabehem), potlesk a piskot."""
+    r = np.random.default_rng(45)
+    n = int(2.4 * SR)
+    t = tt(n)
+    voices = np.zeros(n)
+    for _ in range(90):
+        f0 = r.uniform(170, 520)
+        vib = 1.0 + 0.03 * np.sin(2 * np.pi * r.uniform(4, 7) * t + r.uniform(0, 6))
+        glide = 1.0 + r.uniform(-0.08, 0.2) * np.clip(t / 1.2, 0, 1)
+        ph = 2 * np.pi * np.cumsum(f0 * vib * glide) / SR
+        fm = r.uniform(600, 1300)
+        v = sum(np.sin(k * ph) * np.exp(-((k * f0 - fm) / 500.0) ** 2) for k in range(1, 9))
+        t0 = r.uniform(0, 0.5)
+        voices += v * np.minimum(np.maximum(t - t0, 0) / 0.2, 1.0) * np.exp(-np.maximum(t - t0 - r.uniform(0.4, 1.1), 0) * 3.0)
+    claps = np.zeros(n)
+    for _ in range(420):
+        s = int(r.uniform(0.05, 2.2) * SR)
+        ln = int(0.012 * SR)
+        claps[s:s + ln] += r.standard_normal(ln) * np.exp(-tt(ln) * 420) * r.uniform(0.3, 1.0)
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    claps = norm(np.fft.irfft(np.fft.rfft(claps) * band(f, 900, 6000, 3.0), n))
+    roar = noise_band(r, n, 350, 2200)
+    whistle = np.zeros(n)
+    for t0 in (0.35, 0.9, 1.3):
+        fw = 2300 + 500 * np.sin(2 * np.pi * 5 * t)
+        whistle += np.sin(2 * np.pi * np.cumsum(fw) / SR) * np.exp(-((t - t0 - 0.15) / 0.12) ** 2)
+    env = np.minimum(t / 0.2, 1.0) * np.exp(-np.maximum(t - 1.0, 0) / 0.7) * np.clip((t[-1] - t) / 0.2, 0, 1)
+    y = (norm(voices) + 0.55 * roar + 0.5 * claps + 0.25 * whistle) * env
+    return fit(reverb(y, r, 0.2, 0.25), rms)
+
+
+def click_v2(rms):
+    """Klik v menu: kratke mekke tuknuti."""
+    r = np.random.default_rng(46)
+    n = int(0.06 * SR)
+    t = tt(n)
+    y = np.sin(2 * np.pi * np.cumsum(900 + 900 * np.exp(-t * 300)) / SR) * np.exp(-t * 110)
+    y += 0.25 * noise_band(r, n, 3000, 9000) * np.exp(-t * 500)
+    return fit(y, rms, 0.8)
+
+
+def metal_hit_v2(rms):
+    """Naraz do sloupu: rana a dlouho znejici ocel (nesoumerne rezonance se zazneji)."""
+    r = np.random.default_rng(47)
+    n = int(0.9 * SR)
+    t = tt(n)
+    y = np.zeros(n)
+    for f0, a, d in ((212, 0.8, 6), (347, 1.0, 7), (351, 0.7, 7), (619, 0.7, 9), (924, 0.55, 11),
+                     (931, 0.4, 11), (1493, 0.35, 15), (2217, 0.22, 20), (3380, 0.14, 28)):
+        y += a * np.sin(2 * np.pi * f0 * t + r.uniform(0, 6)) * np.exp(-t * d)
+    thud = np.sin(2 * np.pi * np.cumsum(55 + 120 * np.exp(-t * 28)) / SR) * np.exp(-t * 13)
+    crack = noise_band(r, n, 1200, 9000) * (np.exp(-t * 110) + 0.4 * after(t, 0.035, 90))
+    y = np.tanh(0.55 * y + 1.5 * thud + 0.6 * crack)
+    return fit(reverb(y, r, 0.12, 0.2), rms)
+
+
+def shift_v2(rms):
+    """Razeni: mechanicke cvaknuti a vystrel z vyfuku."""
+    r = np.random.default_rng(48)
+    n = int(0.18 * SR)
+    t = tt(n)
+    clunk = noise_band(r, n, 700, 4500) * (np.exp(-t * 160) + 0.5 * after(t, 0.018, 180))
+    bang = noise_band(r, n, 100, 1400) * after(t, 0.035, 38)
+    thump = np.sin(2 * np.pi * np.cumsum(70 + 90 * np.exp(-t * 40)) / SR) * after(t, 0.03, 30)
+    return fit(np.tanh(0.45 * clunk + 0.6 * bang + 0.9 * thump), rms)
+
+
+def curb_v2(rms):
+    """Obrubnik: tri rychle rany od zeber."""
+    r = np.random.default_rng(49)
+    n = int(0.11 * SR)
+    t = tt(n)
+    y = np.zeros(n)
+    for t0, a in ((0.0, 1.0), (0.032, 0.8), (0.064, 0.65)):
+        y += a * (np.sin(2 * np.pi * 78 * np.maximum(t - t0, 0)) * after(t, t0, 75)
+                  + 0.35 * noise_band(r, n, 150, 1600) * after(t, t0, 130))
+    y *= np.minimum((t[-1] - t) / 0.01, 1.0)
+    return fit(np.tanh(y * 1.3), rms)
+
+
+def wind_v2(rms):
+    """Vitr: hluboky proud, syceni a poryvy (3 s, kruhove => bezesve)."""
+    r = np.random.default_rng(50)
+    n = 3 * SR
+    t = tt(n)
+    gust = 1.0 + 0.3 * np.sin(2 * np.pi * t / 1.5) + 0.2 * np.sin(2 * np.pi * t * 4 / 3 + 1.0)
+    low = noise_band(r, n, 70, 450)
+    mid = noise_band(r, n, 450, 1600) * gust
+    hiss = noise_band(r, n, 2500, 7000) * gust ** 2
+    return fit(low + 0.6 * mid + 0.18 * hiss, rms)
+
+
+def sea_hum_v2(rms):
+    """Podmori: hluboky hukot, pomale vlneni a ojedinele bublinky (3 s smycka)."""
+    r = np.random.default_rng(51)
+    n = 3 * SR
+    t = tt(n)
+    swell = 0.8 + 0.2 * np.sin(2 * np.pi * t / 3.0)
+    y = noise_band(r, n, 30, 180) * swell + 0.35 * noise_band(r, n, 250, 700) * (1.0 - 0.6 * swell)
+    y += 0.45 * np.sin(2 * np.pi * 54 * t) + 0.2 * np.sin(2 * np.pi * 81 * t)
+    for _ in range(26):
+        ln = int(r.uniform(0.03, 0.09) * SR)
+        k = tt(ln)
+        f0 = r.uniform(250, 900)
+        drop = np.sin(2 * np.pi * np.cumsum(f0 * (1.0 + 8.0 * k)) / SR)
+        drop *= np.sin(np.pi * k / k[-1]) ** 2 * r.uniform(0.25, 0.8)
+        add_wrap(y, int(r.uniform(0, n)), drop)
+    return fit(y, rms)
+
+
+def glass_creak_v2(rms):
+    """Sklo tubusu: ostre lupnuti, sireni praskliny, vrzani a cinkani strepu."""
+    r = np.random.default_rng(52)
+    n = int(0.9 * SR)
+    t = tt(n)
+    y = noise_band(r, n, 1800, 12000) * np.exp(-t * 130)
+    t0 = 0.02
+    for i in range(14):                                     # prasklina se siri po kouskach
+        y += 0.5 * noise_band(r, n, 2500, 11000) * after(t, t0, 420) * r.uniform(0.3, 1.0)
+        t0 += r.uniform(0.008, 0.03) * (1.0 + i * 0.12)
+    ph = 2 * np.pi * np.cumsum(620 + 260 * np.sin(2 * np.pi * 5 * t) - 180 * t) / SR
+    creak = np.sin(ph) * (0.5 + 0.5 * np.sign(np.sin(2 * np.pi * 55 * t))) * after(t, 0.08, 6.0)
+    y += 0.22 * creak
+    for _ in range(30):
+        y += bell(t, r.uniform(2800, 9000), r.uniform(0.03, 0.6) ** 1.3, 45.0, ((1.0, r.uniform(0.04, 0.16)),))
+    return fit(reverb(np.tanh(y * 0.7), r, 0.1, 0.25), rms)
+
+
+def sector_v2(rms):
+    """Prujezd sektorem: dvoutonovy zvonek."""
+    r = np.random.default_rng(53)
+    n = int(0.32 * SR)
+    t = tt(n)
+    y = bell(t, 988.0, 0.0, 14.0) + bell(t, 1481.0, 0.075, 11.0)
+    return fit(reverb(y, r, 0.07, 0.25), rms, 0.8)
+
+
 def curb():
     """Pøejezd pøes obrubník: dvì tupá drnèení."""
     n = int(0.11 * SR)
@@ -632,6 +877,20 @@ def main():
     # novejsi smyk a naraz (vlastni rng) prepisou puvodni; puvodni se nechavaji kvuli sdilenemu rng
     save("skid", skid_v2())
     save("wall_hit", wall_hit_v2())
+    save("beep", beep_v2(660, 0.18, 0.498))
+    save("go", beep_v2(880, 0.55, 0.514, (1.0, 1.25, 1.5)))
+    save("boost", boost_v2(0.219))
+    save("finish", finish_v2(0.149))
+    save("cheer", cheer_v2(0.081))
+    save("click", click_v2(0.178))
+    save("metal_hit", metal_hit_v2(0.15))
+    save("shift", shift_v2(0.153))
+    save("curb", curb_v2(0.181))
+    save("wind", wind_v2(0.102))
+    save("sea_hum", sea_hum_v2(0.135))
+    save("glass_creak", glass_creak_v2(0.068))
+    save("sector", sector_v2(0.122))
+    save("record", record_v2(0.143))
     print("OK ->", os.path.abspath(OUT))
 
 

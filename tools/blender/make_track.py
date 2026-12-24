@@ -22,6 +22,7 @@ COLORS.update({
     "seat_b": (0.8, 0.4, 0.05, 0.0, 0.6),
     "ad_a": (0.02, 0.15, 0.6, 0.0, 0.5),
     "ad_b": (0.7, 0.45, 0.01, 0.0, 0.5),
+    "concrete_light": (0.62, 0.6, 0.56, 0.0, 0.85),
     "white": (0.85, 0.85, 0.85, 0.0, 0.5),
     "lamp": (1.0, 0.85, 0.5, 0.0, 0.5),
 })
@@ -247,9 +248,85 @@ def render(objs):
     bpy.ops.render.render(write_still=True)
 
 
+def tunnel_portal():
+    """Čelo tunelu: klenáky, klíč, opěrné pilíře a atika. Vnitřní poloosa 10 m, výška 8,5 m
+    (hra roztáhne X na šířku trati), +Z míří ven z tunelu."""
+    p = Part()
+    n = 15
+    for k in range(n):
+        a0, a1 = math.pi * k / n, math.pi * (k + 1) / n
+        front = 0.9 if k % 2 == 0 else 0.65
+
+        def quad(a):
+            c, s = math.cos(a), math.sin(a)
+            return [(c * 10.0, s * 8.5, front), (c * 11.7, s * 10.3, front),
+                    (c * 11.7, s * 10.3, -0.3), (c * 10.0, s * 8.5, -0.3)]
+
+        p.solid([quad(a0 + 0.008), quad(a1 - 0.008)], "concrete_light" if k % 2 == 0 else "concrete")
+    p.plate([(-0.7, 8.4), (0.7, 8.4), (1.0, 10.9), (-1.0, 10.9)], -0.3, 1.15, "trim")
+    p.box(0, 9.6, 1.2, 0.5, 0.5, 0.12, "lamp")
+    for sd in (-1, 1):
+        x = sd * 12.3
+        p.box(x, 0.5, 0.45, 2.5, 1.0, 2.1, "concrete_dark")
+        p.plate([(x - 1.0, 1.0), (x + 1.0, 1.0), (x + 0.75, 9.6), (x - 0.75, 9.6)], -0.4, 1.1, "concrete")
+        p.box(x, 9.85, 0.35, 2.1, 0.5, 1.9, "concrete_light")
+        p.box(x, 10.3, 0.35, 1.4, 0.4, 1.3, "concrete_dark")
+        p.box(x, 10.68, 0.35, 0.55, 0.36, 0.55, "lamp")
+        for i in range(6):  # výstražné pruhy
+            p.box(x, 1.45 + i * 0.5, 1.12, 1.5, 0.5, 0.08, "trim" if i % 2 == 0 else "white")
+        p.box(x, 6.3, 1.1, 0.26, 3.4, 0.1, "lamp")
+    p.box(0, 11.05, 0.2, 23.0, 0.45, 1.2, "concrete_dark")
+    p.box(0, 11.4, 0.2, 23.4, 0.28, 1.5, "concrete_light")
+    for i in range(-5, 6):
+        p.box(i * 2.0, 10.66, 0.55, 0.5, 0.36, 0.5, "concrete")
+    return p.finish("tunnel_portal", 30.0)
+
+
+def octagon(y, hx, hz, cut=0.3):
+    cx, cz = hx * (1 - cut), hz * (1 - cut)
+    return [(x, y, z) for x, z in ((hx, -cz), (hx, cz), (cx, hz), (-cx, hz),
+                                    (-hx, cz), (-hx, -cz), (-cx, -hz), (cx, -hz))]
+
+
+def pier_shaft():
+    """Dřík pilíře výšky 1 m (hra roztáhne v Y); X = podél trati."""
+    p = Part()
+    p.solid([octagon(0.0, 1.25, 1.05), octagon(1.0, 1.0, 0.85)], "concrete")
+    for sd in (-1, 1):  # svislé drážky
+        p.solid([[(x, 0.0, sd * z) for x, z in ((-0.3, 0.9), (0.3, 0.9), (0.3, 1.09), (-0.3, 1.09))],
+                 [(x, 1.0, sd * z) for x, z in ((-0.24, 0.72), (0.24, 0.72), (0.24, 0.89), (-0.24, 0.89))]],
+                "concrete_dark")
+    return p.finish("pier_shaft", 30.0)
+
+
+def pier_cap():
+    """Hlavice pod mostovkou; horní plocha v y = 0."""
+    p = Part()
+    p.solid([octagon(-1.1, 1.05, 0.9), octagon(-0.4, 1.55, 1.38), octagon(0.0, 1.55, 1.38)],
+            lambda i, j: "concrete_light" if i == 1 else "concrete")
+    p.box(0, -1.16, 0, 2.3, 0.14, 2.0, "concrete_dark")
+    return p.finish("pier_cap", 30.0)
+
+
+def pier_base():
+    """Patka pilíře; spodní plocha v y = 0."""
+    p = Part()
+    p.solid([octagon(0.0, 1.9, 1.65), octagon(0.45, 1.85, 1.6), octagon(0.95, 1.3, 1.1)], "concrete_dark")
+    return p.finish("pier_base", 30.0)
+
+
+def pier_beam():
+    """Příčník mezi pilíři: délka 1 m podél Z (hra roztáhne), horní plocha v y = 0."""
+    p = Part()
+    p.box(0, -0.45, 0, 1.3, 0.9, 1.0, "concrete")
+    p.box(0, -0.98, 0, 0.9, 0.16, 1.0, "concrete_dark")
+    return p.finish("pier_beam", 30.0)
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    objs = (pillar(), beam_segment(), sign(), lights(), stand(), beam_segment(False, "truss"))
+    objs = (pillar(), beam_segment(), sign(), lights(), stand(), beam_segment(False, "truss"),
+            tunnel_portal(), pier_shaft(), pier_cap(), pier_base(), pier_beam())
     for ob in objs:
         print("TRIS", ob.name, sum(len(f.vertices) - 2 for f in ob.data.polygons))
     bpy.ops.export_scene.gltf(filepath=os.path.join(ROOT, "resources", "models", "track.glb"), export_format="GLB",

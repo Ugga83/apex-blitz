@@ -952,8 +952,7 @@ func _build_sky() -> void:
 		Scenery3D.obox(mass, mid + Vector3.UP * lvl, dir, perp, 900.0, 3.0, 18.0, 1.0,
 			Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
 		for q in range(-4, 5, 2):
-			Scenery3D.obox(mass, mid + dir * (q * 100.0) + Vector3.UP * SKY_FLOOR, dir, perp, 7.0, lvl - SKY_FLOOR, 7.0, 0.8,
-				Scenery3D.CONCRETE_DARK, Scenery3D.CONCRETE)
+			_add_pier(mass, mid + dir * (q * 100.0) + Vector3.UP * SKY_FLOOR, dir, lvl - SKY_FLOOR - 1.5, false, 3.5)
 	_commit_toon(mass)
 
 
@@ -1860,12 +1859,34 @@ func _build_pillars(st: SurfaceTool) -> void:
 		var base := _p(i, 0.0, 0.0)
 		base.y = SKY_FLOOR if sky else -0.1
 		var height := h - DECK_THICKNESS + 0.1 - (SKY_FLOOR if sky else 0.0)
-		# Dvojice pilířů + příčník (ocelová konstrukce pod mostovkou).
-		for s: float in [-1.0, 1.0]:
-			# Pilíře stojí pod krajnicemi mostovky, ne uprostřed vozovky.
-			var pb := base + n3 * s * (deck_half * PX_TO_M - 1.5)
-			Scenery3D.obox(st, pb, t3, n3, 2.6, height, 2.2, 0.8, Scenery3D.CONCRETE_DARK,
-				Scenery3D.CONCRETE)
+		# Dvojice pilířů + příčník pod mostovkou. Pilíře stojí pod krajnicemi, ne uprostřed vozovky.
+		var off := deck_half * PX_TO_M - 1.5
+		for side: float in [-1.0, 1.0]:
+			_add_pier(st, base + n3 * side * off, t3, height, not sky)
+		var top := base + Vector3.UP * height
+		_add_model(st, "pier_beam", Transform3D(Basis(t3, Vector3.UP, t3.cross(Vector3.UP)) *
+			Basis.from_scale(Vector3(1.0, 1.0, off * 2.0)), top), _concrete_colors(Color.WHITE))
+
+
+## Pilíř z modelů: patka, dřík roztažený na výšku a hlavice (ta se neroztahuje). `foot` = bod na zemi,
+## `along` = směr mostovky.
+func _add_pier(st: SurfaceTool, foot: Vector3, along: Vector3, height: float, footing := true,
+		width := 1.0) -> void:
+	var basis := Basis(along, Vector3.UP, along.cross(Vector3.UP))
+	var colors := _concrete_colors(Color.WHITE)
+	_add_model(st, "pier_shaft", Transform3D(basis * Basis.from_scale(Vector3(width, height, width)), foot), colors)
+	_add_model(st, "pier_cap", Transform3D(basis * Basis.from_scale(Vector3(width, 1.0, width)),
+		foot + Vector3.UP * height), colors)
+	if footing:
+		_add_model(st, "pier_base", Transform3D(basis * Basis.from_scale(Vector3(width, 1.0, width)), foot), colors)
+
+
+func _concrete_colors(lamp: Color) -> Dictionary:
+	return {
+		"concrete_light": Scenery3D.CONCRETE.lightened(0.25), "concrete": Scenery3D.CONCRETE,
+		"concrete_dark": Scenery3D.CONCRETE_DARK, "trim": Color(0.75, 0.12, 0.1),
+		"white": Color(0.85, 0.85, 0.85), "lamp": lamp,
+	}
 
 
 ## Tribuny a barevné davy na vnější straně trati (jen u země).
@@ -2432,7 +2453,6 @@ func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
 	var inner_hi := Color(0.3, 0.31, 0.36)
 	var outer := Color(0.36, 0.34, 0.33)
 	var rib := Color(0.5, 0.5, 0.56)
-	var portal := Scenery3D.CONCRETE
 	var w_in := (track.half_width + track.runoff_width) + 12.0   # px (vnitřní poloosa)
 	var w_out := w_in + 14.0
 	var h_in := 8.5
@@ -2488,11 +2508,12 @@ func _build_tunnels(st: SurfaceTool, neon: SurfaceTool) -> void:
 			var tdir := Vector3(_tan[end_i].x, 0.0, _tan[end_i].y)
 			if end_i == idx[0]:
 				tdir = -tdir
+			# Model: +Z ven z tunelu, vnitřní poloosa 10 m a výška 8,5 m.
+			var face := Basis(Vector3.UP.cross(tdir), Vector3.UP, tdir) * Basis.from_scale(Vector3(w_in * PX_TO_M / 10.0, h_in / 8.5, 1.0))
+			_add_model(st, "tunnel_portal", Transform3D(face, _p(end_i, 0.0, 0.0)), _concrete_colors(lamp), neon)
 			for s in seg:
 				var a0 := PI * s / seg
 				var a1 := PI * (s + 1) / seg
-				Scenery3D.quad(st, _tun_pt(end_i, a0, w_in, h_in), _tun_pt(end_i, a1, w_in, h_in),
-					_tun_pt(end_i, a0, w_out, h_out), _tun_pt(end_i, a1, w_out, h_out), tdir, portal, portal)
 				Scenery3D.quad(neon, _tun_pt(end_i, a0, w_in - 3.0, h_in - 0.3) + tdir * 0.05,
 					_tun_pt(end_i, a1, w_in - 3.0, h_in - 0.3) + tdir * 0.05,
 					_tun_pt(end_i, a0, w_in - 8.0, h_in - 0.8) + tdir * 0.05,

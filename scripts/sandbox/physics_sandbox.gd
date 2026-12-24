@@ -227,7 +227,7 @@ func _refresh_target() -> void:
 
 ## Modifikátor denní výzvy, který se dá nastavit předem (ostatní se projeví za jízdy).
 func _apply_modifier() -> void:
-	car.vehicle3d.grip_scale = 0.75 if _mod == "slippery" else 1.0
+	car.vehicle3d.grip_scale = 0.55 if _mod == "slippery" else 1.0
 
 
 func _on_ghost_toggled(on: bool) -> void:

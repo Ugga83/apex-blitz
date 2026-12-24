@@ -12,7 +12,7 @@ const TRACKS := ["canyon_run", "undersea_run", "neon_run"]
 const MODS := [
 	{"id": "turbo", "name": "Turbo", "desc": "Nitro táhne dvakrát silněji"},
 	{"id": "no_nitro", "name": "Bez nitra", "desc": "Zrychlovače ani drift nitro nedají"},
-	{"id": "slippery", "name": "Kluzký asfalt", "desc": "Auto má o čtvrtinu menší grip"},
+	{"id": "slippery", "name": "Kluzký asfalt", "desc": "Auto má skoro o polovinu menší grip"},
 	{"id": "clean", "name": "Čistá jízda", "desc": "Tvrdší náraz = +1 s k času"},
 ]
 

@@ -59,6 +59,7 @@ var _records: Records
 var _challenge := false
 var _tournament := false
 var _duel := false
+var _cup := false
 var _mod := ""
 var _last_pen_ms := 0
 ## Snímky, ve kterých padl trest +1 s (aktuální jízda a jízda ducha) – pro mezičasy.
@@ -104,7 +105,8 @@ func _ready() -> void:
 	race_hud.menu_requested.connect(_to_menu)
 	race_hud.pause_requested.connect(func() -> void: _pause.open())
 	_pause = PauseMenu.new()
-	_pause.duel = GameSettings.tournament_id != "" and GameSettings.tournament_k >= 0
+	_pause.cup = GameSettings.tournament_id != "" and GameSettings.tournament_cup
+	_pause.duel = GameSettings.tournament_id != "" and (GameSettings.tournament_k >= 0 or GameSettings.tournament_cup)
 	add_child(_pause)
 	_pause.restart_requested.connect(func() -> void: _restart_pending = true)
 	_pause.menu_requested.connect(_to_menu)
@@ -142,6 +144,7 @@ func _ready() -> void:
 	_challenge = _mod != ""
 	_tournament = GameSettings.tournament_id != "" and not _challenge
 	_duel = _tournament and GameSettings.tournament_k >= 0
+	_cup = _tournament and GameSettings.tournament_cup
 	if _duel:
 		_ghost_on = false  # v zápase se nejede proti vlastnímu duchovi
 	_record_key = track.track_id if not _challenge else "%s_%s" % [track.track_id, _mod]
@@ -169,8 +172,12 @@ func _ready() -> void:
 		_apply_modifier()
 	hud.set_ghost_state(_ghost_on)
 	hud.ghost_toggled.connect(_on_ghost_toggled)
-	hud.set_duel_mode(_duel)
+	hud.set_duel_mode(_duel or _cup, _cup)  # pohár nemá restart, ducha ale ano
 	race_hud.duel = _duel
+	race_hud.cup = _cup
+	if _cup:
+		Tournament.cup_ghost(track.track_id, _set_rival)
+		Tournament.cup_sent.connect(_on_cup_sent)
 	race_hud.next_requested.connect(_duel_next)
 	Tournament.updated.connect(_refresh_duel_info)
 	_records = Records.new(track.track_id, _challenge, _tournament)
@@ -179,8 +186,8 @@ func _ready() -> void:
 	race_hud.car = car
 	race_hud.track = track
 	race_hud.track_name = TrackLayouts.info(track.track_id)["name"]
-	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else (("JÍZDA %d/5" % (GameSettings.tournament_k + 1) if _duel else "Turnaj") if _tournament else "")
-	race_hud.mod_label = "TURNAJ" if _tournament else "VÝZVA"
+	race_hud.mod_name = String(Challenge.mod_info(_mod)["name"]) if _challenge else (("JÍZDA %d/5" % (GameSettings.tournament_k + 1) if _duel else "POKUS %d/5" % GameSettings.tournament_try if _cup else "Turnaj") if _tournament else "")
+	race_hud.mod_label = "POHÁR" if _cup else "TURNAJ" if _tournament else "VÝZVA"
 	_refresh_target()
 	race_hud.track_length_m = track.get_length() * 0.1
 	if get_tree().current_scene == self:  # nástroje (snímky, testy) scénu vkládají jinam
@@ -191,16 +198,18 @@ func _ready() -> void:
 
 ## Stáhne zlatého ducha rekordu z Hall of Fame; bez internetu nebo když rekord ducha nemá, zůstane jen vlastní duch.
 func _load_rival(kind: String) -> void:
-	RaceDb.fetch_ghost(track.track_id, kind, func(g: Dictionary) -> void:
-		if not is_inside_tree():
-			return
-		if g.is_empty():
-			return
-		_rival.set_frames(g["pos"], g["head"], g["prog"], g["stride"])
-		race_hud.rival_name = g["name"]
-		race_hud.rival_time = g["time"]
-		_rival.show_frame(maxi(_rec_pos.size() - 1, 0))
-		_refresh_target())
+	RaceDb.fetch_ghost(track.track_id, kind, _set_rival)
+
+
+## Duch soupeře (rekord tratě, v poháru vedoucí na trati).
+func _set_rival(g: Dictionary) -> void:
+	if not is_inside_tree() or g.is_empty():
+		return
+	_rival.set_frames(g["pos"], g["head"], g["prog"], g["stride"])
+	race_hud.rival_name = g["name"]
+	race_hud.rival_time = g["time"]
+	_rival.show_frame(maxi(_rec_pos.size() - 1, 0))
+	_refresh_target()
 
 
 ## Nastaví cíl další medaile: údaj v HUD a (pro bronz a stříbro) cílového ducha, tj. ducha rekordu
@@ -314,7 +323,7 @@ func _physics_process(dt: float) -> void:
 	# Rodič se zpracuje před autem => reset proběhne před dalším krokem simulace.
 	if _restart_pending or Input.is_action_just_pressed(&"restart"):
 		_restart_pending = false
-		if not _duel:  # v zápase restart neexistuje
+		if not _duel and not _cup:  # v zápase ani v poháru restart neexistuje
 			_restart()
 	if _finished:
 		return
@@ -429,7 +438,7 @@ func _finish() -> void:
 	if _challenge:
 		race_hud.reward = Progress.award_challenge(_records.challenge_result)
 	elif _tournament:
-		race_hud.reward = {}  # turnaj zatím bez odměn
+		race_hud.reward = {}  # XP za turnaj až po jeho konci
 	else:
 		race_hud.reward = Progress.award_race(track.track_id, t, new_record, _clean and not _tournament)
 		_refresh_target()
@@ -441,6 +450,11 @@ func _finish() -> void:
 	race_hud.best_time = _best_time
 	race_hud.new_record = new_record
 	race_hud.finished = true
+
+
+## Po odeslání jízdy poháru: hlášení chyby na obrazovce v cíli.
+func _on_cup_sent(error: String) -> void:
+	race_hud.cup_error = error
 
 
 ## Po odeslání jízdy: stav zápasu pro obrazovku v cíli a tlačítko další jízdy.
@@ -461,7 +475,10 @@ func _refresh_duel_info() -> void:
 
 ## Další jízda v zápase: server zapíše její začátek (a trať), pak se načte závod znovu.
 func _duel_next() -> void:
-	Tournament.duel_begin(get_tree())
+	if _cup:
+		Tournament.cup_begin(get_tree(), track.track_id)
+	else:
+		Tournament.duel_begin(get_tree())
 
 
 func _save_ghost() -> void:

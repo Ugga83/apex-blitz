@@ -6,6 +6,7 @@ extends CanvasLayer
 signal restart_requested
 ## Zápas v turnaji: restart neexistuje a opuštění jízdy se počítá jako prohra.
 var duel := false
+var cup := false
 signal menu_requested
 
 var _root: Control
@@ -50,7 +51,7 @@ func _ready() -> void:
 	settings.pressed.connect(_show_settings.bind(true))
 	box.add_child(settings)
 	if duel:
-		box.add_child(UiKit.label("Opuštěním jízdy ji prohraješ.", 18, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(UiKit.label("Rozjetý pokus se i tak počítá." if cup else "Opuštěním jízdy ji prohraješ.", 18, UiKit.ORANGE, HORIZONTAL_ALIGNMENT_CENTER))
 	var menu := UiKit.button("Hlavní menu", 24)
 	menu.pressed.connect(func() -> void:
 		get_tree().paused = false

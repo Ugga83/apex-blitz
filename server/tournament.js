@@ -1,5 +1,6 @@
 import { weeklyOf } from "./season.js";
 import { sendPush } from "./push.js";
+import { cupTracks, cupStandings, cupTries, cupStart, cupRun, cupGhost, cupReminders, CUP_PLAYERS, CUP_DAYS } from "./cup.js";
 import { allDone, duelView, loadMatches, myMatch, startDuel, currentRound, trackFor, roundCount, standings as duelStandings, STALE_S, MAX_RACES } from "./duel.js";
 
 // Soukromé asynchronní turnaje: tabulka „každý s každým“ se počítá z nejlepších časů hráčů na tratích.
@@ -66,6 +67,7 @@ async function load(env, id) {
     const matches = t.status === "running" ? await loadMatches(env, t, now) : [];
     return { t, players, runs: [], tracks, closed: closed || allDone(matches), rows: [], matrix: {}, matches, now };
   }
+  if (t.kind === "cup") return { t, players, runs, tracks, closed, rows: cupStandings(players, runs, tracks), matrix: {}, now };
   return { t, players, runs, tracks, closed, ...standings(players, runs, tracks, closed) };
 }
 
@@ -75,11 +77,19 @@ const view = (d, me) => {
     owner: d.players.find((p) => p.id === d.t.owner)?.name || "", owner_id: d.t.owner,
     joined: !!me && d.players.some((p) => p.id === me.id), me: me ? me.id : null, rows: d.rows, matrix: d.matrix,
   };
+  if (d.t.kind === "cup") return { ...base, kind: "cup", finished: d.closed, players: d.players };
   if (d.t.kind !== "duel") return { ...base, kind: "league" };
   if (d.t.status !== "running") return { ...base, kind: "duel", status: "open", rounds: roundCount(Math.max(d.players.length, 2)),
     round_days: d.t.round_days, players: d.players, rows: [], mine: [], results: [] };
   return duelView({ ...base, players: d.players }, d.t, d.players, d.matches, me, d.now);
 };
+
+// `view` + u poháru moje spotřebované pokusy na tratích.
+async function viewFor(env, d, user) {
+  const v = view(d, user);
+  if (user && d.t.kind === "cup") v.my_tries = await cupTries(env, d.t.id, user.id);
+  return v;
+}
 
 // Lobby turnaje zápasů je plné (připojil se poslední hráč) → turnaj se sám zahájí a ostatním přijde oznámení.
 // Volá se po připojení hráče (kód i přijatá pozvánka). `h.wait` = ctx.waitUntil pro odeslání push.
@@ -108,6 +118,7 @@ function notifyStart(env, d, h, exceptId) {
 // Oznámení z pravidelné úlohy (cron): začátek nového kola a poslední 3 hodiny kola hráčům, kterým zbývají jízdy.
 // Opakování hlídá push_log (klíč turnaj+kolo).
 export async function tournamentReminders(env) {
+  await cupReminders(env);
   const now = Math.floor(Date.now() / 1000);
   const { results: ts } = await env.DB.prepare(
     "SELECT id, name, tracks, round_days, start_ts, end_ts FROM tournaments WHERE kind = 'duel' AND status = 'running' AND end_ts > ?"
@@ -140,6 +151,24 @@ export async function tournamentReminders(env) {
 const REACTIONS = ["GG!", "Díky za zápas!", "Chci odvetu!"];
 const rand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 
+// Nový pohár; vrací kód, null = zakladatel už jich má 5 běžících, "" = nepodařilo se vybrat kód.
+async function createCup(env, user, name, days, now) {
+  const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE owner = ? AND end_ts > ?").bind(user.id, now).first("n");
+  if (own >= 5) return null;
+  let id = "";
+  for (let i = 0; i < 8 && !id; i++) {
+    const c = newCode();
+    if (!(await env.DB.prepare("SELECT id FROM tournaments WHERE id = ?").bind(c).first())) id = c;
+  }
+  if (!id) return "";
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO tournaments (id, name, owner, tracks, max_players, created, end_ts, kind, status, round_days) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, name, user.id, JSON.stringify(cupTracks()), CUP_PLAYERS, now, now + days * 86400, "cup", "running", 0),
+    env.DB.prepare("INSERT INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now),
+  ]);
+  return id;
+}
+
 // h = { json, user, checkRun, cleanGhost, TRACKS, wait }
 export async function handleTournament(req, env, url, h) {
   const { json } = h;
@@ -149,7 +178,7 @@ export async function handleTournament(req, env, url, h) {
     const id = (url.searchParams.get("id") || "").toUpperCase();
     const d = await load(env, id);
     if (!d) return json({ error: "not_found" }, 404);
-    const v = view(d, user);
+    const v = await viewFor(env, d, user);
     // Zakladatel v lobby vidí, komu poslal pozvánku a kdo na ni ještě neodpověděl.
     if (user && d.t.owner === user.id && d.t.kind === "duel" && d.t.status === "open") {
       const { results } = await env.DB.prepare(
@@ -179,7 +208,8 @@ export async function handleTournament(req, env, url, h) {
       }
       if (out.finished && !(r.kind === "duel" && r.status !== "running")) {
         d = d || await load(env, r.id);
-        const list = r.kind === "duel" ? duelStandings(d.players, d.matches) : d.rows;
+        const list = r.kind === "duel" ? duelStandings(d.players, d.matches)
+          : r.kind === "cup" ? d.rows.filter((x) => Object.keys(x.times).length) : d.rows;
         out.rank = list.find((x) => x.id === user.id)?.rank ?? null;
       }
       rows.push(out);
@@ -223,7 +253,31 @@ export async function handleTournament(req, env, url, h) {
         if (down2) out.comeback++;
       }
     }
+    const { results: cups } = await env.DB.prepare(
+      "SELECT t.id AS id FROM tournaments t JOIN tournament_players p ON p.tid = t.id " +
+      "WHERE p.user_id = ? AND t.kind = 'cup' AND t.end_ts <= ? ORDER BY t.end_ts DESC LIMIT 60"
+    ).bind(user.id, nowS).all();
+    for (const c of cups) {
+      const d = await load(env, c.id);
+      const rode = d.rows.filter((r) => Object.keys(r.times).length);
+      const me = rode.find((r) => r.id === user.id);
+      if (!me || rode.length < 2) continue;  // pohár bez soupeře se nepočítá
+      out.played++;
+      if (me.rank <= 3) out.podiums++;
+      if (d.t.owner === user.id && rode.length >= 4) out.founded++;
+      if (me.rank !== 1) continue;
+      out.won++;
+      if (me.wins === d.tracks.length) out.unbeaten++;
+      if (me.wins === 0) out.comeback++;
+    }
     return json(out);
+  }
+  // Duch vedoucího na trati poháru.
+  if (path === "/api/tournament/ghost" && req.method === "GET") {
+    const id = (url.searchParams.get("id") || "").toUpperCase();
+    const mine = await env.DB.prepare("SELECT 1 AS x FROM tournament_players WHERE tid = ? AND user_id = ?").bind(id, user.id).first();
+    if (!mine) return json({ error: "not_member" }, 403);
+    return json(await cupGhost(env, id, url.searchParams.get("track") || ""));
   }
   if (req.method !== "POST") return json({ error: "method" }, 405);
   let b;
@@ -237,6 +291,14 @@ export async function handleTournament(req, env, url, h) {
     const days = Math.max(1, Math.min(30, parseInt(b.days, 10) || 7));
     const roundDays = Math.max(1, Math.min(7, parseInt(b.round_days, 10) || 2));
     const name = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 24) || "Turnaj";
+    if (b.kind === "cup") {
+      const cupDays = CUP_DAYS.includes(parseInt(b.days, 10)) ? parseInt(b.days, 10) : 3;
+      const nid = await createCup(env, user, name === "Turnaj" ? "Pohár" : name, cupDays, now);
+      if (!nid) return json({ error: nid === null ? "too_many" : "code" }, nid === null ? 429 : 500);
+      const v = view(await load(env, nid), user);
+      v.my_tries = {};
+      return json(v);
+    }
     if (!tracks.length) return json({ error: "tracks" }, 400);
     const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE owner = ? AND end_ts > ?").bind(user.id, now).first("n");
     if (own >= 5) return json({ error: "too_many" }, 429);
@@ -261,12 +323,27 @@ export async function handleTournament(req, env, url, h) {
   if (!d) return json({ error: "not_found" }, 404);
 
   if (path === "/api/tournament/join") {
-    if (d.players.some((p) => p.id === user.id)) return json(view(d, user));
+    if (d.players.some((p) => p.id === user.id)) return json(await viewFor(env, d, user));
     if (d.closed || (d.t.kind === "duel" && d.t.status !== "open")) return json({ error: "closed" }, 409);
     if (d.players.length >= d.t.max_players) return json({ error: "full" }, 409);
     await env.DB.prepare("INSERT OR IGNORE INTO tournament_players (tid, user_id, joined) VALUES (?,?,?)").bind(id, user.id, now).run();
     await autoStartIfFull(env, id, h, user.id);
-    return json(view(await load(env, id), user));
+    return json(await viewFor(env, await load(env, id), user));
+  }
+
+  if (path === "/api/tournament/cup/start" || path === "/api/tournament/cup/run") {
+    if (d.t.kind !== "cup") return json({ error: "invalid" }, 400);
+    if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
+    if (path.endsWith("/start")) {
+      const track = String(b.track || "");
+      if (d.closed) return json({ error: "closed" }, 409);
+      if (!d.tracks.includes(track)) return json({ error: "invalid" }, 400);
+      const used = await cupStart(env, id, user.id, track, now);
+      return used ? json({ used, track }) : json({ error: "no_tries" }, 409);
+    }
+    const r = await cupRun(env, d, user, b, h, now);
+    if (r.error) return json({ error: r.error, reason: r.reason }, r.status);
+    return json(await viewFor(env, await load(env, id), user));
   }
 
   // Připravenost v lobby (informace pro zakladatele, kdo je připraven).
@@ -298,6 +375,22 @@ export async function handleTournament(req, env, url, h) {
 
   // Odveta: nový turnaj téhož formátu s novými náhodnými tratěmi, ostatním hráčům přijde pozvánka.
   if (path === "/api/tournament/rematch") {
+    if (d.t.kind === "cup") {
+      if (!d.closed) return json({ error: "closed" }, 409);
+      if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
+      const days = CUP_DAYS.find((x) => x * 86400 >= d.t.end_ts - d.t.created) || 7;
+      const name = (d.t.name.replace(/ – odveta$/, "") + " – odveta").slice(0, 24);
+      const nid = await createCup(env, user, name, days, now);
+      if (!nid) return json({ error: nid === null ? "too_many" : "code" }, nid === null ? 429 : 500);
+      for (const p of d.players) {
+        if (p.id === user.id) continue;
+        await env.DB.prepare("INSERT OR IGNORE INTO tournament_invites (tid, to_id, from_id, ts) VALUES (?,?,?,?)").bind(nid, p.id, user.id, now).run();
+        if (h.wait) h.wait(sendPush(env, p.id, "Apex Blitz", `${user.name} zve na odvetu: ${name}.`, "invite:" + nid, 3600));
+      }
+      const v = view(await load(env, nid), user);
+      v.my_tries = {};
+      return json(v);
+    }
     if (d.t.kind !== "duel" || !d.closed || d.t.status !== "running") return json({ error: "closed" }, 409);
     if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);
     const own = await env.DB.prepare("SELECT COUNT(*) AS n FROM tournaments WHERE owner = ? AND end_ts > ?").bind(user.id, now).first("n");
@@ -338,6 +431,8 @@ export async function handleTournament(req, env, url, h) {
       env.DB.prepare("DELETE FROM duel_runs WHERE tid = ?").bind(id),
       env.DB.prepare("DELETE FROM duel_matches WHERE tid = ?").bind(id),
       env.DB.prepare("DELETE FROM tournament_runs WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM cup_attempts WHERE tid = ?").bind(id),
+      env.DB.prepare("DELETE FROM cup_ghosts WHERE tid = ?").bind(id),
       env.DB.prepare("DELETE FROM tournament_invites WHERE tid = ?").bind(id),
       env.DB.prepare("DELETE FROM tournament_players WHERE tid = ?").bind(id),
       env.DB.prepare("DELETE FROM tournaments WHERE id = ?").bind(id),
@@ -398,7 +493,7 @@ export async function handleTournament(req, env, url, h) {
   }
 
   if (path === "/api/tournament/run") {
-    if (d.t.kind === "duel") return json({ error: "invalid" }, 400);
+    if (d.t.kind !== "league") return json({ error: "invalid" }, 400);  // pohár jede přes cup/start a cup/run
     const track = String(b.track || "");
     const time = Number(b.time);
     if (!d.players.some((p) => p.id === user.id)) return json({ error: "not_member" }, 403);

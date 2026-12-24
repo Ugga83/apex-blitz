@@ -42,9 +42,9 @@ func _ready() -> void:
 
 
 ## Zápas v turnaji: bez Restartu a bez ducha.
-func set_duel_mode(on: bool) -> void:
+func set_duel_mode(on: bool, keep_ghost := false) -> void:
 	_restart.visible = not on
-	_ghost_btn.visible = not on
+	_ghost_btn.visible = not on or keep_ghost
 
 
 func set_ghost_state(on: bool) -> void:

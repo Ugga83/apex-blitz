@@ -1,6 +1,7 @@
 extends Node
-## Soukromé asynchronní turnaje (pozvánkový kód): každý hráč odjede svůj čas na každé trati v okně
-## a server z nich spočítá tabulku „každý s každým“ (viz server/tournament.js). Vyžaduje účet.
+## Soukromé asynchronní turnaje (pozvánkový kód), vyžadují účet. Zakládá se jen **Pohár** (`kind = "cup"`,
+## server/cup.js): 3 tratě, 5 pokusů na trať, body za pořadí, tabulka vidět průběžně. Starší formáty
+## (`duel` = zápasy, `league` = časovka) jdou dohrát, viz server/tournament.js.
 ## `current` = poslední načtený turnaj: {id, name, tracks, max_players, end_ts, closed, owner, joined, me,
 ## rows: [{id, name, color, points, w, d, l, rank, times{track: čas}, total}], matrix{a: {b: "W"/"L"/"D"/null}}}.
 
@@ -8,6 +9,11 @@ signal updated
 signal mine_updated
 signal failed(message: String)
 signal xp_gained(text: String)
+## Výsledek odeslání jízdy poháru (pro obrazovku v cíli): "" = zapsáno, jinak text chyby.
+signal cup_sent(error: String)
+
+const CUP_TRIES := 5
+const CUP_DAYS := [1, 3, 7]
 
 ## XP za zápas: výhra / remíza / prohra; za umístění v turnaji 1. / 2. / 3. / ostatní.
 const XP_MATCH := {"W": 60, "D": 30, "L": 20}
@@ -69,6 +75,9 @@ static func error_text(code: int, data: Variant) -> String:
 		"bye": return "V tomto kole máš volno."
 		"match_done": return "Zápas už je rozhodnutý."
 		"already_started": return "Tato jízda už začala (restart neexistuje)."
+		"no_tries": return "Na téhle trati už nemáš žádný pokus."
+		"no_attempt": return "Tenhle pokus už byl započítán."
+		"ghost_required": return "Server tento čas odmítl."
 	return "Server není dostupný." if code == 0 else "Chyba serveru (%d)." % code
 
 
@@ -87,7 +96,11 @@ func _apply(code: int, data: Variant) -> bool:
 ## `quiet` = automatické obnovení: bez hlášení chyb a bez překreslení, když se data nezměnila.
 ## Vyplatí XP za dohrané zápasy a za konečné umístění (každé jen jednou na zařízení).
 func _claim_rewards() -> void:
-	if str(current.get("kind", "")) != "duel" or str(current.get("status", "")) != "running":
+	var kind := str(current.get("kind", ""))
+	if kind == "cup":
+		_claim_cup()
+		return
+	if kind != "duel" or str(current.get("status", "")) != "running":
 		return
 	var tid := str(current.get("id", ""))
 	var keys: Array = []
@@ -113,6 +126,77 @@ func _claim_rewards() -> void:
 		return
 	last_reward = r
 	xp_gained.emit("+%d XP za turnaj" % int(r.get("xp", 0)))
+
+
+## XP za konečné umístění v poháru (jen když jsem jel a měl jsem soupeře), jednou na zařízení.
+func _claim_cup() -> void:
+	var me := my_row()
+	if not bool(current.get("finished", false)) or me.is_empty() or (me.get("times", {}) as Dictionary).is_empty():
+		return
+	var rode := 0
+	for r: Dictionary in current.get("rows", []):
+		if not (r.get("times", {}) as Dictionary).is_empty():
+			rode += 1
+	var key := "t:" + str(current.get("id", ""))
+	if rode < 2 or Progress.t_claimed.has(key):
+		return
+	var rank := int(me.get("rank", 99))
+	var r := Progress.claim_tournament([key], [["%d. místo v poháru" % rank, int(XP_PLACE[rank - 1]) if rank <= 3 else XP_PLACE_OTHER]])
+	if r.is_empty():
+		return
+	last_reward = r
+	xp_gained.emit("+%d XP za pohár" % int(r.get("xp", 0)))
+
+
+func create_cup(days: int) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/create", {"kind": "cup", "days": days, "name": ""}, _apply)
+
+
+## Kolik pokusů mi na trati poháru zbývá.
+func cup_left(track: String) -> int:
+	return maxi(CUP_TRIES - int((current.get("my_tries", {}) as Dictionary).get(track, 0)), 0)
+
+
+## Spotřebuje pokus (restart v jízdě neexistuje) a spustí závod na trati poháru.
+func cup_begin(tree: SceneTree, track: String) -> void:
+	var id := str(current.get("id", ""))
+	_call(HTTPClient.METHOD_POST, BASE + "/cup/start", {"id": id, "track": track}, func(code: int, data: Variant) -> void:
+		if code == 200 and data is Dictionary and data.has("used"):
+			var tries: Dictionary = current.get("my_tries", {})
+			tries[track] = int(data["used"])
+			current["my_tries"] = tries
+			GameSettings.challenge_mod = ""
+			GameSettings.tournament_id = id
+			GameSettings.tournament_track = track
+			GameSettings.tournament_k = -1
+			GameSettings.tournament_cup = true
+			GameSettings.tournament_try = int(data["used"])
+			tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")
+		else:
+			var msg := error_text(code, data)
+			failed.emit(msg)
+			cup_sent.emit(msg))
+
+
+## Odešle čas rozjetého pokusu (ghost = GhostCar3D.encode, server ho vyžaduje).
+func cup_submit(track: String, time: float, ghost: String) -> void:
+	_call(HTTPClient.METHOD_POST, BASE + "/cup/run", {"id": current.get("id", ""), "track": track, "time": time, "ghost": ghost},
+		func(code: int, data: Variant) -> void:
+			var ok := _apply(code, data)
+			cup_sent.emit("" if ok else error_text(code, data)))
+
+
+## Duch vedoucího na trati: done.call({"pos","head","prog","stride","name","time"}) nebo prázdný slovník.
+func cup_ghost(track: String, done: Callable) -> void:
+	var url := "%s/ghost?id=%s&track=%s" % [BASE, str(current.get("id", "")).uri_encode(), track.uri_encode()]
+	_call(HTTPClient.METHOD_GET, url, null, func(code: int, data: Variant) -> void:
+		var g := {}
+		if code == 200 and data is Dictionary and data.get("ghost") is String:
+			g = GhostCar3D.decode(data["ghost"])
+			if not g.is_empty():
+				g["name"] = str(data.get("name", ""))
+				g["time"] = float(data.get("time", 0.0))
+		done.call(g))
 
 
 func fetch(id: String, quiet := false) -> void:
@@ -196,6 +280,7 @@ func duel_begin(tree: SceneTree) -> void:
 		if code == 200 and data is Dictionary and data.has("k"):
 			GameSettings.challenge_mod = ""
 			GameSettings.tournament_id = str(current.get("id", ""))
+			GameSettings.tournament_cup = false
 			GameSettings.tournament_track = str(data["track"])
 			GameSettings.tournament_k = int(data["k"])
 			tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")
@@ -267,6 +352,7 @@ static func left_text(sec: int) -> String:
 func start_race(tree: SceneTree, track: String) -> void:
 	GameSettings.challenge_mod = ""
 	GameSettings.tournament_id = str(current.get("id", ""))
+	GameSettings.tournament_cup = false
 	GameSettings.tournament_track = track
 	GameSettings.tournament_k = -1
 	tree.change_scene_to_file("res://scenes/sandbox/physics_sandbox.tscn")

@@ -55,6 +55,13 @@ func _ready() -> void:
 	await _page("tournament", "t_running")
 	Tournament.current = _duel("finished")
 	await _page("tournament", "t_finished")
+	Tournament.current = _cup(false)
+	await _page("tournament", "t_cup")
+	tp._invite_open = true
+	await _page("tournament", "t_cup_invite")
+	tp._invite_open = false
+	Tournament.current = _cup(true)
+	await _page("tournament", "t_cup_finished")
 	await _page("intro", "intro1")
 	_menu._pages["intro"]._go_style()
 	await _page("intro", "intro2")
@@ -132,6 +139,23 @@ func _fake() -> void:
 	Tournament.mine = mine
 	Achievements.tour = {"played": 12, "won": 4, "unbeaten": 1, "founded": 2, "comeback": 3, "podiums": 7, "mw": 60, "ml": 25, "md": 5, "rw": 210, "rl": 140}
 	Progress.plays = {"w2_1": 30, "w2_2": 12, "canyon_run": 5}
+
+
+func _cup(finished: bool) -> Dictionary:
+	var tracks := ["w2_0", "w5_3", "w9_6"]
+	var rows: Array = []
+	for i in 16:
+		var times := {}
+		var pts := {}
+		for k: String in tracks:
+			if i < 12:
+				times[k] = 31.0 + i * 0.7
+				pts[k] = [10, 7, 5, 3, 2][i] if i < 5 else 1
+		rows.append({"id": "u%d" % i, "name": "Hrac %d" % i, "color": "2f8cff", "points": maxi(30 - i * 4, 3) if i < 12 else 0,
+			"wins": 3 if i == 0 else 0, "times": times, "track_points": pts, "rank": i + 1})
+	return {"id": "P3BU9Z", "name": "Pohár", "kind": "cup", "tracks": tracks, "rows": rows, "players": rows, "closed": finished,
+		"finished": finished, "joined": true, "me": "u2", "owner_id": "u2", "max_players": 16, "my_tries": {"w2_0": 2, "w5_3": 5},
+		"end_ts": int(Time.get_unix_time_from_system()) + (-10 if finished else 3600 * 50)}
 
 
 func _duel(status: String) -> Dictionary:

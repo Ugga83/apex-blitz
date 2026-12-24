@@ -37,6 +37,9 @@ var mod_label := "VÝZVA"
 ## plus "wait" = čekám na server, "can_next" = je další jízda).
 var duel := false
 var duel_info: Dictionary = {}
+## Jízda v Poháru: místo „ZNOVU“ je další pokus (spotřebuje se na serveru); `cup_error` = proč se čas nezapsal.
+var cup := false
+var cup_error := ""
 var target_medal := 0
 ## Časy medailí na trati [bronz, stříbro, zlato] (0 = rekord tratě zatím neznáme).
 var medal_times: Array = [0.0, 0.0, 0.0]
@@ -89,7 +92,7 @@ func _ready() -> void:
 	_again.size = Vector2(240, 60)
 	_again.visible = false
 	_again.pressed.connect(func() -> void:
-		if duel:
+		if duel or cup:
 			next_requested.emit()
 		else:
 			restart_requested.emit())
@@ -125,6 +128,10 @@ func _process(dt: float) -> void:
 	# Tlačítko Znovu je v cílovém výsledku (okamžitě po průjezdu cílem).
 	_again.visible = finished and (not duel or bool(duel_info.get("can_next", false)))
 	_again.text = "DALŠÍ JÍZDA" if duel else "ZNOVU"
+	if cup:
+		var left := Tournament.cup_left(GameSettings.tournament_track)
+		_again.visible = finished and left > 0
+		_again.text = "DALŠÍ POKUS (%d)" % left
 	_again.position = size * 0.5 + Vector2(-120, 168)
 	_rec_btn.visible = not finished and not duel
 	_pause_btn.visible = not finished
@@ -485,7 +492,9 @@ func _draw_result(vp: Vector2) -> void:
 	if duel:
 		_draw_duel_result(c)
 	else:
-		_draw_table(Rect2(c - Vector2(190, 92), Vector2(380, 240)), _my_rank())
+		_draw_table(Rect2(c - Vector2(190, 92), Vector2(380, 215 if cup_error != "" else 240)), _my_rank())
+		if cup and cup_error != "":
+			_text(Vector2(c.x - 220.0, c.y + 152.0), cup_error, 18, ORANGE, HORIZONTAL_ALIGNMENT_CENTER, 440.0)
 
 
 ## Stav zápasu po jízdě: soupeř, skóre, výsledek právě dojeté jízdy a co dál.

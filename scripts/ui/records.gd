@@ -111,7 +111,7 @@ func _local_season() -> Array:
 ## Nadpis tabulky: „SEZÓNA 12“ u týdenní tratě, jinak „NEJLEPŠÍ ČASY“.
 func season_label() -> String:
 	if tournament:
-		return "TURNAJ"
+		return "POHÁR" if GameSettings.tournament_cup else "TURNAJ"
 	if challenge:
 		return "VÝZVA DNE"
 	var w := Season.parse(_track_id)
@@ -132,7 +132,10 @@ func add(time: float, ghost := {}) -> int:
 		var enc := ""
 		if not ghost.is_empty():
 			enc = GhostCar3D.encode(ghost["pos"], ghost["head"], ghost["prog"])
-		Tournament.submit_run(_track_id, time, enc)
+		if GameSettings.tournament_cup:
+			Tournament.cup_submit(_track_id, time, enc)
+		else:
+			Tournament.submit_run(_track_id, time, enc)
 		return -1  # pořadí přijde se serverovou tabulkou (signál Tournament.updated)
 	if challenge:
 		challenge_result = Challenge.submit(time)

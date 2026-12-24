@@ -55,6 +55,9 @@ var tournament_id := ""
 var tournament_track := ""
 ## Číslo jízdy v sérii zápasu (0–4), -1 = turnaj-časovka bez zápasů.
 var tournament_k := -1
+## Jízda v Poháru (platí jen s `tournament_id`): číslo pokusu na trati 1–5.
+var tournament_cup := false
+var tournament_try := 0
 
 
 ## Trať, která se právě pojede (výzva dne má přednost před výběrem v menu).

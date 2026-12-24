@@ -25,9 +25,9 @@ const CATALOG := [
 	{"id": "streak", "group": "Sezóna", "name": "Stálice", "desc": "týdnů v řadě s jízdou", "steps": [2, 4, 8]},
 	{"id": "played", "group": "Turnaje", "name": "Účastník", "desc": "dohraných turnajů", "steps": [1, 5, 20]},
 	{"id": "won", "group": "Turnaje", "name": "Šampion", "desc": "vyhraných turnajů", "steps": [1, 3, 10]},
-	{"id": "unbeaten", "group": "Turnaje", "name": "Neporažený", "desc": "turnaj bez prohraného zápasu", "steps": [1, 3, 5]},
+	{"id": "unbeaten", "group": "Turnaje", "name": "Neporažený", "desc": "1. místo na všech tratích poháru", "steps": [1, 3, 5]},
 	{"id": "founded", "group": "Turnaje", "name": "Zakladatel", "desc": "dohraný turnaj, který jsi založil (4+ hráči)", "steps": [1, 5, 15]},
-	{"id": "comeback", "group": "Turnaje", "name": "Obrat", "desc": "vyhraný zápas po stavu 0:2", "steps": [1, 5, 20]},
+	{"id": "comeback", "group": "Turnaje", "name": "Obrat", "desc": "vyhraný pohár bez vítězné trati", "steps": [1, 5, 20]},
 ]
 
 var counts: Dictionary = {}   ## km_m, records, boost, medals, ghost

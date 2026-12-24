@@ -44,6 +44,7 @@ const TRACK_MODELS := preload("res://resources/models/track.glb")
 const CANYON_MODELS := preload("res://resources/models/canyon.glb")
 ## Objekty ostatních prostředí (tools/blender/make_nature.py).
 const NATURE_MODELS := preload("res://resources/models/nature.glb")
+const JungleValley := preload("res://scripts/view3d/jungle_valley.gd")
 
 ## Barvy obrubníků (střídavě) podle tématu; výchozí červeno-bílá.
 const CURBS := {
@@ -954,41 +955,43 @@ func _build_jungle() -> void:
 	var trees := _new_st()
 	var rocks := _new_st()
 	var falls := _new_st()
+	# Údolí kolem trati (osa po ~10 m).
+	var path := PackedVector2Array()
+	for k in _pts.size():
+		var p := (_pts[k] + _origin) * PX_TO_M
+		if path.is_empty() or path[path.size() - 1].distance_to(p) >= 10.0:
+			path.append(p)
+	var valley := JungleValley.new(path, rng)
+	valley.build_terrain(rocks, rng)
+	valley.build_river(falls, rng)
+	valley.build_falls(falls, rng)
+	waterfall_spots = valley.spots
+	# Stromy na dně, na stěnách i na hraně údolí.
 	var lim := track.half_width + track.runoff_width + 60.0
-	for q: Vector3 in _scatter(rng, 260, lim, 2800.0):
-		_jungle_tree(trees, q, rng, rng.randf_range(18.0, 46.0))
-	var r0 := _radius + 250.0
-	for i in 20:
-		var ang := TAU * i / 20.0 + rng.randf_range(-0.06, 0.06)
-		var dist := r0 + rng.randf_range(0.0, 700.0)
-		var pos := _center + Vector3(cos(ang), 0.0, sin(ang)) * dist
-		_peak(rocks, pos, rng, rng.randf_range(140.0, 260.0), rng.randf_range(120.0, 260.0),
-			Color(0.1, 0.18, 0.12), Color(0.22, 0.4, 0.22), Color(0.4, 0.62, 0.3), 0.7)
-	# Vodopády: útesy 80–250 m od trati s pruhem vody na straně k trati, tůní a mlhou dole.
-	for q: Vector3 in _scatter(rng, 26, 450.0, 1600.0):
-		var p2 := Vector2(q.x, q.z) / PX_TO_M - _origin
-		var best := INF
-		var bp := Vector2.ZERO
-		for k in range(0, _pts.size(), 3):
-			var d := _pts[k].distance_squared_to(p2)
-			if d < best:
-				best = d
-				bp = _pts[k]
-		var toward := (bp - p2).normalized()
-		var dir := Vector3(toward.x, 0.0, toward.y)
-		var side := Vector3(-dir.z, 0.0, dir.x)
-		var w := rng.randf_range(50.0, 90.0)
-		var h := rng.randf_range(70.0, 130.0)
-		# Skála se tůní sahá ~45 m směrem k trati: od osy musí zůstat aspoň 100 m volných.
-		var q3 := q - dir * maxf(0.0, 100.0 - sqrt(best) * PX_TO_M)
-		Scenery3D.waterfall(rocks, falls, q3, dir, side, w, h * 0.8, rng)
-		waterfall_spots.append([q3, dir])
-		for k in 5:
-			var tp := q3 + dir * rng.randf_range(-10.0, 30.0) + side * (1.0 if k % 2 == 0 else -1.0) * (w * 0.6 + rng.randf_range(5.0, 40.0))
-			_jungle_tree(trees, tp, rng, rng.randf_range(14.0, 28.0))
+	for q: Vector3 in _scatter(rng, 340, lim, 2200.0):
+		var q2 := Vector2(q.x, q.z)
+		var rd := valley.road_dist(q2)
+		if absf(rd - JungleValley.RIVER_LAT) < 9.0 or _near_fall(q, 16.0):
+			continue
+		q.y = maxf(valley.height_at(q2) - 0.8, 0.0)
+		# Na strmé stěně jen nízké stromky.
+		var tall := rng.randf_range(10.0, 18.0) if q.y > 2.0 else rng.randf_range(18.0, 34.0)
+		_jungle_tree(trees, q, rng, tall)
 	_commit_toon(trees)
 	_commit_toon(rocks)
 	_commit_toon(falls)
+
+
+## True, když bod leží u proudu vodopádu.
+func _near_fall(q: Vector3, r: float) -> bool:
+	for w: Array in waterfall_spots:
+		var foot: Vector3 = w[0]
+		var dir: Vector3 = w[1]
+		var rel := Vector3(q.x - foot.x, 0.0, q.z - foot.z)
+		var along := rel.dot(-dir)  # od paty nahoru po stěně
+		if along > -20.0 and along < 70.0 and (rel + dir * along).length() < r:
+			return true
+	return false
 
 
 ## Orbital Loop: hvězdy, Země na obzoru, stanice a prstence u trati.

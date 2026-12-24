@@ -292,42 +292,64 @@ def engine():
 
 def engine_layers():
     """Motor formule po vrstvach: 4 smycky pri ruznych otackach (V6, 3 zazehy na otacku).
-    Vyfukove rezonance jsou pevne v Hz, meni se jen frekvence zazehu, takze se
-    s otackami meni i barva zvuku (ne jen vyska). Hra mezi vrstvami plynule prolina
-    a doladuje vysku (pitch_scale = skutecne otacky / otacky vrstvy).
-    Pocet zazehu je nasobek 6 => 1 s smycka je presne periodicka."""
-    r2 = np.random.default_rng(11)  # vlastni generator: ostatni zvuky se nezmeni
+    Drsny turbo V6: tlakove razy nestejnych valcu (kazdy zazeh trochu jiny) + turbulence,
+    vyfukove potrubi s odrazy, formanty a zkresleni, k tomu sani, turbo a prevodovka.
+    Rezonance jsou pevne v Hz, takze se s otackami meni i barva zvuku. Hra mezi vrstvami
+    plynule prolina a doladuje vysku (pitch_scale = skutecne otacky / otacky vrstvy).
+    Vsechno se pocita kruhove => 2 s smycka je bezesva."""
+    sec = 2
+    n = SR * sec
+    cyl_a = np.array([1.00, 0.86, 1.10, 0.92, 1.05, 0.80])
+    cyl_t = np.array([0.0, 0.055, -0.035, 0.030, -0.060, 0.020])
+    f = np.fft.rfftfreq(n, 1.0 / SR)
+    t = tt(n)
+
+    def norm(x):
+        return x / (np.std(x) or 1.0)
+
     out = []
-    for firings in (228, 348, 498, 678):
-        n = SR
-        f_rev = firings / 3.0                      # otacky klikovky v Hz (cele cislo)
-        hi = firings / 678.0                       # 0..1 jak "vysoke" otacky
-        cyl = 1.0 + 0.10 * (1.0 - 0.85 * hi) * np.array([0.0, 0.7, -0.5, 0.35, -0.8, 0.45])
-        jit = 0.25 * (1.0 - 0.8 * hi) * np.array([0.0, 0.6, -0.4, 0.3, -0.7, 0.2])
-        L = int(0.030 * SR)
-        t = np.arange(L) / SR
-        pulse = np.zeros(L)
-        for f, a, d in [(230, 0.9, 520), (520, 1.4, 560), (900, 1.2, 640), (1500, 0.8, 800),
-                        (2700, 0.5, 1000), (4600, 0.3, 1300), (7400, 0.14, 1700),
-                        (11000, 0.05, 2200)]:
-            pulse += a * np.sin(2 * np.pi * f * t + 0.5) * np.exp(-t * d)
-        pulse *= np.minimum(t / 0.00025, 1.0)
-        sig = np.zeros(n)
-        for i in range(firings):
-            c = i % 6
-            start = int(round(i * n / firings + jit[c]))
-            burst = r2.standard_normal(L) * np.exp(-t * 900) * (0.35 + 0.25 * hi)
-            add_wrap(sig, start, (pulse + burst) * cyl[c])
-        tt_ = tt(n)
-        # zakladni otacky klikovky a jeji harmonicke (tenky spodek, formule nema bas)
-        sig += (0.16 * np.sin(2 * np.pi * f_rev * tt_) + 0.09 * np.sin(2 * np.pi * 2 * f_rev * tt_)) * (1.0 - 0.9 * hi) * (228.0 / firings)
-        # sani / hybridni jednotka: syceni a hvizd v radu motoru
-        hiss = fft_filter(r2.standard_normal(n), lambda f: band(f, 2500, 9000))
-        sig += hiss / np.std(hiss) * (0.05 + 0.05 * hi) * np.std(sig)
-        sig += 0.04 * np.std(sig) * np.sin(2 * np.pi * 6 * f_rev * tt_)
-        sig -= np.mean(sig)                      # pulzy davaji stejnosmernou slozku
-        sig = sig / np.std(sig) * 0.30           # stejna hlasitost vsech vrstev
-        out.append(np.tanh(sig * 1.6) * 0.8)
+    # hlasitosti vrstev (std) jako u drivejsiho motoru, at se nemeni pomer k ostatnim zvukum
+    for i, (firings, level) in enumerate(zip((228, 348, 498, 678), (0.28, 0.30, 0.32, 0.33))):
+        r = np.random.default_rng(20 + i)  # vlastni generator: ostatni zvuky se nezmeni
+        hi = (firings - 228) / 450.0
+        total = firings * sec
+        period = n / total
+        length = int(period * 2.5) + 8
+        ph = np.arange(length) / period
+        pulse = (ph / 0.12) * np.exp(1 - ph / 0.12) - 0.35 * (ph / 0.5) * np.exp(1 - ph / 0.5)
+        exc = np.zeros(n)
+        noise_env = np.zeros(n)
+        for k in range(total):
+            c = k % 6
+            start = (k + cyl_t[c] + 0.028 * r.standard_normal()) * period
+            s0 = int(np.floor(start))
+            frac = start - s0
+            amp = cyl_a[c] * (1.0 + 0.16 * r.standard_normal())
+            idx = (s0 + np.arange(length)) % n
+            np.add.at(exc, idx, amp * (1 - frac) * pulse)
+            np.add.at(exc, (idx + 1) % n, amp * frac * pulse)
+            np.add.at(noise_env, idx, amp * np.exp(-ph / 0.22))
+        src = norm(exc) + 0.55 * norm(r.standard_normal(n) * noise_env)
+        # potrubi (odraz na konci) a formanty
+        h = np.ones(len(f), dtype=complex)
+        for tau, refl, cut in ((0.00290, 0.62, 4500), (0.00110, 0.35, 6000)):
+            h *= 1.0 / (1.0 + refl * np.exp(-2j * np.pi * f * tau) / (1.0 + 1j * f / cut))
+        form = np.full(len(f), 0.16)
+        for fc, q, g in ((220, 1.8, 0.7), (520, 2.5, 1.0), (1150, 3.0, 0.8), (2500, 3.0, 0.5)):
+            form += g / np.sqrt(1.0 + (q * (f / fc - fc / np.maximum(f, 1.0))) ** 2)
+        hp = (f / 110.0) ** 2 / (1.0 + (f / 110.0) ** 2)
+        lp = 1.0 / np.sqrt(1.0 + (f / (6000.0 * (0.8 + 0.3 * hi))) ** 6)
+        body = norm(np.fft.irfft(np.fft.rfft(src) * h * form * hp * lp, n))
+        body = norm(np.tanh(2.4 * (body + 0.25)) - np.tanh(2.4 * 0.25))
+        # sani, hvizd turba, prevodovka (cele cisla period => bez lupnuti na spoji)
+        air = np.fft.irfft(np.fft.rfft(r.standard_normal(n)) * ((f > 1800) & (f < 7000)), n)
+        air = norm(air) * (1.0 + 0.6 * np.sin(2 * np.pi * firings * t))
+        turbo_f = round((2600 + 2600 * hi) * sec) / sec
+        turbo = np.sin(2 * np.pi * turbo_f * t) + 0.4 * np.sin(2 * np.pi * turbo_f * 1.5 * t)
+        gear = np.sin(2 * np.pi * round(firings * 7 / 3.0 * sec) / sec * t)
+        x = body + 0.09 * air + 0.045 * (0.5 + hi) * turbo + 0.020 * gear
+        x = np.tanh(norm(x - x.mean()) * 0.35) * 0.95   # mekke omezeni spicek
+        out.append(x * (level / np.std(x)))
     return out
 
 

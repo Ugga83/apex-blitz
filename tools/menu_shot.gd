@@ -91,8 +91,15 @@ func _page(page: String, shot: String) -> void:
 	var msgs: Array[String] = []
 	if p.get_combined_minimum_size().y > p.size.y + 1.0:
 		msgs.append("panel přetéká: obsah %d > výška %d" % [p.get_combined_minimum_size().y, p.size.y])
-	if p.position.y + p.size.y > vs.y + 1.0:
-		msgs.append("panel mimo okno (spodek %d)" % (p.position.y + p.size.y))
+	# Hlavní menu se do výšky okna zmenšuje (`scale`), počítá se proto skutečná velikost na obrazovce.
+	var bottom := p.position.y + p.size.y * p.scale.y
+	if bottom > vs.y + 1.0:
+		msgs.append("panel mimo okno (spodek %d)" % bottom)
+	if p.scale.y < 0.999:
+		print("  %s: obsah %d px, zmenšeno na %d %%" % [shot, p.size.y, roundi(p.scale.y * 100.0)])
+		if shot == "main":
+			for c in p.get_children():
+				print("    %s %d" % [c.get_class(), (c as Control).size.y])
 	for sc in _find(p, "ScrollContainer"):
 		var s: ScrollContainer = sc
 		var content := s.get_child(0) as Control

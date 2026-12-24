@@ -140,12 +140,10 @@ func _ready() -> void:
 
 func _build_main() -> Control:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
+	# Nízké logo a těsné mezery: menu se na telefonu vejde do 720 px bez zmenšování.
+	box.add_theme_constant_override("separation", 9)
 	box.custom_minimum_size = Vector2(400, 0)
 	box.add_child(MenuLogo.new())
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 6)
-	box.add_child(gap)
 	var pick := HBoxContainer.new()
 	pick.add_theme_constant_override("separation", 8)
 	var prev := UiKit.menu_button("‹", 30, Vector2(64, 58))

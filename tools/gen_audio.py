@@ -891,6 +891,8 @@ def main():
     save("glass_creak", glass_creak_v2(0.068))
     save("sector", sector_v2(0.122))
     save("record", record_v2(0.143))
+    import gen_music  # nova hudba prepise puvodni music_race() / music_menu()
+    gen_music.main()
     print("OK ->", os.path.abspath(OUT))
 
 

@@ -2358,6 +2358,8 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 		_q(neon, pt.call(-0.8, 0.55), pt.call(-0.4, 0.55), pt.call(-0.05, 0.0), pt.call(0.35, 0.0), -t3, lamp)
 		_q(neon, pt.call(-0.05, 0.0), pt.call(0.35, 0.0), pt.call(-0.8, -0.55), pt.call(-0.4, -0.55), -t3, lamp)
 
+	_build_corner_boards(st, neon, dark)
+
 	# Tabule „x m do cíle“ na pravé straně.
 	if track.open_track:
 		for dm: int in [500, 250, 100]:
@@ -2406,6 +2408,49 @@ func _build_trackside(st: SurfaceTool, neon: SurfaceTool) -> void:
 			"arch_a": cols[0], "arch_b": cols[1], "glow_a": th_wall,
 			"stone": Scenery3D.CONCRETE_DARK, "stone_light": Scenery3D.CONCRETE,
 		}, neon)
+
+
+## Tabule 150 / 100 / 50 m před každou zatáčkou na její vnější straně: číslo, šipka směru a pruh
+## v barvě ostrosti. Vynechá se, kde by stála v předchozí zatáčce, v tunelu nebo u jiného úseku.
+func _build_corner_boards(st: SurfaceTool, neon: SurfaceTool, dark: Color) -> void:
+	var edge := track.half_width + track.runoff_width
+	var prev_to := 0.0
+	for c: Dictionary in track.corners:
+		var dir := float(c["dir"])
+		var col: Color = RaceHud.HINT_COLORS[int(c["level"]) - 1]
+		for dm: int in [150, 100, 50]:
+			var o := float(c["from"]) - dm * 10.0
+			if o < maxf(prev_to - 300.0, START_GATE_PX + 300.0) or _in_tunnel(o, 60.0):
+				continue
+			var f := _frame_at(o)
+			var t: Vector3 = f[1]
+			var nn: Vector3 = f[2]
+			var base := _at(o, -dir * (edge + 24.0), 0.0)
+			if _near_other_road(base, o, 6.0):
+				continue
+			_add_model(st, "distance_board", Transform3D(Basis(t, Vector3.UP, nn) * Basis.from_scale(Vector3(1.0, 1.3, 1.05)), base),
+				{"dark": dark, "metal_light": Color(0.4, 0.43, 0.5)})
+			var face := base - t * 0.11
+			var k := 1.5  # čitelnost ve vysoké rychlosti
+			Scenery3D.obox(neon, face + Vector3.UP * 1.82 * 1.3, t, nn, 0.04, 0.2, 3.6, 1.0, col, col)
+			# Šipka u kraje tabule blíž k trati, míří do zatáčky.
+			var cc := face + Vector3.UP * 2.6 * 1.3 + nn * dir * 1.1
+			var d3 := nn * dir
+			var pt := func(x: float, y: float) -> Vector3: return cc + d3 * x * k + Vector3.UP * y * k
+			_q(neon, pt.call(-0.35, 0.42), pt.call(-0.05, 0.42), pt.call(0.1, 0.0), pt.call(0.4, 0.0), -t, col)
+			_q(neon, pt.call(0.1, 0.0), pt.call(0.4, 0.0), pt.call(-0.35, -0.42), pt.call(-0.05, -0.42), -t, col)
+			var lb := Label3D.new()
+			lb.text = str(dm)
+			lb.font = UiKit.number_font()
+			lb.font_size = 96
+			lb.pixel_size = 0.016
+			lb.outline_size = 8
+			lb.outline_modulate = Color(0.0, 0.0, 0.05)
+			lb.double_sided = false
+			lb.position = face + Vector3.UP * 2.6 * 1.3 - nn * dir * 0.65
+			lb.basis = Basis.looking_at(t, Vector3.UP)
+			add_child(lb)
+		prev_to = float(c["to"])
 
 
 ## Objekty těsně u trati podle tématu (10–40 m za zdí): při rychlosti se míjejí a dávají pocit rychlosti

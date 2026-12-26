@@ -78,6 +78,8 @@ func _ready() -> void:
 	right.add_child(UiKit.label("HRA", 20, UiKit.DIM))
 	right.add_child(_check("Zobrazit ducha nejlepší jízdy", GameSettings.ghost_on,
 		func(on: bool) -> void: GameSettings.ghost_on = on))
+	right.add_child(_check("Minimapa", GameSettings.minimap,
+		func(on: bool) -> void: GameSettings.minimap = on))
 	right.add_child(_check("Ukazovat přátelům, že jsem online", GameSettings.show_online,
 		func(on: bool) -> void:
 			GameSettings.show_online = on

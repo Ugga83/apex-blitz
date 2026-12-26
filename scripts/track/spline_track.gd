@@ -104,6 +104,10 @@ var under_offset := -1.0
 ## Polovina délky zrychlovače (px); 50 px = 10 m dlouhý pás.
 const BOOST_HALF_PX := 50.0
 var boost_offsets := PackedFloat32Array()
+## Zatáčky (viz _find_corners) a parametry jejich hledání.
+var corners: Array = []
+const CORNER_STEP := 40.0
+const CORNER_THR := 1.0 / 3300.0
 ## Příčná poloha středu (px, + = strana normály) a poloviční šířka (px) každého zrychlovače.
 ## Celá šířka = lat 0 / half_w = polovina asfaltu; užší pásy leží na „ideální stopě“ nebo v jednom pruhu.
 var boost_lat := PackedFloat32Array()
@@ -348,50 +352,16 @@ func _place_boosts() -> void:
 	var a := half_width - curb_width
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%s|%d|%d" % [layout_id, sprint_seed, seed_value])
-	var step := 40.0
+	var step := CORNER_STEP
 	var n := int(total / step)
-	var head := PackedFloat32Array()
-	var prev := curve.sample_baked_with_rotation(0.0).get_rotation()
-	var acc := 0.0
-	for ci in n + 1:
-		var h := curve.sample_baked_with_rotation(minf(ci * step, total)).get_rotation()
-		acc += wrapf(h - prev, -PI, PI)
-		prev = h
-		head.append(acc)
-	var kap := PackedFloat32Array()
-	kap.resize(n + 1)
-	for ci in n + 1:
-		var i0 := maxi(ci - 6, 0)
-		var i1 := mini(ci + 6, n)
-		kap[ci] = (head[i1] - head[i0]) / (float(i1 - i0) * step)
-	# Zatáčky = souvislé úseky s křivostí nad prahem (R < ~330 m), spojené přes mezery do 600 px.
-	var thr := 1.0 / 3300.0
-	var corners: Array = []  # [začátek px, konec px, strana (+1 = ke straně normály)]
-	var i := 0
-	while i <= n:
-		if absf(kap[i]) <= thr:
-			i += 1
-			continue
-		var sd := signf(kap[i])
-		var j := i
-		var gap := 0
-		var k := i
-		while k <= n and gap < 15:
-			if absf(kap[k]) > thr:
-				if signf(kap[k]) != sd:
-					break
-				j = k
-				gap = 0
-			else:
-				gap += 1
-			k += 1
-		if absf(head[j] - head[i]) > 0.35:
-			corners.append([i * step, j * step, sd])
-		i = j + 1
+	var curv := _curvature()
+	var kap: PackedFloat32Array = curv[1]
+	var thr := CORNER_THR
+	var runs := _corner_runs(curv[0], kap)
 	var lo := 1500.0
 	var hi := total - 1800.0 if open_track else total
 	var cands: Array = []  # [offset, lat, half_w]
-	for c: Array in corners:
+	for c: Array in runs:
 		var r := rng.randf()
 		if r < 0.45:
 			cands.append([float(c[1]) + 360.0, 0.0, a])
@@ -435,6 +405,75 @@ func _place_boosts() -> void:
 		boost_half_w.append(c[2])
 	if boost_offsets.is_empty():
 		_place_boosts_uniform()
+
+
+## [směr (rad, rozvinutý), křivost (rad/px, + = doprava)] po CORNER_STEP px; křivost vyhlazená přes ±240 px.
+func _curvature() -> Array:
+	var total := get_length()
+	var step := CORNER_STEP
+	var n := int(total / step)
+	var head := PackedFloat32Array()
+	var prev := curve.sample_baked_with_rotation(0.0).get_rotation()
+	var acc := 0.0
+	for ci in n + 1:
+		var h := curve.sample_baked_with_rotation(minf(ci * step, total)).get_rotation()
+		acc += wrapf(h - prev, -PI, PI)
+		prev = h
+		head.append(acc)
+	var kap := PackedFloat32Array()
+	kap.resize(n + 1)
+	for ci in n + 1:
+		var i0 := maxi(ci - 6, 0)
+		var i1 := mini(ci + 6, n)
+		kap[ci] = (head[i1] - head[i0]) / (float(i1 - i0) * step)
+	return [head, kap]
+
+
+## Zatáčky = souvislé úseky s křivostí nad prahem (R < ~330 m), spojené přes mezery do 600 px.
+## Vrací [začátek px, konec px, strana (+1 = doprava)].
+func _corner_runs(head: PackedFloat32Array, kap: PackedFloat32Array) -> Array:
+	var step := CORNER_STEP
+	var n := kap.size() - 1
+	var corners: Array = []
+	var i := 0
+	while i <= n:
+		if absf(kap[i]) <= CORNER_THR:
+			i += 1
+			continue
+		var sd := signf(kap[i])
+		var j := i
+		var gap := 0
+		var k := i
+		while k <= n and gap < 15:
+			if absf(kap[k]) > CORNER_THR:
+				if signf(kap[k]) != sd:
+					break
+				j = k
+				gap = 0
+			else:
+				gap += 1
+			k += 1
+		if absf(head[j] - head[i]) > 0.35:
+			corners.append([i * step, j * step, sd])
+		i = j + 1
+	return corners
+
+
+## Zatáčky pro upozornění v HUD a tabule u trati: {from, to (px), dir (+1 doprava), level 1–3}.
+## Úroveň: 3 = ostrá (poloměr pod 60 m), 2 = střední (pod 140 m nebo dlouhá přes 100°), 1 = mírná.
+func _find_corners() -> void:
+	corners.clear()
+	var curv := _curvature()
+	var kap: PackedFloat32Array = curv[1]
+	for c: Array in _corner_runs(curv[0], kap):
+		var peak := 0.0
+		var angle := 0.0
+		for i in range(int(c[0] / CORNER_STEP), int(c[1] / CORNER_STEP) + 1):
+			peak = maxf(peak, absf(kap[i]))
+			angle += absf(kap[i]) * CORNER_STEP
+		var radius_m := 0.1 / maxf(peak, 1e-6)
+		var level := 3 if radius_m < 60.0 else 2 if radius_m < 140.0 or angle > 1.75 else 1
+		corners.append({"from": float(c[0]), "to": float(c[1]), "dir": int(c[2]), "level": level})
 
 
 ## Zpomalovače týdenních tratí (deterministicky z id): 3–6 skvrn, střídavě kluzké a drsné, vždy objízdné
@@ -555,6 +594,7 @@ func _rebuild() -> void:
 	_detect_crossing()
 	_place_boosts()
 	_place_slows()
+	_find_corners()
 	_build_visuals()
 
 

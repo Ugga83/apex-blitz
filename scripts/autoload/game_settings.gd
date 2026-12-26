@@ -21,6 +21,10 @@ var music := 0.6
 var sfx := 0.9
 var haptics := true
 var ghost_on := true
+## Pohled z kokpitu místo kamery za autem (tlačítko v závodě / klávesa C).
+var cockpit := false
+## Otáčecí minimapa v závodě.
+var minimap := true
 ## Zvolená závodní trať (id z TrackLayouts.CATALOG).
 var selected_track := Season.track_id(Season.number(), 0)
 ## Kvalita grafiky: 0 nízká, 1 střední, 2 vysoká (škála 3D, glow, korekce barev). Mobil začíná na střední.
@@ -106,6 +110,8 @@ func load_settings() -> void:
 	sfx = clampf(float(cfg.get_value("audio", "sfx", sfx)), 0.0, 1.0)
 	haptics = bool(cfg.get_value("game", "haptics", haptics))
 	ghost_on = bool(cfg.get_value("game", "ghost_on", ghost_on))
+	cockpit = bool(cfg.get_value("game", "cockpit", cockpit))
+	minimap = bool(cfg.get_value("game", "minimap", minimap))
 	selected_track = str(cfg.get_value("game", "track", selected_track))
 	selected_track = TrackLayouts.sanitize(selected_track)
 	pilot_name = str(cfg.get_value("player", "name", pilot_name)).strip_edges().left(14)
@@ -133,6 +139,8 @@ func save() -> void:
 	cfg.set_value("audio", "sfx", sfx)
 	cfg.set_value("game", "haptics", haptics)
 	cfg.set_value("game", "ghost_on", ghost_on)
+	cfg.set_value("game", "cockpit", cockpit)
+	cfg.set_value("game", "minimap", minimap)
 	cfg.set_value("game", "track", selected_track)
 	cfg.set_value("game", "onboarded", onboarded)
 	cfg.set_value("game", "push_enabled", push_enabled)

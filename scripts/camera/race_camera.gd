@@ -9,6 +9,8 @@ extends Camera3D
 const PX_TO_M := 0.1
 
 @export var target: Car
+## 3D model auta (pro pohled z kokpitu); nastaví physics_sandbox.
+var model: CarModel3D
 
 @export_group("Pozice")
 @export var distance_slow := 8.0
@@ -36,6 +38,18 @@ const PX_TO_M := 0.1
 
 ## Náklon horizontu do zatáčky (rad na rad/s rychlosti otáčení).
 @export var corner_roll := 0.012
+
+@export_group("Kokpit")
+## Oko jezdce v souřadnicích modelu (m, +X vpřed); musí sedět s tools/blender/make_cockpit.py.
+@export var cockpit_eye := Vector3(0.2, 1.07, 0.0)
+@export var cockpit_fov_slow := 66.0
+@export var cockpit_fov_fast := 76.0
+## Sklon pohledu dolů (rad), ať je vidět volant, nos a přední kola.
+@export var cockpit_tilt := 0.14
+## Kolik z náklonu karoserie přebírá horizont (0..1).
+@export_range(0.0, 1.0) var cockpit_roll := 0.5
+## Otřesy v kokpitu jsou slabší, jinak by se chvěl celý kokpit.
+@export var cockpit_shake := 0.35
 
 @export_group("Otřesy")
 @export var max_shake := 0.18
@@ -76,7 +90,9 @@ func _physics_process(dt: float) -> void:
 	_dist = lerpf(_dist, want_dist, _k(blend_sharpness, dt))
 	_height = lerpf(_height, want_height, _k(blend_sharpness, dt))
 
-	var want_fov := lerpf(fov_slow, fov_fast, smoothstep(0.0, 1.0, ratio))
+	var cockpit := _in_cockpit()
+	var want_fov := lerpf(cockpit_fov_slow if cockpit else fov_slow, cockpit_fov_fast if cockpit else fov_fast,
+		smoothstep(0.0, 1.0, ratio))
 	if s.is_braking:
 		want_fov -= brake_fov_in
 	# Nitro: krátké rozšíření záběru (pocit zrychlení).
@@ -93,8 +109,9 @@ func _physics_process(dt: float) -> void:
 	_shake = move_toward(_shake, 0.0, shake_decay * dt * max_shake)
 	# Jemné chvění při vysoké rychlosti a nitru (nikdy při stání).
 	var rumble := pow(clampf(ratio, 0.0, 1.3), 3.0) * 0.012 + _nitro_k * 0.02
-	h_offset = _rng.randf_range(-1.0, 1.0) * (_shake + rumble)
-	v_offset = _rng.randf_range(-1.0, 1.0) * (_shake + rumble)
+	var shake := (_shake + rumble) * (cockpit_shake if cockpit else 1.0)
+	h_offset = _rng.randf_range(-1.0, 1.0) * shake
+	v_offset = _rng.randf_range(-1.0, 1.0) * shake
 
 
 ## 0..1 – síla otřesu (náraz, obrubník).
@@ -111,13 +128,33 @@ func snap_to_target() -> void:
 	_height = height_slow
 	var trk := target.track as SplineTrack
 	_ground = (trk.get_height(target.get_track_sample().progress) + trk.bank_lift(target.get_track_sample().progress)) if trk != null else 0.0
-	fov = fov_slow
+	fov = cockpit_fov_slow if _in_cockpit() else fov_slow
 	_shake = 0.0
 	_nitro_k = 0.0
 	h_offset = 0.0
 	v_offset = 0.0
 	_place()
 	reset_physics_interpolation()
+
+
+## Přepnutí mezi kamerou za autem a kokpitem (bez dojezdu).
+func apply_view() -> void:
+	if model != null:
+		model.set_cockpit(_in_cockpit())
+	if not manual:
+		snap_to_target()
+
+
+func _in_cockpit() -> bool:
+	return GameSettings.cockpit and model != null
+
+
+func _place_cockpit() -> void:
+	var b := model.global_transform.basis.orthonormalized()
+	var fwd := b.x
+	var up := Vector3.UP.slerp(b.y, cockpit_roll).normalized()
+	var eye := model.global_transform * cockpit_eye
+	look_at_from_position(eye, eye + fwd * 10.0 - up * 10.0 * tan(cockpit_tilt), up)
 
 
 func _desired_yaw() -> float:
@@ -131,6 +168,10 @@ func _desired_yaw() -> float:
 
 
 func _place() -> void:
+	near = 0.04 if _in_cockpit() else 0.1
+	if _in_cockpit():
+		_place_cockpit()
+		return
 	var s := target.state
 	var car_pos := Vector3(s.position.x * PX_TO_M, _ground, s.position.y * PX_TO_M)
 	var fwd := Vector3(cos(_yaw), 0.0, sin(_yaw))

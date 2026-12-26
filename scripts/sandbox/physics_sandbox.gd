@@ -100,6 +100,9 @@ func _ready() -> void:
 		Engine.max_fps = 60
 	_apply_quality()
 	camera.target = car
+	camera.model = view.car_model
+	camera.apply_view()
+	hud.camera_toggled.connect(_toggle_camera)
 	hud.restart_requested.connect(func() -> void: _restart_pending = true)
 	race_hud.restart_requested.connect(func() -> void: _restart_pending = true)
 	race_hud.menu_requested.connect(_to_menu)
@@ -248,6 +251,13 @@ func _on_ghost_toggled(on: bool) -> void:
 	GameSettings.apply()
 
 
+func _toggle_camera() -> void:
+	GameSettings.cockpit = not GameSettings.cockpit
+	GameSettings.apply()
+	camera.apply_view()
+	hud.set_camera_state(GameSettings.cockpit)
+
+
 func _on_go_back() -> void:
 	_pause.toggle()
 
@@ -316,6 +326,9 @@ func _to_menu() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"pause"):
 		_pause.toggle()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed(&"camera") and _fly_t < 0.0:
+		_toggle_camera()
 		get_viewport().set_input_as_handled()
 
 

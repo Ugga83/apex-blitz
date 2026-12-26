@@ -7,6 +7,31 @@ const PX_TO_M := 0.1
 const Comic3D := preload("res://scripts/view3d/comic_3d.gd")
 const TYRE := Color(0.06, 0.06, 0.06)
 const MODEL := preload("res://resources/models/formula.glb")
+const COCKPIT := preload("res://resources/models/cockpit.glb")
+## Střed volantu a zápěstí v souřadnicích volantu (m) – musí sedět s make_cockpit.py.
+const WHEEL_POS := Vector3(0.76, 0.7, 0.0)
+const WHEEL_SCALE := 1.2
+const WRIST := Vector3(-0.058, -0.047, 0.202)
+const COCKPIT_COLORS := {
+	"mirror": Color(0.35, 0.5, 0.65),
+	"panel": Color(0.07, 0.075, 0.09),
+	"panel_light": Color(0.3, 0.32, 0.38),
+	"rubber": Color(0.08, 0.08, 0.1),
+	"metal": Color(0.5, 0.5, 0.56),
+	"glove": Color(0.11, 0.12, 0.15),
+	"tyre": Color(0.085, 0.085, 0.09),
+	"band": Color(0.98, 0.8, 0.05),
+	"rim": Color(0.1, 0.11, 0.13),
+	"screen": Color(0.02, 0.09, 0.14),
+	"white": Color(0.9, 0.92, 0.95),
+	"led_g": Color(0.2, 0.95, 0.3),
+	"led_y": Color(1.0, 0.82, 0.15),
+	"led_r": Color(1.0, 0.2, 0.15),
+	"btn_red": Color(0.9, 0.12, 0.1),
+	"btn_blue": Color(0.12, 0.45, 0.95),
+	"btn_yellow": Color(0.98, 0.78, 0.08),
+	"btn_green": Color(0.15, 0.75, 0.3),
+}
 
 var car: Car
 var _front_pivots: Array[Node3D] = []
@@ -25,6 +50,16 @@ var _accent_color := Color(1.0, 0.42, 0.05)
 var _roll := 0.0
 var _pitch_dyn := 0.0
 var _prev_fs := 0.0
+var _cockpit: Node3D
+var _cockpit_wheels: Array[Node3D] = []
+## Z kokpitu se karoserie neukazuje, celý pohled tvoří model kokpitu (+ skutečná přední kola).
+var _body: MeshInstance3D
+var _number: Label3D
+var _steering_wheel: Node3D
+var _arms: Array[Node3D] = []
+var _screen: Label3D
+## Barvy lakování (materiály paint, accent), vnitřek kokpitu je přebírá z karoserie.
+var _livery := {}
 
 
 func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
@@ -44,6 +79,7 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 		"glass": Color(0.03, 0.05, 0.09),
 		"metal": Color(0.34, 0.3, 0.28),
 	}
+	_livery = {"paint": colors["paint"], "second": colors["second"], "accent": accent, "carbon": colors["carbon"]}
 
 	var body_mat := StandardMaterial3D.new()
 	body_mat.metallic = float(fin["metal"])
@@ -76,6 +112,7 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 		m.albedo_color = (colors[key] as Color) * tint
 		mi.set_surface_override_material(i, m)
 	add_child(mi)
+	_body = mi
 	# Startovní číslo na nosu.
 	var num := Label3D.new()
 	num.text = "07"
@@ -89,6 +126,7 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 	num.position = Vector3(1.55, 0.548, 0)
 	num.basis = Basis(Vector3.BACK, -0.11) * Basis.from_euler(Vector3(-PI / 2.0, -PI / 2.0, 0.0))
 	add_child(num)
+	_number = num
 	_rim_color = Color(0.12, 0.12, 0.14)
 	_accent_color = accent
 	_build_effects()
@@ -100,6 +138,152 @@ func setup(p_car: Car, primary: Color, secondary: Color, accent: Color) -> void:
 		_wheel(rear, Vector3(-1.45, 0.36, 0.95 * side), 0.36, false)
 		_wheel(front, Vector3(1.4, 0.34, 0.93 * side), 0.34, true)
 	model.free()
+
+
+## Vnitřek kokpitu a volant (tools/blender/make_cockpit.py) jsou vidět jen z kokpitu.
+func set_cockpit(on: bool) -> void:
+	if on and _cockpit == null:
+		_build_cockpit()
+	if _cockpit != null:
+		_cockpit.visible = on
+	_body.visible = not on
+	_number.visible = not on
+	# Přední kola o kus výš a dál, ať vykukují nad boky kokpitu jako na záběrech z formule.
+	for p in _front_pivots:
+		p.position.x = 1.55 if on else 1.4
+		p.position.y = 0.46 if on else 0.34
+		((p.get_child(0) as Node3D).get_child(0) as Node3D).visible = not on  # původní kolo
+	for n in _cockpit_wheels:
+		n.visible = on
+
+
+func _build_cockpit() -> void:
+	_cockpit = Node3D.new()
+	add_child(_cockpit)
+	var model := COCKPIT.instantiate()
+	_cockpit.add_child(_cockpit_mesh(model, "interior"))
+	var mount := Node3D.new()
+	mount.position = WHEEL_POS
+	mount.scale = Vector3.ONE * WHEEL_SCALE
+	mount.rotation.z = 0.25  # horní hrana dopředu, čelem k očím jezdce
+	_cockpit.add_child(mount)
+	_steering_wheel = _cockpit_mesh(model, "wheel")
+	mount.add_child(_steering_wheel)
+	for side: float in [-1.0, 1.0]:
+		var arm := _cockpit_mesh(model, "arm")
+		_cockpit.add_child(arm)
+		_arms.append(arm)
+	for p in _front_pivots:
+		var spin := p.get_child(0) as Node3D
+		var tyre := _cockpit_mesh(model, "tyre")
+		var hub := _cockpit_mesh(model, "hub")
+		if p.position.z < 0.0:
+			hub.rotation.y = PI  # lamela patří na vnitřní stranu
+		spin.add_child(tyre)
+		p.add_child(hub)
+		_cockpit_wheels.append_array([tyre, hub])
+	model.free()
+	_screen = Label3D.new()
+	_screen.font = UiKit.number_font()
+	_screen.font_size = 64
+	_screen.pixel_size = 0.00078
+	_screen.outline_size = 0
+	_screen.modulate = Color(0.85, 0.98, 1.0)
+	_screen.position = Vector3(-0.0275, 0.012, 0.0)
+	_screen.rotation.y = -PI / 2.0
+	_screen.double_sided = false
+	_steering_wheel.add_child(_screen)
+	_update_cockpit()
+
+
+func _cockpit_mesh(model: Node, node: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = (model.find_child(node, true, false) as MeshInstance3D).mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in mi.mesh.get_surface_count():
+		var key := mi.mesh.surface_get_material(i).resource_name
+		var col: Color = _livery.get(key, COCKPIT_COLORS.get(key, Color.MAGENTA))
+		if key == "suit":
+			col = (_livery["paint"] as Color).darkened(0.45)  # kombinéza v týmové barvě
+		mi.set_surface_override_material(i, _cockpit_material(key, col))
+	return mi
+
+
+## Realistické materiály kokpitu (bez toon stínování): lesklý lak, tkaný karbon, matná guma.
+func _cockpit_material(key: String, col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	if key.begins_with("led_") or key == "screen":
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		return m
+	var glow := 0.16
+	match key:
+		"paint", "second":
+			m.metallic = 0.35
+			m.roughness = 0.28
+			m.clearcoat_enabled = true
+			m.clearcoat = 0.8
+			m.clearcoat_roughness = 0.08
+			glow = 0.22
+		"carbon", "panel":
+			m.albedo_color = col.lightened(0.09)
+			m.albedo_texture = _weave()
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3.ONE * 28.0
+			m.metallic = 0.35
+			m.roughness = 0.34
+		"metal", "rim":
+			m.metallic = 0.85
+			m.roughness = 0.3
+		"mirror":
+			m.metallic = 1.0
+			m.roughness = 0.08
+		"tyre":
+			m.roughness = 0.82
+			m.rim_enabled = true
+			m.rim = 0.35
+			glow = 0.25
+		_:
+			m.roughness = 0.7
+	# Vlastní jas: v protisvětle je jinak vnitřek černý.
+	m.emission_enabled = true
+	m.emission = m.albedo_color * glow
+	return m
+
+
+static var _weave_tex: ImageTexture
+
+## Vazba karbonového plátna (kepr 2×2).
+static func _weave() -> ImageTexture:
+	if _weave_tex == null:
+		var img := Image.create(32, 32, false, Image.FORMAT_RGB8)
+		for y in 32:
+			for x in 32:
+				var warp := posmod(x / 4 + y / 4, 4) < 2
+				var t := float((x if warp else y) % 4) / 3.0
+				var v := (0.95 if warp else 0.6) - absf(t - 0.5) * 0.3
+				img.set_pixel(x, y, Color(v, v, v))
+		img.generate_mipmaps()
+		_weave_tex = ImageTexture.create_from_image(img)
+	return _weave_tex
+
+
+## Natočení volantu, předloktí od loktů k rukavicím a údaje na displeji.
+func _update_cockpit() -> void:
+	if _cockpit == null or not _cockpit.visible:
+		return
+	var s := car.state
+	_steering_wheel.rotation.x = s.steer * 1.25  # volant se točí víc než kola
+	var wheel := (_steering_wheel.get_parent() as Node3D).transform * _steering_wheel.transform
+	for i in _arms.size():
+		var side := -1.0 if i == 0 else 1.0
+		var elbow := Vector3(0.36, 0.62, 0.34 * side)
+		var x := wheel * Vector3(WRIST.x, WRIST.y, WRIST.z * side) - elbow
+		var y := Vector3.UP.cross(x).cross(-x).normalized()
+		var z := x.cross(y).normalized()
+		_arms[i].transform = Transform3D(Basis(x, y, z), elbow)
+	var kmh := car.get_speed_kmh()
+	_screen.text = "%d\n%d" % [clampi(int(kmh / 45.0) + 1, 1, 8), int(kmh)]
 
 
 ## Přesune model na stav simulace (volat z _physics_process => interpolace).
@@ -129,6 +313,7 @@ func sync_to_car(dt: float) -> void:
 	var steer := -s.steer * _max_steer
 	for p in _front_pivots:
 		p.rotation.y = steer
+	_update_cockpit()
 	var spin := s.forward_speed * PX_TO_M * dt
 	for i in _spins.size():
 		_spins[i].rotation.z -= spin / _spin_radius[i]

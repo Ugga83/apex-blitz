@@ -3,9 +3,11 @@ extends Control
 
 signal restart_requested
 signal ghost_toggled(on: bool)
+signal camera_toggled
 
 var _restart: Button
 var _ghost_btn: Button
+var _cam_btn: Button
 
 
 func _ready() -> void:
@@ -39,6 +41,23 @@ func _ready() -> void:
 		_ghost_btn.text = "DUCH: ZAP" if on else "DUCH: VYP"
 		ghost_toggled.emit(on))
 	add_child(_ghost_btn)
+
+	# Pod Duchem (pořád v horním pruhu bez ovládání); vedle řady už u panelu času není místo.
+	_cam_btn = Button.new()
+	UiKit.hud_button(_cam_btn)
+	_cam_btn.anchor_left = 1.0
+	_cam_btn.anchor_right = 1.0
+	_cam_btn.offset_left = UiKit.top_row_x(0)
+	_cam_btn.offset_right = UiKit.top_row_x(0) + UiKit.TOP_ROW_W[0]
+	_cam_btn.offset_top = 10 + UiKit.TOP_ROW_H + UiKit.TOP_ROW_GAP
+	_cam_btn.offset_bottom = _cam_btn.offset_top + UiKit.TOP_ROW_H
+	_cam_btn.pressed.connect(func() -> void: camera_toggled.emit())
+	add_child(_cam_btn)
+	set_camera_state(GameSettings.cockpit)
+
+
+func set_camera_state(cockpit: bool) -> void:
+	_cam_btn.text = "KOKPIT" if cockpit else "ZA AUTEM"
 
 
 ## Zápas v turnaji: bez Restartu a bez ducha.

@@ -159,6 +159,8 @@ func _draw() -> void:
 	_draw_timer()
 	_draw_run_panel()
 	_draw_speed_panel(vp)
+	if GameSettings.minimap and not finished and not _show_table:
+		_draw_minimap(vp)
 	if _show_table and not finished:
 		_draw_table(_table_rect(vp * 0.5, vp), -1)
 	if _flash_t > 0.0 and not finished:
@@ -171,6 +173,57 @@ func _draw() -> void:
 		_draw_go(vp)
 	if finished:
 		_draw_result(vp)
+
+
+const MAP_SIZE := 210.0
+const MAP_AHEAD_M := 330.0
+const MAP_BEHIND_M := 70.0
+## Barvy zatáček podle ostrosti (minimapa i tabule u trati).
+const HINT_COLORS := [Color(0.3, 0.95, 0.45), Color(1.0, 0.7, 0.1), Color(1.0, 0.25, 0.2)]
+
+
+## Otáčecí minimapa pod panelem rychlosti: auto dole uprostřed míří vždy nahoru, trať se otáčí pod ním.
+## Zatáčky jsou obarvené podle ostrosti, cíl je bílá příčka.
+func _draw_minimap(vp: Vector2) -> void:
+	if track == null:
+		return
+	var r := Rect2(vp.x - MAP_SIZE - 14.0, 156.0, MAP_SIZE, MAP_SIZE)
+	draw_style_box(_sb_cyan, r)
+	var inner := r.grow(-8.0)
+	var clip := PackedVector2Array([inner.position, Vector2(inner.end.x, inner.position.y), inner.end,
+		Vector2(inner.position.x, inner.end.y)])
+	var me := Vector2(r.get_center().x, r.end.y - 44.0)
+	var k := (me.y - inner.position.y) / (MAP_AHEAD_M * 10.0)  # px mapy na px trati
+	var rot := -car.state.heading - PI * 0.5
+	var progress := car.get_track_sample().progress
+	var total := track.get_length()
+	var from := maxf(progress - MAP_BEHIND_M * 10.0, 0.0)
+	var to := minf(progress + MAP_AHEAD_M * 13.0, total)  # s rezervou pro zatáčky, které se vracejí
+	var at := func(o: float) -> Vector2:
+		return me + (track.curve.sample_baked(o) + track.global_position - car.state.position).rotated(rot) * k
+	var line := func(a: float, b: float, width: float, color: Color) -> void:
+		if b - a < 1.0:
+			return
+		var pts := PackedVector2Array()
+		var o := a
+		while o < b:
+			pts.append(at.call(o))
+			o += 80.0
+		pts.append(at.call(b))
+		for part in Geometry2D.intersect_polyline_with_polygon(pts, clip):
+			draw_polyline(part, color, width, true)
+	line.call(from, to, 15.0, Color(0, 0, 0, 0.6))
+	line.call(from, to, 9.0, Color(0.85, 0.9, 1.0))
+	for c: Dictionary in track.corners:
+		line.call(maxf(float(c["from"]), from), minf(float(c["to"]), to), 9.0, HINT_COLORS[int(c["level"]) - 1])
+	if to >= total:
+		var fin: Vector2 = at.call(total)
+		if inner.has_point(fin):
+			var side := (at.call(total - 80.0) as Vector2 - fin).normalized().orthogonal()
+			draw_line(fin - side * 13.0, fin + side * 13.0, Color.WHITE, 5.0, true)
+	var arrow := PackedVector2Array([me + Vector2(0, -13), me + Vector2(9, 10), me + Vector2(0, 5), me + Vector2(-9, 10)])
+	draw_colored_polygon(arrow, UiKit.NEON_MAGENTA)
+	draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color.WHITE, 2.0, true)
 
 
 ## Penalizace za náraz (modifikátor „Čistá jízda“).

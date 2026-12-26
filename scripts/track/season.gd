@@ -32,6 +32,10 @@ const THEMES := [
 ## stejném místě); starší sezóny mají archetyp ze seedu jako dřív, takže se jejich tratě nezměnily.
 const MIX_FROM := 2
 const MIX := ["flow", "technical", "sweep", "loop", "technical", "flow", "sweep"]
+## Od sezóny TECH_FROM generátor skládá jen technické tratě (opts "tech"): 4× technical a 3× smyčka s nadjezdem
+## a podjezdem, bez dlouhých rovinek. Starší sezóny se nemění. Po změně přegenerovat server/track_len.js (tools/len_table.gd) a nasadit Worker.
+const TECH_FROM := 3
+const MIX_TECH := ["loop", "technical", "loop", "technical", "technical", "loop", "technical"]
 
 
 ## Poslední neděle měsíce v 01:00 UTC (okamžik přechodu času v EU).
@@ -154,13 +158,18 @@ static func theme_name(id: String) -> String:
 
 ## Archetyp tratě (typ: flow / technical / sweep / loop); prázdný = ze seedu (sezóny před MIX_FROM).
 static func archetype_of(n: int, i: int) -> String:
-	return "" if n < MIX_FROM else String(MIX[(i + n) % MIX.size()])
+	if n < MIX_FROM:
+		return ""
+	return String((MIX_TECH if n >= TECH_FROM else MIX)[(i + n) % TRACKS])
 
 
 ## Volby pro SprintTrackGen.generate týdenní tratě.
 static func gen_opts(n: int, i: int) -> Dictionary:
 	var a := archetype_of(n, i)
-	return {"archetype": a} if a != "" else {}
+	var out := {"archetype": a} if a != "" else {}
+	if n >= TECH_FROM:
+		out["tech"] = true
+	return out
 
 
 ## Název tratě: vzhled + číslo sezóny a trati, např. „Neon 12·3“ (každá trať je tak jedinečná).

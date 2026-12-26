@@ -1,7 +1,8 @@
 extends SceneTree
 ## Ověří týdenní tratě (godot --headless -s tools/season_test.gd): všechny seedy sezón 1..N dají platnou trať,
 ## témata v týdnu jsou různá a existují ve WorldView3D.THEMES, poměr typů tratí sedí (od Season.MIX_FROM
-## 2× flow, 2× technical, 2× sweep, 1× loop a generátor opravdu vrátil požadovaný typ), id se parsují.
+## 2× flow, 2× technical, 2× sweep, 1× loop, od Season.TECH_FROM
+## 4× technical a 3× loop; a generátor opravdu vrátil požadovaný typ), id se parsují.
 ## Vypíše rozsah délek (pro server: WEEKLY_MIN_LEN).
 func _initialize() -> void:
 	var bad := 0
@@ -47,8 +48,8 @@ func _initialize() -> void:
 		if themes.size() != Season.TRACKS:
 			bad += 1
 			print("TEMATA ", n)
-		if n >= Season.MIX_FROM and (types.get("flow", 0) != 2 or types.get("technical", 0) != 2
-				or types.get("sweep", 0) != 2 or types.get("loop", 0) != 1):
+		var mix: Dictionary = {"technical": 4, "loop": 3} if n >= Season.TECH_FROM else {"flow": 2, "technical": 2, "sweep": 2, "loop": 1}
+		if n >= Season.MIX_FROM and types.keys().any(func(k: String) -> bool: return types[k] != mix.get(k, 0)):
 			bad += 1
 			print("POMĚR TYPŮ ", n, " ", types)
 	print("sezón %d, chyb %d, typ nahrazen %d, délka %.0f–%.0f px, čas %.1f–%.1f s" % [seasons, bad, fallbacks, lmin, lmax, tmin, tmax])

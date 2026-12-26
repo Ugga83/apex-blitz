@@ -45,12 +45,26 @@ const ARCHETYPES := {
 	"loop": {"w": 0.36, "p_straight": 0.22, "p_arc": 0.40, "st": [500.0, 1800.0], "arc": [20.0, 75.0],
 		"r": [1.08, 2.9], "ess": [15.0, 40.0], "limit": 1.9},
 }
+## Technický styl (opts "tech"; týdenní tratě od Season.TECH_FROM): jen "technical" a "loop" (nadjezd + podjezd),
+## krátké oblouky, samá esíčka a skoro žádné rovinky. MIN_RADIUS zůstává, takže vše jde projet na plný plyn.
+## ARCHETYPES se NESMÍ měnit (vydané tratě).
+const ARCHETYPES_TECH := {
+	"technical": {"p_straight": 0.04, "p_arc": 0.30, "st": [200.0, 400.0], "arc": [25.0, 65.0],
+		"r": [1.14, 1.45], "ess": [25.0, 50.0], "limit": 2.6},
+	"loop": {"p_straight": 0.04, "p_arc": 0.30, "st": [200.0, 400.0], "arc": [25.0, 60.0],
+		"r": [1.14, 1.55], "ess": [22.0, 45.0], "limit": 2.2},
+}
+const FINISH_STRAIGHT_TECH := 1600.0   ## kratší cílová rovinka technického stylu
+## Počáteční poloměr smyčky (násobek MIN_RADIUS) a poměr křivosti na konci k začátku; menší = kratší smyčka.
+const LOOP_SHAPE := {"r": [1.25, 1.45], "k_end": [0.38, 0.6]}
+## Technický styl smyčku rozdělí na `parts` oblouků s krátkými rovinkami `gap` (px), ať to není jedna nekonečná zatáčka.
+const LOOP_SHAPE_TECH := {"r": [1.15, 1.25], "k_end": [0.55, 0.7], "parts": 3, "gap": [350.0, 800.0]}
 const BRIDGE_H := 12.0           ## výška nadjezdu (m) – shodná s SplineTrack.bridge_height
 const MIN_CROSS_ANGLE := 0.6     ## rad (~35°), ostřejší křížení se zahodí
 
 
 ## opts: time_min/time_max (s, výchozí 30/40), speed (m/s), bridges/tunnels/crossing (bool, výchozí true),
-## archetype ("flow"|"technical"|"sweep"|"loop", výchozí podle seedu).
+## archetype ("flow"|"technical"|"sweep"|"loop", výchozí podle seedu), tech (bool, techničtější styl zatáček).
 ## Vrací: {ok, seed, archetype, points, length, time, heights, bank, features, crossing, hstep, half_width}.
 ##  features = [{type: "bridge"|"tunnel"|"hill", from, to, height}] (offsety v px).
 ##  crossing = {bridge: offset nadjezdu, under: offset podjezdu} nebo {}.
@@ -70,8 +84,8 @@ static func generate(seed_value: int, opts := {}) -> Dictionary:
 		if arch == "loop" and not opts.get("crossing", true):
 			arch = "sweep"
 	for attempt in 160:
-		# po 100 neúspěších zkusíme prostý flow (aby seed vždy něco dal)
-		var use: String = arch if attempt < 100 else "flow"
+		# po 100 neúspěších zkusíme prostý flow / technical (aby seed vždy něco dal)
+		var use: String = arch if attempt < 100 else ("technical" if opts.get("tech", false) else "flow")
 		var r := _try(seed_value * 1009 + attempt, opts, use)
 		if r["ok"]:
 			r["seed"] = seed_value
@@ -115,7 +129,8 @@ static func _no(r: String) -> Dictionary:
 static func _try(sub_seed: int, opts: Dictionary, arch: String) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sub_seed
-	var par: Dictionary = ARCHETYPES[arch]
+	var tech: bool = opts.get("tech", false)
+	var par: Dictionary = (ARCHETYPES_TECH if tech else ARCHETYPES)[arch]
 	var speed: float = opts.get("speed", SPEED_MPS)
 	var t := rng.randf_range(opts.get("time_min", 30.0), opts.get("time_max", 40.0))
 	var target := t * speed * 10.0   # px
@@ -125,7 +140,8 @@ static func _try(sub_seed: int, opts: Dictionary, arch: String) -> Dictionary:
 	var kind := PackedByteArray()       # 0 rovinka, 1 oblouk (pro klopení)
 	_straight(kappa, kind, START_STRAIGHT)
 	var st := {"heading": 0.0, "sign": 1.0 if rng.randf() < 0.5 else -1.0}
-	var body_end := target - FINISH_STRAIGHT
+	var finish := FINISH_STRAIGHT_TECH if tech else FINISH_STRAIGHT
+	var body_end := target - finish
 	if arch == "loop":
 		# nájezd (aspoň 420 m od startu kvůli rampě nadjezdu), smyčka 340–440°, pokračování
 		var lead := rng.randf_range(4400.0, 6500.0)
@@ -133,14 +149,14 @@ static func _try(sub_seed: int, opts: Dictionary, arch: String) -> Dictionary:
 			_flow_block(kappa, kind, rng, par, st)
 		var sg: float = 1.0 if rng.randf() < 0.5 else -1.0
 		var ang := rng.randf_range(390.0, 450.0)
-		if not _loop(kappa, kind, rng, sg, ang):
+		if not _loop(kappa, kind, rng, sg, ang, LOOP_SHAPE_TECH if tech else LOOP_SHAPE):
 			return _no("loop_radius")
 		st["heading"] = sg * deg_to_rad(ang - 360.0)   # směr vůči ose nájezdu
 		st["sign"] = -sg
-		_straight(kappa, kind, rng.randf_range(600.0, 1400.0))
+		_straight(kappa, kind, rng.randf_range(200.0, 500.0) if tech else rng.randf_range(600.0, 1400.0))
 	while kappa.size() * DS < body_end:
 		_flow_block(kappa, kind, rng, par, st)
-	_straight(kappa, kind, FINISH_STRAIGHT)
+	_straight(kappa, kind, finish)
 
 	# --- integrace směru -> polyline
 	var poly := PackedVector2Array()
@@ -232,10 +248,10 @@ static func _straight(kappa: PackedFloat32Array, kind: PackedByteArray, len: flo
 ## Smyčka s rostoucím poloměrem (křivost klesá z k0 na k1): po 360° vyjede ven z vlastního
 ## nájezdu, takže trať zkříží sama sebe pod strmým úhlem. Vrací false, když by poloměr klesl pod limit.
 static func _loop(kappa: PackedFloat32Array, kind: PackedByteArray, rng: RandomNumberGenerator,
-		sign_: float, angle_deg: float) -> bool:
+		sign_: float, angle_deg: float, shape: Dictionary) -> bool:
 	var total := deg_to_rad(angle_deg)
-	var k0 := 1.0 / (MIN_RADIUS * rng.randf_range(1.25, 1.45))
-	var k1 := k0 * rng.randf_range(0.38, 0.6)
+	var k0 := 1.0 / (MIN_RADIUS * rng.randf_range(shape["r"][0], shape["r"][1]))
+	var k1 := k0 * rng.randf_range(shape["k_end"][0], shape["k_end"][1])
 	var cnt := int(total / (0.5 * (k0 + k1) * 0.92) / DS)
 	var prof := PackedFloat32Array()
 	var acc := 0.0
@@ -247,11 +263,41 @@ static func _loop(kappa: PackedFloat32Array, kind: PackedByteArray, rng: RandomN
 		prof.append(k)
 		acc += k * DS
 	var f := total / acc
-	if k0 * f > 1.0 / (MIN_RADIUS * 1.1):
+	if k0 * f > 1.0 / (MIN_RADIUS * (1.02 if shape == LOOP_SHAPE_TECH else 1.1)):
 		return false
-	for k in prof:
-		kappa.append(sign_ * k * f)
-		kind.append(1)
+	var parts: int = shape.get("parts", 1)
+	if parts <= 1:
+		for k in prof:
+			kappa.append(sign_ * k * f)
+			kind.append(1)
+		return true
+	# díly: stejný úhel jako celá smyčka, každý s vlastním nájezdem/výjezdem, mezi nimi rovinka
+	for part in parts:
+		if part > 0:
+			_straight(kappa, kind, rng.randf_range(shape["gap"][0], shape["gap"][1]))
+		var from := cnt * part / parts
+		var num := cnt * (part + 1) / parts - from
+		var seg := PackedFloat32Array()
+		var turn := 0.0
+		var want := 0.0
+		for i in num:
+			var u := (i + 0.5) / num
+			var env := clampf(minf(u, 1.0 - u) / 0.15, 0.0, 1.0)
+			env = env * env * (3.0 - 2.0 * env)
+			var base := lerpf(k0, k1, float(from + i) / cnt) * f
+			seg.append(base * env)
+			turn += base * env * DS
+			want += base * DS
+		# náběhy uberou kus úhlu -> díl se prodlouží o stejný úhel s poloměrem svého středu (křivost se nezvyšuje)
+		var mid := lerpf(k0, k1, (from + num * 0.5) / cnt) * f
+		var extra := int((want - turn) / (mid * DS))
+		for i in num:
+			kappa.append(sign_ * seg[i])
+			kind.append(1)
+			if i == num / 2:
+				for e in extra:
+					kappa.append(sign_ * seg[i])
+					kind.append(1)
 	return true
 
 
@@ -341,14 +387,17 @@ static func _analyse(curve: Curve2D, clearance: float) -> Dictionary:
 static func _plan_features(rng: RandomNumberGenerator, length: float, opts: Dictionary, blocked: Array) -> Array:
 	var feats: Array = []
 	var lo := START_STRAIGHT + 1500.0
-	var hi := length - FINISH_STRAIGHT - 800.0
-	var want := rng.randi_range(0, 3)
+	var hi := length - (FINISH_STRAIGHT_TECH if opts.get("tech", false) else FINISH_STRAIGHT) - 800.0
+	var tech: bool = opts.get("tech", false)
+	var want := rng.randi_range(3, 5) if tech else rng.randi_range(0, 3)
 	for i in want:
 		var types: Array = ["hill"]
 		if opts.get("bridges", true):
 			types.append("bridge")
 		if opts.get("tunnels", true):
 			types.append("tunnel")
+		if tech and types.size() > 1:
+			types.append_array(types.slice(1))   # mosty a tunely dvakrát častěji než prostý kopec
 		var type: String = types[rng.randi() % types.size()]
 		var hgt := rng.randf_range(5.0, 12.0)
 		if type == "tunnel":

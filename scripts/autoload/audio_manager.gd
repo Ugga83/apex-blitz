@@ -10,6 +10,8 @@ extends Node
 const SFX_VOICES := 8
 const GEARS := 6
 const AUDIO_DIR := "res://audio/"
+## Hudba (OGG ze Suna, tools/suno_music/make_loops.py): od kolika sekund se smyčka opakuje.
+const MUSIC_LOOP_FROM := {"music_menu": 57.516, "music_race": 17.369}
 ## Otáčky (ot/min), pro které jsou nahrány vrstvy motoru (gen_audio.py: počet zážehů × 20).
 const ENGINE_LAYER_RPM := [4560.0, 6960.0, 9960.0, 13560.0]
 const ENGINE_RPM_MIN := 3800.0  # volnoběh / nejnižší otáčky
@@ -42,7 +44,7 @@ var engine_muted := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for n in ["music_race", "music_menu", "engine_0", "engine_1", "engine_2", "engine_3",
+	for n in ["engine_0", "engine_1", "engine_2", "engine_3",
 			"skid", "wall_hit", "curb", "beep",
 			"go", "boost", "finish", "click", "metal_hit", "shift", "wind", "cheer",
 			"sea_hum", "glass_creak", "sector", "record"]:
@@ -52,9 +54,17 @@ func _ready() -> void:
 			continue
 		_streams[n] = s
 	# Smyčky: hudba, motor a smyk.
-	for n in ["music_race", "music_menu", "engine_0", "engine_1", "engine_2", "engine_3",
+	for n in ["engine_0", "engine_1", "engine_2", "engine_3",
 			"skid", "wind", "sea_hum"]:
 		_make_loop(n)
+	for n: String in MUSIC_LOOP_FROM:
+		var m := load(AUDIO_DIR + n + ".ogg") as AudioStreamOggVorbis
+		if m == null:
+			push_warning("Chybí hudba %s" % n)
+			continue
+		m.loop = true
+		m.loop_offset = MUSIC_LOOP_FROM[n]
+		_streams[n] = m
 
 	_music_a = _player(GameSettings.BUS_MUSIC)
 	_music_b = _player(GameSettings.BUS_MUSIC)
